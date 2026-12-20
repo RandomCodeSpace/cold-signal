@@ -8,6 +8,9 @@ let s,view,active=false,loading=false,checkpoint,sound=true,touch=navigator.maxT
 let frameId,last=0,message=0,hurt=0,attacker,hit=0,steps=0
 const input={x:0,z:0,scope:false,fire:false,use:false},keys=new Set()
 const fingers=new Map(), stick={x:0,z:0}
+const rotated=matchMedia('(orientation: portrait)')
+if(touch) screen.orientation?.lock?.('landscape').catch(()=>{}) // CSS rotates the game if refused.
+rotated.addEventListener('change',resetPointers)
 try {
   checkpoint=JSON.parse(localStorage.getItem(key))
   sound=localStorage.getItem('cold-signal:audio')!=='off'
@@ -30,14 +33,18 @@ $('sound').onclick=()=>{
   if(sound) {audio(true);play('hit')} else audio(false)
 }
 
+function resetPointers() {
+  fingers.clear()
+  stick.x=stick.z=0
+  input.fire=input.use=input.tap=false
+  $('stick').firstChild.style.transform=''
+}
 function stop() {
   active=false
   document.exitPointerLock?.()
   keys.clear()
-  fingers.clear()
-  stick.x=stick.z=0
-  input.fire=input.use=input.scope=input.tap=false
-  $('stick').firstChild.style.transform=''
+  resetPointers()
+  input.scope=false
   $('hud').hidden=true
   audio(false)
   cancelAnimationFrame(frameId)
@@ -154,16 +161,34 @@ function toggle(name) {
   if(name==='crouch') s.player.crouch=!s.player.crouch
   if(name==='ammo') reload(s.player,signal)
 }
-function aim(x,y,mouse=false) {
-  const rate=(input.scope?.28:1)*(mouse?.0023:3/Math.max(440,innerWidth))
+// Undo the clockwise CSS rotation for both relative aiming and stick travel.
+function gameDelta(dx,dy) {
+  return rotated.matches?[dy,-dx]:[dx,dy]
+}
+function aim(dx,dy,mouse=false) {
+  const [x,y]=gameDelta(dx,dy)
+  const rate=(input.scope?.28:1)*(mouse?.0023:3/Math.max(440,innerWidth,innerHeight))
   s.player.yaw=angle(s.player.yaw+x*rate)
   s.player.pitch=clamp(s.player.pitch-y*rate,-1.25,1.24)
 }
 document.addEventListener('contextmenu',e=>e.preventDefault())
+for(const type of ['gesturestart','gesturechange','dblclick']) {
+  document.addEventListener(type,e=>e.preventDefault(),{passive:false})
+}
+document.addEventListener('touchmove',e=>{
+  if(e.touches.length>1) e.preventDefault()
+},{passive:false})
+document.addEventListener('wheel',e=>{
+  if(e.ctrlKey || e.metaKey) e.preventDefault()
+},{passive:false})
 document.addEventListener('pointerlockchange',()=>{
   if(active && !document.pointerLockElement && !touch) pause()
 })
 document.addEventListener('keydown',e=>{
+  if((e.ctrlKey || e.metaKey) && ['+','=','-'].includes(e.key)) {
+    e.preventDefault()
+    return
+  }
   if(!active || !s.player.hp || e.repeat) return
   keys.add(e.code)
   if(e.code==='Escape'||e.code==='KeyP') pause()
@@ -174,7 +199,8 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&active) pa
 window.addEventListener('blur',()=>{if(active) pause()})
 function joystick(x,y) {
   const rect=$('stick').getBoundingClientRect()
-  const dx=x-rect.x-rect.width/2, dy=y-rect.y-rect.height/2, r=rect.width*.31
+  const [dx,dy]=gameDelta(x-rect.x-rect.width/2,y-rect.y-rect.height/2)
+  const r=rect.width*.31
   const length=Math.max(r,Math.hypot(dx,dy))
   stick.x=dx/length
   stick.z=-dy/length

@@ -104,11 +104,10 @@ export async function createView(state) {
   const snow=new T.Points(points,new T.PointsMaterial({color:0xf1fbff,size:.046,transparent:true,opacity:.66,depthWrite:false}))
   scene.add(snow)
   function resize() {
-    const w=innerWidth,h=innerHeight
+    const w=document.body.clientWidth,h=document.body.clientHeight
     renderer.setPixelRatio(Math.min(devicePixelRatio,1.8,Math.sqrt(1650000/(w*h))))
     renderer.setSize(w,h,false)
     camera.aspect=eyeCam.aspect=w/h
-    eyeCam.fov=w<h?83:57
     eyeCam.updateProjectionMatrix()
   }
   resize()
@@ -123,7 +122,7 @@ export async function createView(state) {
     const drop=Math.min(eye(p)-ground(p.x,p.z)-.28,4.905*fall*fall)
     camera.position.set(p.x,eye(p)-drop,p.z)
     camera.rotation.set(aim.pitch-.22*fall,-aim.yaw,aim.roll-.77*fall,'YXZ')
-    const fov=camera.aspect<1?83:clamp(95/camera.aspect,53,69)
+    const fov=clamp(95/camera.aspect,53,69)
     camera.fov=input.scope?fov*.27:fov
     camera.updateProjectionMatrix()
     world.sky.position.copy(camera.position)

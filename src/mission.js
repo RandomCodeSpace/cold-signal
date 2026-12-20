@@ -57,7 +57,7 @@ export function blocked(x,z,r=.36) {
 }
 
 // Return distance to the first solid along a unit ray. Chain link passes light and rounds.
-export function trace(x,y,z,dx,dy,dz,limit,walk=false) {
+export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact) {
   const r = walk ? .37 : 0
   const ix = 1/(dx || 1e-9), iz = 1/(dz || 1e-9), iy = 1/(dy || 1e-9)
   for (const b of blocks) {
@@ -70,10 +70,27 @@ export function trace(x,y,z,dx,dy,dz,limit,walk=false) {
       start = Math.max(start,Math.min((-2-y)*iy,(b.y+b.h-y)*iy))
       end = Math.min(end,Math.max((-2-y)*iy,(b.y+b.h-y)*iy))
     }
-    if (start <= end && start < limit) limit = start
+    if (start <= end && start < limit) {
+      limit = start
+      if(impact) impact.material=b.kind==='pole'||b.kind==='crate'?'metal':'stone'
+    }
   }
-  if (!walk && (z>22 || z+dz*limit>22)) {
-    for (let i=.5;i<limit;i+=.5) if (y+dy*i < ground(x+dx*i,z+dz*i)) return i
+  if (!walk && (impact || z>22 || z+dz*limit>22)) {
+    const step=.5/Math.max(1,Math.hypot(dx,dy,dz))
+    const below=t=>y+dy*t<ground(x+dx*t,z+dz*t)
+    for(let i=0;i<limit;i+=step) {
+      let end=Math.min(i+step,limit)
+      if(!below(end)) continue
+      if(!impact) return i
+      impact.material='snow'
+      let start=i
+      for(let j=0;j<7;j++) {
+        const mid=(start+end)/2
+        if(below(mid)) end=mid
+        else start=mid
+      }
+      return start
+    }
   }
   return limit
 }
@@ -141,42 +158,75 @@ function alarm(s,signal) {
   }
   s.alarm=8
 }
-function shoot(s,signal) {
+// Exact critically damped spring step. Mouse and touch deltas stay independent
+// of the temporary offsets so recovery cannot undo a player's aim adjustment.
+function impulse(p,pitch,yaw,roll) {
+  const r=p.recoil??={pitch:0,yaw:0,roll:0,vPitch:0,vYaw:0,vRoll:0}
+  r.vPitch=clamp(r.vPitch+pitch,-1.8,1.8)
+  r.vYaw=clamp(r.vYaw+yaw,-1.3,1.3)
+  r.vRoll=clamp(r.vRoll+roll,-2,2)
+}
+function settle(r,dt) {
+  const rate=17,decay=Math.exp(-rate*dt)
+  function step(axis,velocity) {
+    const v=r[velocity]+rate*r[axis]
+    r[axis]=(r[axis]+v*dt)*decay
+    r[velocity]=(r[velocity]-rate*v*dt)*decay
+  }
+  step('pitch','vPitch')
+  step('yaw','vYaw')
+  step('roll','vRoll')
+}
+export function sight(p) {
+  return {pitch:p.pitch+(p.recoil?.pitch||0),yaw:p.yaw+(p.recoil?.yaw||0),roll:p.recoil?.roll||0}
+}
+function shoot(s,signal,scope) {
   const p=s.player
   if (p.cool || p.reload) return
   if (!p.ammo) return reload(p,signal)
   p.ammo--
   p.cool=.235
   s.shots++
+  const {pitch,yaw}=sight(p)
+  const y=eye(p), dx=Math.sin(yaw)*Math.cos(pitch), dz=-Math.cos(yaw)*Math.cos(pitch), dy=Math.sin(pitch)
+  const strength=(p.crouch?.68:1)*(scope?.74:1)
+  impulse(p,1.24*strength,.32*Math.sin(s.shots*2)*strength,-.24*strength)
+  p.lastShot=s.time
   signal('fire')
-  const y=eye(p), dx=Math.sin(p.yaw)*Math.cos(p.pitch), dz=-Math.cos(p.yaw)*Math.cos(p.pitch), dy=Math.sin(p.pitch)
-  let range=trace(p.x,y,p.z,dx,dy,dz,110), target, head
+  const impact={dx,dy,dz}
+  let range=trace(p.x,y,p.z,dx,dy,dz,110,false,impact), target, height
   for (const c of [...s.guards,...s.cameras]) {
     if (c.hp===0 || c.broken || (c.broken===false && s.stage)) continue
     const x=c.x-p.x,z=c.z-p.z, t=(x*dx+z*dz)/(dx*dx+dz*dz)
     const h=y+dy*t-ground(c.x,c.z)
-    if (t<=0 || t>range+.21 || Math.hypot(x-dx*t,z-dz*t)>(c.hp?.39:.44)) continue
+    const radius=c.hp?(h>1.5?.225:h<.85?.25:.35):.44
+    if (t<=0 || t>range+(c.hp?0:.21) || Math.hypot(x-dx*t,z-dz*t)>radius) continue
     if (c.hp ? h<0 || h>1.97 : Math.abs(h-3.6)>.4) continue
     range=t
     target=c
-    head=h>1.49
+    height=h
   }
   if (target) {
     if (target.hp) {
-      target.hp=head?0:target.hp-1
+      impact.material='gear'
+      target.strike={time:s.time,dx,dz,height}
+      target.hp=height>1.5?0:target.hp-1
       if (!target.hp) s.kills++
       else {
         investigate(target,p,6)
         target.suspicion=.85
       }
-    } else target.broken=true
+    } else {
+      impact.material='metal'
+      target.broken=true
+    }
     signal(target.hp?'hit':'down')
   }
   for (const g of s.guards) {
     if (g.hp && (distance(g,p)<13 || Math.hypot(g.x-p.x-dx*range,g.z-p.z-dz*range)<4))
       investigate(g,p,6)
   }
-  signal('impact',{x:p.x+dx*range,y:y+dy*range,z:p.z+dz*range})
+  if(impact.material) signal('impact',{...impact,x:p.x+dx*range,y:y+dy*range,z:p.z+dz*range})
 }
 function detect(s,g,y,arc,range,dt,signal) {
   const p=s.player,d=distance(g,p)
@@ -188,6 +238,7 @@ function detect(s,g,y,arc,range,dt,signal) {
   return seen
 }
 function patrol(s,g,i,dt,noise,signal) {
+  if(g.strike && s.time-g.strike.time<.25) return
   const p=s.player,d=distance(g,p)
   const seen=detect(s,g,ground(g.x,g.z)+1.6,g.search?1.3:.84,(p.crouch?18:29)+(g.search?10:0),dt,signal)
   g.fire=Math.max(0,g.fire-dt)
@@ -196,6 +247,10 @@ function patrol(s,g,i,dt,noise,signal) {
     investigate(g,p,8)
     if (!g.fire) {
       g.fire=1.62+i*.055
+      g.lastShot=s.time
+      const side=Math.sin(bearing(p,g)-p.yaw)
+      const force=d<10?1:.72
+      impulse(p,-1.26*force,-side*force,side*1.8*force)
       p.hp=Math.max(0,p.hp-(d<10?15:9))
       s.quiet=0
       signal('damage',g)
@@ -245,7 +300,8 @@ export function tick(s,input,dt,signal) {
       p.reserve-=n
     }
   }
-  if (input.fire) shoot(s,signal)
+  if (input.fire) shoot(s,signal,input.scope)
+  if(p.recoil) settle(p.recoil,dt)
   const speed=(input.scope?1.6:p.crouch?2.1:4.65)*dt
   const sin=Math.sin(p.yaw), cos=Math.cos(p.yaw)
   moveActor(p,(cos*input.x+sin*input.z)*speed,(sin*input.x-cos*input.z)*speed)

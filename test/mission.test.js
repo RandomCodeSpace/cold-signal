@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mission, objectives, reload, tick, bearing, ground, eye, distance, trace } from '../src/mission.js'
+import { mission, objectives, reload, sight, tick, bearing, ground, eye, distance, trace } from '../src/mission.js'
 
 function advance(s,frames,input={},signal=()=>{}) {
   for(let i=0;i<frames;i++) tick(s,{x:0,z:0,...input},1/30,signal)
@@ -76,4 +76,58 @@ test('line of sight triggers an alarm, then solid cover ends the search',()=>{
   advance(s,300)
   assert.equal(s.alarm,0)
   assert.equal(s.guards[0].search,0)
+})
+
+test('the first round follows the sight, then recoil settles without changing manual aim',()=>{
+  function burst(crouch,hz) {
+    const s=mission(),p=s.player,impacts=[]
+    p.crouch=crouch
+    p.pitch=-.38
+    const signal=(k,v)=>{if(k==='impact') impacts.push(v)}
+    for(let i=0;i<hz/15;i++) tick(s,{x:0,z:0,fire:true},1/hz,signal)
+    const kick=sight(p).pitch-p.pitch
+    assert.equal(impacts[0].dy,Math.sin(p.pitch))
+    assert.equal(impacts[0].material,'snow')
+    assert.ok(Math.abs(impacts[0].y-ground(impacts[0].x,impacts[0].z))<.01)
+    for(let i=0;i<hz/4;i++) tick(s,{x:0,z:0,fire:true},1/hz,signal)
+    assert.ok(impacts[1].dy>impacts[0].dy)
+    p.pitch=.35
+    advance(s,30)
+    assert.ok(Math.abs(sight(p).pitch-.35)<.00001)
+    return kick
+  }
+  const standing=burst(false,60)
+  assert.ok(standing>0 && burst(true,60)<standing)
+  assert.ok(Math.abs(standing-burst(false,120))<1e-8)
+})
+
+test('side hits deflect aim away from the shooter and recovery restores it',()=>{
+  for (const side of [-1,1]) {
+    const s=mission(),p=s.player
+    s.cameras=[]
+    s.guards.length=1
+    Object.assign(p,{x:0,z:15})
+    Object.assign(s.guards[0],{x:side*4,z:15,yaw:-side*Math.PI/2,suspicion:1})
+    advance(s,20)
+    assert.equal(p.hp,85)
+    assert.ok(sight(p).yaw*side<0)
+    assert.ok(sight(p).roll*side>0)
+    s.guards=[]
+    advance(s,30)
+    assert.ok(Math.abs(sight(p).yaw)<.00001)
+  }
+})
+
+test('a torso hit interrupts return fire and records the impact direction',()=>{
+  const s=mission(),p=s.player,g=s.guards[0]
+  s.guards.length=1
+  s.cameras=[]
+  Object.assign(p,{x:-1,z:15,yaw:-Math.PI/2,pitch:-.12})
+  g.suspicion=1
+  advance(s,1,{fire:true})
+  assert.equal(g.hp,1)
+  assert.ok(g.strike.dx<-.9 && g.strike.height>1)
+  advance(s,6)
+  assert.equal(s.alarms,0)
+  assert.equal(p.hp,100)
 })

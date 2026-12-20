@@ -60,6 +60,7 @@ function panel(title,details,label,action,guide=false) {
   document.querySelector('#panel .guide').hidden=guide
 }
 function pause() {
+  if(!s.player.hp) return result(false)
   stop()
   panel('Paused','<b>'+objectives[s.stage].name+'</b><p>Progress saves at each completed objective.</p>','Resume',resume)
 }
@@ -103,6 +104,8 @@ async function start(saved) {
     if(!saved && checkpoint) save(null)
     s=saved?structuredClone(saved):mission()
     s.player.hp=100
+    delete s.player.recoil
+    delete s.player.lastShot
     hurt=hit=message=steps=0
     resume()
   } catch(error) {
@@ -127,7 +130,6 @@ function notify(text) {
 }
 function signal(kind,data) {
   play(kind)
-  if(kind==='fire') view.fire()
   if(kind==='impact') view.impact(data)
   if(kind==='hit' || kind==='down') {
     hit=.22
@@ -143,7 +145,8 @@ function signal(kind,data) {
     save(snapshot)
     notify(['Security offline','Intel copied','Radar disabled'][s.stage-1]+' / Checkpoint')
   }
-  if(kind==='win'||kind==='dead') result(kind==='win')
+  if(kind==='win') result(true)
+  if(kind==='dead') input.scope=false
 }
 
 function toggle(name) {
@@ -161,7 +164,7 @@ document.addEventListener('pointerlockchange',()=>{
   if(active && !document.pointerLockElement && !touch) pause()
 })
 document.addEventListener('keydown',e=>{
-  if(!active || e.repeat) return
+  if(!active || !s.player.hp || e.repeat) return
   keys.add(e.code)
   if(e.code==='Escape'||e.code==='KeyP') pause()
   else toggle({KeyC:'crouch',KeyR:'ammo',KeyQ:'scope'}[e.code])
@@ -178,7 +181,7 @@ function joystick(x,y) {
   $('stick').firstChild.style.transform='translate('+stick.x*r+'px,'+(-stick.z*r)+'px)'
 }
 $('hud').addEventListener('pointerdown',e=>{
-  if(!active) return
+  if(!active || !s.player.hp) return
   touch=e.pointerType!=='mouse'
   $('touch').hidden=!touch
   const button=e.target.closest('button')?.id
@@ -195,7 +198,7 @@ $('hud').addEventListener('pointerdown',e=>{
   if(e.pointerType!=='mouse') $('hud').setPointerCapture(e.pointerId)
 })
 document.addEventListener('pointermove',e=>{
-  if(!active) return
+  if(!active || !s.player.hp) return
   if(document.pointerLockElement && e.pointerType==='mouse') return aim(e.movementX,e.movementY,true)
   const finger=fingers.get(e.pointerId)
   if(!finger) return
@@ -275,6 +278,10 @@ function frame(now) {
   if((input.x||input.z) && steps<0){play('step');steps=s.player.crouch?.63:.36}
   for(let remaining=dt;remaining>0 && active;remaining-=.033) tick(s,input,Math.min(remaining,.033),signal)
   if(!active) return
+  if(!s.player.hp) {
+    s.fall=(s.fall||0)+dt
+    if(s.fall>=.7) return result(false)
+  }
   const marker=view.render(s,input,dt)
   updateHUD(s.player,marker,dt)
   frameId=requestAnimationFrame(frame)

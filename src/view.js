@@ -1,9 +1,54 @@
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { batch, group, glow, scenery } from './scenery.js'
-import { ground, eye, objectives, clamp } from './mission.js'
+import { ground, eye, objectives, clamp, sight } from './mission.js'
 
 import { soldier } from './guard.js'
+
+// One short-lived burst per shot. Debris reflects off the surface towards the
+// shooter and falls under gravity. Snow scatters upwards instead.
+function debris(scene) {
+  const mesh=new T.InstancedMesh(new T.IcosahedronGeometry(1),new T.MeshBasicMaterial(),32)
+  mesh.frustumCulled=false
+  mesh.count=0
+  scene.add(mesh)
+  const particles=Array.from({length:mesh.instanceMatrix.count},()=>({
+    point:new T.Vector3(),velocity:new T.Vector3(),life:0
+  }))
+  const piece=new T.Object3D()
+  let cursor=0
+  function impact(hit) {
+    const snow=hit.material==='snow',metal=hit.material==='metal',gear=hit.material==='gear'
+    const color=new T.Color({snow:0xeffaff,metal:0xffb14f,gear:0x45525f,stone:0x8b9194}[hit.material])
+    for(let i=0;i<(gear?6:16);i++) {
+      const p=particles[cursor++%particles.length]
+      const speed=metal?4.4:gear?1.6:2.6
+      p.point.set(hit.x-hit.dx*.09,hit.y-hit.dy*.09,hit.z-hit.dz*.09)
+      p.velocity.set(Math.random()-.5-hit.dx*.43,Math.random()+(snow?.45:0),Math.random()-.5-hit.dz*.43).multiplyScalar(speed)
+      p.life=.22+Math.random()*.24
+      p.size=(gear?.018:.043)*(.5+Math.random())
+      p.color=color
+    }
+  }
+  function animate(dt) {
+    let count=0
+    for(const p of particles) {
+      if((p.life-=dt)<=0) continue
+      p.point.addScaledVector(p.velocity,dt)
+      p.point.y-=4.905*dt*dt
+      p.velocity.y-=9.81*dt
+      if(p.point.y<ground(p.point.x,p.point.z)) {p.life=0;continue}
+      piece.position.copy(p.point)
+      piece.scale.setScalar(p.size*Math.min(1,p.life*6))
+      piece.updateMatrix()
+      mesh.setMatrixAt(count,piece.matrix)
+      mesh.setColorAt(count++,p.color)
+    }
+    mesh.count=count
+    if(count) mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true
+  }
+  return {impact,animate}
+}
 
 export async function createView(state) {
   const renderer=new T.WebGLRenderer({antialias:true,alpha:false})
@@ -17,7 +62,25 @@ export async function createView(state) {
   const light=new T.DirectionalLight(0xfff4de,2.6)
   light.position.set(-2,4,-2)
   fore.add(light,new T.HemisphereLight(0xe7f4ff,0xa7c5e0,1.7))
-  const [world,model]=await Promise.all([scenery(scene),new GLTFLoader().loadAsync('./assets/rifle.glb')])
+  const [world,model,cloth]=await Promise.all([
+    scenery(scene),new GLTFLoader().loadAsync('./assets/rifle.glb'),
+    new T.TextureLoader().loadAsync('./assets/ripstop.webp')
+  ])
+  cloth.colorSpace=T.SRGBColorSpace
+  cloth.wrapS=cloth.wrapT=T.MirroredRepeatWrapping
+  // The rifle export has vertex colours only. Project along the forearm in model space.
+  model.scene.traverse(part=>{
+    if(part.material?.name!=='Ripstop') return
+    const pos=part.geometry.attributes.position
+    const uv=new T.BufferAttribute(new Float32Array(pos.count*2),2)
+    for(let i=0;i<pos.count;i++) {
+      const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i)
+      uv.setXY(i,(x-y)*2.4,(x+y-z)*1.8)
+    }
+    part.geometry.setAttribute('uv',uv)
+    part.material.map=cloth
+    part.material.color.multiplyScalar(4)
+  })
   const gun=group(fore)
   gun.add(model.scene)
   const guards=state.guards.map(()=>soldier(scene))
@@ -29,8 +92,11 @@ export async function createView(state) {
     return {body,lamp:glow(body,0,0,-.56,0xff290d,1.12)}
   })
   const smoke=Array.from({length:9},()=>glow(scene,22,1,-34,0x37efa8,3))
-  const sparks=glow(scene,0,0,0,0xffbb66,.52)
-  let sparkTime=0,kick=0,walk=0
+  const chips=debris(scene)
+  const flash=glow(gun,0,0,-1.04,0xffb568,.22)
+  const casing=new T.Mesh(new T.CylinderGeometry(.006,.006,.044,8),new T.MeshStandardMaterial({color:0xeeba67,metalness:.38}))
+  fore.add(casing)
+  let walk=0
   const flakes=new Float32Array(1050*3)
   for(let i=0;i<flakes.length;i++) flakes[i]=Math.random()*36-18
   const points=new T.BufferGeometry()
@@ -50,13 +116,13 @@ export async function createView(state) {
   document.body.prepend(renderer.domElement)
   const projected=new T.Vector3()
   function render(s,input,dt) {
-    const p=s.player,t=s.time,pace=Math.hypot(input.x,input.z)
+    const p=s.player,t=s.time+(s.fall||0),pace=Math.hypot(input.x,input.z)
     walk+=dt*(p.crouch?6:10)*pace
-    kick=Math.max(0,kick-dt*7)
-    sparkTime-=dt
-    sparks.visible=sparkTime>0
-    camera.position.set(p.x,eye(p),p.z)
-    camera.rotation.set(p.pitch,-p.yaw,0,'YXZ')
+    chips.animate(dt)
+    const aim=sight(p),fall=s.fall||0
+    const drop=Math.min(eye(p)-ground(p.x,p.z)-.28,4.905*fall*fall)
+    camera.position.set(p.x,eye(p)-drop,p.z)
+    camera.rotation.set(aim.pitch-.22*fall,-aim.yaw,aim.roll-.77*fall,'YXZ')
     const fov=camera.aspect<1?83:clamp(95/camera.aspect,53,69)
     camera.fov=input.scope?fov*.27:fov
     camera.updateProjectionMatrix()
@@ -77,7 +143,7 @@ export async function createView(state) {
     })
     guards.forEach((animate,i)=>{
       const g=s.guards[i]
-      animate(g,ground(g.x,g.z),t,dt,i)
+      animate(g,ground(g.x,g.z),t,i)
     })
     for (let i=0;i<flakes.length;i+=3) {
       flakes[i]+=dt*1.5
@@ -94,13 +160,21 @@ export async function createView(state) {
     renderer.render(scene,camera)
     if(!input.scope) {
       const reload=Math.sin(p.reload/1.55*Math.PI)
-      gun.position.set(Math.sin(walk)*.009*pace,Math.sin(t*1.74)*.002+Math.cos(2*walk)*.005*pace-.08*reload,kick*.056)
-      gun.rotation.set(kick*.047-reload*.36,reload*.26,-reload*.55)
+      const age=t-(p.lastShot??-1)
+      const kick=age<.235 ? 32*age*Math.exp(1-32*age) : 0
+      gun.position.set(Math.sin(walk)*.009*pace,Math.sin(t*1.74)*.002+Math.cos(2*walk)*.005*pace-.08*reload-.46*fall,kick*.05)
+      gun.rotation.set(kick*.052-reload*.36-aim.pitch*.06,reload*.26,-reload*.55-aim.roll*.7)
+      flash.visible=age<.055
+      casing.visible=age<.21
+      if(casing.visible) {
+        casing.position.set(.04+1.85*age,.026+1.14*age-4.905*age*age,-.4+.35*age)
+        casing.rotation.set(age*26,age*31,age*18)
+      }
       renderer.clearDepth()
       renderer.render(fore,eyeCam)
     }
     const o=objectives[s.stage]
     if(o) return projected.set(o.x,2.3,o.z).project(camera)
   }
-  return {render,fire(){kick=1},impact(v){sparks.position.copy(v);sparkTime=.12}}
+  return {render,impact:chips.impact}
 }

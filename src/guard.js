@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { batch, group, glow } from './scenery.js'
+import { ground, trace } from './mission.js'
 
 const fabric=0x586775, folds=0x404e5a, armor=0x222c33, belt=0x13191e
 const trim=0x353e41, visor=0xe59237, patch=0xe54621
@@ -65,6 +66,7 @@ function upperBody(parent) {
   profile(armor,0,-.043,1.2,[.772,.156],[.791,.156])
   box(armor,0,.835,-.216,.074,.065,.026)
   box(trim,0,.842,-.235,.046,.042,.021)
+  finish().castShadow=false
   // Bent elbows and gloved hands grip the rifle in a shouldered stance.
   for(const side of [-1,1]) {
     const shoulder=[side*.221,.489,-.02]
@@ -85,8 +87,11 @@ function upperBody(parent) {
   beam(armor,.077,.52,-.902,.077,.52,-.998,.032)
   beam(belt,.077,.608,-.226,.077,.608,-.478,.042)
   beam(trim,.077,.608,-.441,.077,.608,-.502,.053)
-  finish().castShadow=false
-  return torso
+  const arms=finish()
+  arms.castShadow=false
+  arms.geometry.translate(0,-.489,.02)
+  arms.position.set(0,.489,-.02)
+  return {torso,arms}
 }
 
 function leg(parent,side) {
@@ -106,32 +111,77 @@ function leg(parent,side) {
   b.finish().castShadow=false
   return {thigh,shin}
 }
+// Test the space for the shoulders and feet. A wall can deflect a fall sideways.
+function fallDirection(g) {
+  const direction=Math.atan2(g.strike?.dx??0,g.strike?.dz??1)
+  let best=direction,space=0
+  for(const turn of [0,.55,-.55,1.1,-1.1,Math.PI/2,-Math.PI/2,Math.PI]) {
+    const a=direction+turn,x=Math.sin(a),z=Math.cos(a)
+    const clearance=trace(g.x,0,g.z,x,0,z,1.34,true)+trace(g.x,0,g.z,-x,0,-z,.64,true)
+    if(clearance>space) {space=clearance;best=a}
+    if(space>=1.98) break
+  }
+  return new T.Vector3(Math.sin(best),0,Math.cos(best))
+}
+
 export function soldier(scene) {
-  const body=group(scene),torso=upperBody(body)
+  const body=group(scene),{torso,arms}=upperBody(body)
   const legs=[leg(body,-1),leg(body,1)]
   const flash=glow(torso,.077,.52,-1.02,0xffbb55,1.7)
   const shadow=new T.Mesh(new T.CircleGeometry(.4,16),new T.MeshBasicMaterial({color:0x1d3545,opacity:.34,transparent:true}))
   shadow.rotation.x=-Math.PI/2
   scene.add(shadow)
-  let gait=0,fall=0
-  return (g,y,t,dt,i)=>{
+  let gait=0,fallen,dir
+  const axis=new T.Vector3(),hip=new T.Vector3(),tilt=new T.Quaternion()
+  return (g,y,t,i)=>{
     const d=Math.hypot(body.position.x-g.x,body.position.z-g.z)
     const moving=d>.0001 && d<1 && g.hp
     if(moving) gait+=d*5.8
-    fall=g.hp?0:Math.min(1,fall+dt*3)
+    const age=t-(g.strike?.time??-1)
+    const fired=t-(g.lastShot??-1)
     const stride=moving?Math.sin(gait):.26
     const ready=g.suspicion>.15 || g.search
-    torso.rotation.x=(ready?.035:-.19)+Math.sin(t*2.6+i)*.014
-    body.rotation.set(fall*Math.PI/2,-g.yaw,0,'YXZ')
-    body.position.set(g.x,y-.006+(moving?.024*Math.cos(gait*2):0),g.z)
-    if(fall) body.position.y=y+fall*.31
+    const low=g.strike?.height<.85
+    const flinch=age<.42?Math.sin(age*9)*Math.exp(-age*6):0
+    const recoil=fired<.3?Math.sin(fired*13)*Math.exp(-fired*10):0
+    const bend=g.hp?(low?.65:.15)*flinch:Math.min(1,age*4)
+    torso.rotation.set((ready?.035:-.19)+Math.sin(t*2.6+i)*.014+recoil*.23,0,0)
+    arms.rotation.x=-flinch*.26
+    body.rotation.set(0,-g.yaw,0)
+    hip.set(g.x,y+.9+(moving?.024*Math.cos(gait*2):0),g.z)
+    if(g.hp) {
+      hip.y-=bend*.18
+      if(g.strike) {
+        axis.set(g.strike.dz,0,-g.strike.dx).normalize().applyAxisAngle(yAxis,g.yaw)
+        tilt.setFromAxisAngle(axis,flinch*(low?.17:.44))
+        torso.quaternion.premultiply(tilt)
+      }
+    } else {
+      if(fallen!==g) {fallen=g;dir=fallDirection(g)}
+      const duration=low?.62:.51
+      const time=Math.min(1,age/duration)
+      const settle=Math.max(0,age-duration)
+      const bounce=.067*Math.sin(settle*22)*Math.exp(-settle*10)
+      const lean=time*time*(2-time)
+      hip.addScaledVector(dir,lean*.39)
+      const floor=ground(hip.x,hip.z)
+      const slope=Math.atan(ground(hip.x+dir.x,hip.z+dir.z)-floor)
+      hip.y=floor+.225+.675*(1-lean)+bounce
+      axis.set(dir.z,0,-dir.x)
+      body.quaternion.premultiply(tilt.setFromAxisAngle(axis,lean*(Math.PI/2-slope)-bounce))
+      torso.rotation.x=-.09-.32*Math.sin(time*Math.PI)
+      arms.rotation.x=-.93*lean+bounce
+    }
+    body.position.copy(hip).addScaledVector(axis.copy(yAxis).applyQuaternion(body.quaternion),-.906)
     legs.forEach(({thigh,shin},j)=>{
       const direction=j?1:-1
-      thigh.rotation.z=.077*direction
-      thigh.rotation.x=.211+stride*.417*direction
-      shin.rotation.x=-.35-(moving?Math.max(0,Math.cos(gait)*direction)*.62:0)
+      thigh.rotation.z=(.077+bend*.14)*direction
+      thigh.rotation.x=.211+stride*.417*direction+bend*.37
+      shin.rotation.x=-.35-bend*.61-(moving?Math.max(0,Math.cos(gait)*direction)*.62:0)
     })
-    shadow.position.set(g.x,y+.026,g.z)
-    flash.visible=!!g.hp && g.fire>1.54+i*.055
+    shadow.position.set(hip.x,ground(hip.x,hip.z)+.05,hip.z)
+    shadow.scale.x=g.hp?1:1.85
+    shadow.rotation.z=g.hp?0:-Math.atan2(dir.z,dir.x)
+    flash.visible=!!g.hp && fired<.08
   }
 }

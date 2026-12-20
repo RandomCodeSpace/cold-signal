@@ -6,7 +6,8 @@ await mkdir('dist/assets',{recursive:true})
 await build({entryPoints:['src/game.js'],bundle:true,format:'esm',target:'es2022',minify:true,outfile:'dist/game.js'})
 const files=['index.html','style.css','manifest.webmanifest',
   'assets/icon-192.png','assets/icon-512.png','assets/grit.png',
-  'assets/cover.webp','assets/ridge.webp','assets/rifle.glb']
+  'assets/cover.webp','assets/ridge.webp','assets/rifle.glb',
+  'assets/spruce.webp','assets/snow.webp','assets/granite.webp','assets/concrete.webp','assets/siding.webp','assets/ripstop.webp']
 for (const file of files) await copyFile(file,'dist/'+file)
 await copyFile('node_modules/@fontsource/anton/files/anton-latin-400-normal.woff2','dist/assets/anton.woff2')
 await copyFile('node_modules/@fontsource/anton/LICENSE','dist/anton-license.txt')

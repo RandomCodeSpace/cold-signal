@@ -1,0 +1,17 @@
+{
+  "id": "./",
+  "name": "Cold Signal",
+  "short_name": "Cold Signal",
+  "description": "Infiltrate the Kestrel Pass communications station in a single-player tactical shooter.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#101923",
+  "theme_color": "#101923",
+  "icons": [
+    {"src":"./assets/icon-192.png","sizes":"192x192","type":"image/png"},
+    {"src":"./assets/icon-512.png","sizes":"512x512","type":"image/png"},
+    {"src":"./assets/icon-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
+  ]
+}

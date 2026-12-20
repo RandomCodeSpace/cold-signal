@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#101923">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Cold Signal</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./assets/icon-192.png">
+<link rel="icon" href="./assets/icon-192.png">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main id="menu">
+  <div id="home">
+    <div class="eyebrow"><i></i>MISSION 01 <b>/</b> KESTREL PASS</div>
+    <h1>COLD<br>SIGNAL</h1>
+    <button class="primary" id="deploy"><span>Deploy</span><svg viewBox="0 0 24 24"><path d="m5 5 7 7-7 7m8-14 7 7-7 7"/></svg></button>
+    <button id="new" hidden>New mission</button>
+    <button class="guide"><svg viewBox="0 0 24 24"><path d="m2 5 6-2 8 2 6-2v16l-6 2-8-2-6 2zm6-2v16m8-14v16"/></svg>Field guide</button>
+  </div>
+  <div id="status" role="status"></div>
+</main>
+<div id="hud" hidden>
+  <div id="shade"></div>
+  <div id="optic" hidden><div></div></div>
+  <div id="cross"></div><div id="hit"></div>
+  <div id="objective"><small>KESTREL PASS <b id="stage"></b></small><strong id="task"></strong></div>
+  <div id="compass"></div>
+  <div id="warning"></div>
+  <div id="marker"><i></i><span></span></div>
+  <div id="bearing"></div>
+  <div id="notice"></div>
+  <button id="pause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M7 4v16M17 4v16" stroke-width="5"/></svg></button>
+  <div id="health"><b>+</b><span>100</span><i></i><small></small></div>
+  <button id="ammo" aria-label="Reload"><small>SR4 / SUPPRESSED</small><strong></strong><span></span></button>
+  <div id="touch">
+    <div id="stick"><i></i></div>
+    <button id="scope" aria-label="Scope"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="11"/><path d="M16 0v10m0 12v10M0 16h10m12 0h10"/></svg></button>
+    <button id="fire" aria-label="Fire"><svg viewBox="0 0 32 32"><path d="M11 30h10V11Q20 4 16 2q-4 2-5 9ZM11 12h10M11 26h10" transform="rotate(36 16 16)" fill="currentColor"/><path d="m13 11 8 6m-16 4 8 6" stroke="#36414a"/></svg></button>
+    <button id="crouch" aria-label="Crouch"><svg viewBox="0 0 32 32"><circle cx="20" cy="5" r="3" fill="currentColor"/><path d="m18 11-7 8 10 2 4 8m-14-9-2 7H2m13-13 6 2 7-3" stroke-width="3.5"/></svg></button>
+  </div>
+  <button id="use" hidden></button>
+</div>
+<section id="panel" hidden>
+  <article>
+    <div class="eyebrow"><i></i>MISSION 01 <b>/</b> KESTREL PASS</div>
+    <h2></h2>
+    <div id="details"></div>
+    <button class="primary" id="resume"></button>
+    <button class="guide">Field guide</button>
+    <button id="exit">Main menu</button>
+  </article>
+</section>
+<button id="sound" aria-label="Toggle sound"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3Z"/><path id="waves" d="M15 8q4 4 0 8m3-11q7 7 0 14"/></svg></button>
+<script type="module" src="./game.js"></script>
+</body>
+</html>

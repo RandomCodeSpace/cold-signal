@@ -1,0 +1,20 @@
+import { build } from 'esbuild'
+import { mkdir, copyFile, readFile, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+
+await mkdir('dist/assets',{recursive:true})
+await build({entryPoints:['src/game.js'],bundle:true,format:'esm',target:'es2022',minify:true,outfile:'dist/game.js'})
+const files=['index.html','style.css','manifest.webmanifest',
+  'assets/icon-192.png','assets/icon-512.png','assets/grit.png',
+  'assets/cover.webp','assets/ridge.webp','assets/rifle.glb']
+for (const file of files) await copyFile(file,'dist/'+file)
+await copyFile('node_modules/@fontsource/anton/files/anton-latin-400-normal.woff2','dist/assets/anton.woff2')
+await copyFile('node_modules/@fontsource/anton/LICENSE','dist/anton-license.txt')
+await copyFile('node_modules/three/LICENSE','dist/three-license.txt')
+
+const assets=[...files,'game.js','assets/anton.woff2']
+const hash=createHash('sha256')
+for (const file of assets) hash.update(await readFile('dist/'+file))
+const worker=await readFile('src/sw.js','utf8')
+const version=hash.update(worker).digest('hex').slice(0,16)
+await writeFile('dist/sw.js','const version='+JSON.stringify(version)+', files='+JSON.stringify(assets)+'\n'+worker)

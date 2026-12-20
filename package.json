@@ -1,0 +1,16 @@
+{
+  "name": "cold-signal",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@fontsource/anton": "5.3.1",
+    "esbuild": "0.28.2"
+  }
+}

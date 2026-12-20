@@ -1,3 +1,5 @@
+import { outcrop, traceRocks } from './rocks.js'
+
 // North is -Z. Bearings increase clockwise from north.
 export const objectives = [
   { x: -11, z: 12.5, name: 'Disable cameras', action: 'Cut power' },
@@ -11,7 +13,17 @@ const routes = [
   [[17, 4], [1, 4], [1, 8], [17, 8]],
   [[-5, -9], [12, -9], [12, -14], [-5, -14]],
   [[-19, -22], [3, -22], [3, -19], [-19, -19]],
-  [[21, -19], [21, -2], [17, -2], [17, -19]]
+  [[21, -19], [21, -2], [17, -2], [17, -19]],
+  [[19,23], [10,23], [11,25], [21,25]],
+  [[-25,22], [-21,22], [-20,25], [-25,25]],
+  [[-24,-11], [-24,-2], [-19,-2], [-19,-11]],
+  [[25,13], [20,14], [20,3], [25,1]],
+  [[0,-6], [-4,-7], [-5,1], [0,1]],
+  [[-14,3], [-5,3.6], [-2,2], [-10,3.8]],
+  [[14,-22], [15,-14], [24,-16], [24,-23]],
+  [[3,-30], [12,-30], [17,-32], [13,-35], [1,-35]],
+  [[-23,-24], [-13,-24], [-16,-16], [-23,-17]],
+  [[29,5], [29,-16], [24,-2], [22,2]]
 ]
 export const cameras = [
   { x: 3, z: 17, yaw: Math.PI }, { x: -2, z: -7, yaw: 2.5 },
@@ -28,15 +40,31 @@ export function ground(x, z) {
 }
 
 export const blocks = []
-function block(kind, x, z, w, d, h) {
-  blocks.push({ kind, x, z, w, d, h, left:x-w/2, right:x+w/2, near:z-d/2, far:z+d/2 })
+function bounds(x,z,w,d) {
+  return {left:x-w/2,right:x+w/2,near:z-d/2,far:z+d/2}
+}
+function block(kind, x, z, w, d, h, door) {
+  blocks.push({ kind, door, x, z, w, d, h, ...bounds(x,z,w,d) })
 }
 for (const [x,z,w,d] of [
   [-24,18,6,.25], [-10,18,14,.25], [15,18,24,.25], [-27,-4,.25,44],
   [27,10,.25,16], [27,-15,.25,22], [-6,-26,42,.25], [24,-26,6,.25]
 ]) block('fence',x,z,w,d,2.7)
-for (const [x,z,w,d,h] of [[-11,8,8,7,3.7],[15,12,9,6,4.4],[-10,-4,7,8,4],
-  [9,-19,8,6,4.5],[-11,-18,6,6,2.7]]) block('building',x,z,w,d,h)
+// The same door openings and supply locations drive collision, scenery and the map.
+export const cabins=[
+  [-11,8,8,7,3.7],[15,12,9,6,4.4],[-10,-4,7,8,4],[9,-19,8,6,4.5]
+].map(([x,z,w,d,h],id)=>{
+  const door={x:x-w/4,z:z+d/2}
+  const cache={x,z:z-d/2+1}
+  block('wall',x,z-d/2,w,.26,h)
+  for(const side of [-1,1]) block('wall',x+side*w/2,z,.26,d,h)
+  block('wall',x-3*w/8-.45,door.z,w/4-.9,.26,h)
+  block('wall',x+w/8+.45,door.z,w*3/4-.9,.26,h)
+  block('door',door.x,door.z,1.8,.26,h,id)
+  block('cache',cache.x,cache.z,2.6,1,.82)
+  return {x,z,w,d,h,door,cache,id,kind:'cabin'}
+})
+block('building',-11,-18,6,6,2.7)
 // Operations has a south entrance and an east exit.
 for (const [x,z,w,d] of [[7,-7,10,.3],[2,-3,.3,8],[4,1,4,.3],[10,1,4,.3],
   [12,0,.3,2],[12,-5,.3,4]]) block('wall',x,z,w,d,3.6)
@@ -51,30 +79,46 @@ for (const [x,z,w,d,h] of [[-7,41,5,4,2],[6,39,4,4,2],[-2,33,4,3,1.7],[-12,30,5,
 for (const c of cameras) block('pole',c.x,c.z,.28,.28,3.6)
 for (const b of blocks) b.y = ground(b.x,b.z)
 
-export function blocked(x,z,r=.36) {
+export const rocks=blocks.filter(b=>b.kind==='rock').flatMap(outcrop)
+// Overhead cover stops bullets and grenades while leaving the floor walkable.
+const solids=blocks.filter(b=>b.kind!=='rock' && b.kind!=='fence')
+for(const {x,z,w,d,h,door} of cabins) {
+  solids.push({...bounds(x,z,w+.45,d+.45),bottom:h-.12,y:0,h:h+.27})
+  solids.push({...bounds(door.x,door.z,1.8,.28),bottom:2.45,y:0,h})
+}
+solids.push({...bounds(7,-3,10.7,8.7),bottom:3.54,y:0,h:3.95})
+
+export function blocked(x,z,r=.36,open=[]) {
   return Math.abs(x)>31 || z < -38 || z > 49 ||
-    blocks.some(b=>x>b.left-r && x<b.right+r && z>b.near-r && z<b.far+r)
+    blocks.some(b=>!(b.kind==='door' && open.includes(b.door)) && x>b.left-r && x<b.right+r && z>b.near-r && z<b.far+r)
 }
 
 // Return distance to the first solid along a unit ray. Chain link passes light and rounds.
-export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact) {
+export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact,open=[]) {
   const r = walk ? .37 : 0
   const ix = 1/(dx || 1e-9), iz = 1/(dz || 1e-9), iy = 1/(dy || 1e-9)
-  for (const b of blocks) {
-    if (!walk && b.kind==='fence') continue
+  for (const b of walk?blocks:solids) {
+    if (b.kind==='door' && open.includes(b.door)) continue
     const a = (b.left-r-x)*ix, c = (b.right+r-x)*ix
     const e = (b.near-r-z)*iz, f = (b.far+r-z)*iz
     let start = Math.max(0,Math.min(a,c),Math.min(e,f))
     let end = Math.min(Math.max(a,c),Math.max(e,f))
+    let vertical=false
     if (!walk) {
-      start = Math.max(start,Math.min((-2-y)*iy,(b.y+b.h-y)*iy))
-      end = Math.min(end,Math.max((-2-y)*iy,(b.y+b.h-y)*iy))
+      const low=((b.bottom??-2)-y)*iy, high=(b.y+b.h-y)*iy
+      vertical=Math.min(low,high)>start
+      start = Math.max(start,Math.min(low,high))
+      end = Math.min(end,Math.max(low,high))
     }
     if (start <= end && start < limit) {
       limit = start
-      if(impact) impact.material=b.kind==='pole'||b.kind==='crate'?'metal':'stone'
+      if(impact) {
+        impact.material=b.kind==='pole'||b.kind==='crate'?'metal':'stone'
+        impact.vertical=vertical
+      }
     }
   }
+  if(!walk) limit=traceRocks(rocks,x,y,z,dx,dy,dz,limit,impact)
   if (!walk && (impact || z>22 || z+dz*limit>22)) {
     const step=.5/Math.max(1,Math.hypot(dx,dy,dz))
     const below=t=>y+dy*t<ground(x+dx*t,z+dz*t)
@@ -83,6 +127,7 @@ export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact) {
       if(!below(end)) continue
       if(!impact) return i
       impact.material='snow'
+      impact.vertical=true
       let start=i
       for(let j=0;j<7;j++) {
         const mid=(start+end)/2
@@ -94,17 +139,18 @@ export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact) {
   }
   return limit
 }
-function visible(a,y,b,by) {
-  return trace(a.x,y,a.z,b.x-a.x,by-y,b.z-a.z,1)===1
+function visible(a,y,b,by,open) {
+  return trace(a.x,y,a.z,b.x-a.x,by-y,b.z-a.z,1,false,null,open)===1
 }
 const cell = (x,z) => (Math.round(z)+38)*63+Math.round(x)+31
 const grid = Array.from({length:63*88},(_,i)=> {
   const x=i%63-31,z=Math.floor(i/63)-38
-  return {x,z,wall:blocked(x,z,.38)}
+  const door=cabins.findIndex(c=>Math.abs(x-c.door.x)<1.28 && Math.abs(z-c.door.z)<.51)
+  return {x,z,door,wall:blocked(x,z,.38,[door])}
 })
 // A shared grid allows guards to reach the last reported position around buildings.
-function nextStep(g,goal) {
-  if (trace(g.x,0,g.z,goal.x-g.x,0,goal.z-g.z,1,true)===1) return goal
+function nextStep(g,goal,open) {
+  if (trace(g.x,0,g.z,goal.x-g.x,0,goal.z-g.z,1,true,null,open)===1) return goal
   const source=cell(g.x,g.z), queue=[source], via=new Int16Array(grid.length).fill(-1)
   via[source]=source
   let best=source
@@ -114,6 +160,7 @@ function nextStep(g,goal) {
     if (distance(grid[best],goal)<.8) break
     for (const j of [n-63,n+63,n-1,n+1]) {
       if (via[j]!==-1 || grid[j].wall || Math.abs(grid[j].x-grid[n].x)>1) continue
+      if (grid[j].door>=0 && !open.includes(grid[j].door)) continue
       via[j]=n
       queue.push(j)
     }
@@ -124,20 +171,91 @@ function nextStep(g,goal) {
 
 export function mission() {
   return {
-    player:{x:0,z:45,yaw:0,pitch:-.16,hp:100,crouch:false,ammo:12,reserve:72,reload:0,cool:0},
-    guards:routes.map((route,i)=>({x:route[0][0],z:route[0][1],yaw:i%2?0:Math.PI/2,
+    player:{x:0,z:45,yaw:0,pitch:-.16,hp:100,crouch:false,prone:false,meds:0,grenades:0,auto:false,ammo:12,reserve:72,reload:0,cool:0},
+    guards:routes.map((route,i)=>({x:route[0][0],z:route[0][1],yaw:i<6?(i%2?0:Math.PI/2):Math.atan2(route[1][0]-route[0][0],route[0][1]-route[1][1]),
       hp:2,index:1,suspicion:0,search:0,fire:0,plan:0})),
     cameras:cameras.map(c=>({...c,broken:false,suspicion:0})),
-    time:0,stage:0,alarm:0,alarms:0,shots:0,kills:0,hold:0,quiet:0
+    open:[],looted:[],time:0,stage:0,alarm:0,alarms:0,shots:0,kills:0,hold:0,quiet:0
   }
 }
-export function eye(p) { return ground(p.x,p.z)+(p.crouch?.94:1.65) }
+export function restore(saved) {
+  const fresh=mission()
+  if(!saved) return fresh
+  const copy=structuredClone(saved)
+  // Checkpoints made before the camp expansion have six patrols and no inventory.
+  return {...fresh,...copy,player:{...fresh.player,...copy.player,hp:100},
+    guards:fresh.guards.map((g,i)=>copy.guards[i]??g)}
+}
+export function eye(p) { return ground(p.x,p.z)+(p.prone?.4:p.crouch?.94:1.65) }
+export function stance(p,name) {
+  const enabled=!p[name]
+  p.crouch=p.prone=false
+  p[name]=enabled
+}
 export function canUse(s) {
   const p=s.player, o=objectives[s.stage]
-  return o && distance(p,o)<(s.stage===3?3.5:2.25) && visible(p,eye(p),o,1.2)
+  return o && distance(p,o)<(s.stage===3?3.5:2.25) && visible(p,eye(p),o,1.2,s.open)
+}
+export function interaction(s) {
+  const p=s.player,o=objectives[s.stage]
+  let best=canUse(s)?{action:o.action,distance:distance(p,o),seconds:1.15}:null
+  for(const {door,cache,id} of cabins) {
+    if(s.looted.includes(id)) continue
+    const inside=s.open.includes(id)
+    const target=inside?cache:door
+    const d=distance(p,target)
+    if(d>2.1 || (best && d>=best.distance)) continue
+    if(inside && !visible(p,eye(p),cache,1.2,s.open)) continue
+    best={action:inside?'Loot supplies':'Open door',seconds:inside?.65:.38,id,distance:d}
+  }
+  return best
+}
+function interact(s,input,dt,signal) {
+  const use=input.use && interaction(s)
+  if(!use || s.action!==use.action) s.hold=0
+  s.action=use?.action
+  if(!use) return
+  s.hold+=dt
+  if(s.hold<use.seconds) return
+  s.hold=0
+  const p=s.player
+  if(use.id===undefined) {
+    s.stage++
+    if(s.stage===1) (p.auto?p.other:p).reserve+=24
+    signal(s.stage===4?'win':'checkpoint')
+  } else if(!s.open.includes(use.id)) {
+    s.open.push(use.id)
+    signal('door')
+  } else {
+    s.looted.push(use.id)
+    p.meds++
+    p.grenades++
+    const first=!p.other
+    if(first) {
+      p.other={ammo:30,reserve:60}
+      swap(p)
+    } else (p.auto?p:p.other).reserve+=60
+    signal('loot',first)
+  }
+}
+export function swap(p) {
+  if(!p.other) return
+  const {ammo,reserve}=p
+  Object.assign(p,p.other)
+  p.other={ammo,reserve}
+  p.auto=!p.auto
+  p.reload=0
+  p.cool=.24
+  delete p.lastShot
+}
+export function heal(p) {
+  if(!p.meds || p.hp<=0 || p.hp>=100) return false
+  p.meds--
+  p.hp=Math.min(100,p.hp+60)
+  return true
 }
 export function reload(p,signal) {
-  if (!p.reload && p.ammo<12 && p.reserve) {
+  if (!p.reload && p.ammo<(p.auto?30:12) && p.reserve) {
     p.reload=1.55
     signal('reload')
   }
@@ -150,11 +268,11 @@ function investigate(g,p,seconds) {
 function alarm(s,signal) {
   if (!s.alarm) {
     s.alarms++
-    s.guards.forEach((g,i)=>{g.fire=.55+.18*i})
+    s.guards.forEach((g,i)=>{g.fire=.55+.14*(i%5)})
     signal('alarm')
   }
   if (s.alarm<7.5) {
-    for (const g of s.guards) if (g.hp && distance(g,s.player)<39) investigate(g,s.player,8)
+    for (const g of s.guards) if (g.hp && distance(g,s.player)<19) investigate(g,s.player,8)
   }
   s.alarm=8
 }
@@ -180,21 +298,74 @@ function settle(r,dt) {
 export function sight(p) {
   return {pitch:p.pitch+(p.recoil?.pitch||0),yaw:p.yaw+(p.recoil?.yaw||0),roll:p.recoil?.roll||0}
 }
+export function throwGrenade(s) {
+  const p=s.player
+  if(!p.grenades || s.frag || !p.hp) return
+  const {yaw,pitch}=sight(p),elevation=clamp(pitch+.27,-.95,1.25)
+  const speed=14*Math.cos(elevation)
+  p.grenades--
+  s.frag={x:p.x,y:eye(p),z:p.z,vx:Math.sin(yaw)*speed,vy:14*Math.sin(elevation),vz:-Math.cos(yaw)*speed,fuse:1.9}
+}
+
+function grenade(s,dt,signal) {
+  const f=s.frag
+  f.vy-=9.81*dt
+  const dx=f.vx*dt,dy=f.vy*dt,dz=f.vz*dt
+  const contact={}
+  const hit=trace(f.x,f.y,f.z,dx,dy,dz,1,false,contact,s.open)
+  const travel=hit<1?Math.max(0,hit-.01):1
+  f.x+=dx*travel
+  f.y+=dy*travel
+  f.z+=dz*travel
+  const floor=ground(f.x,f.z)+.1
+  if(f.y<floor || (hit<1 && contact.vertical)) {
+    f.y=Math.max(f.y,floor)
+    f.vy*=-.26
+    f.vx*=.58
+    f.vz*=.58
+  } else if(hit<1) {
+    f.vx*=-.25
+    f.vz*=-.25
+  }
+  f.fuse-=dt
+  if(f.fuse>0) return
+  s.frag=null
+  s.blast={x:f.x,y:f.y,z:f.z,time:s.time}
+  signal('blast',f)
+  for(const g of s.guards) {
+    if(!g.hp) continue
+    const d=Math.max(.01,distance(f,g))
+    if(Math.hypot(d,ground(g.x,g.z)+1-f.y)<6 && visible(f,f.y,g,ground(g.x,g.z)+1,s.open)) {
+      g.hp=0
+      g.strike={time:s.time,dx:(g.x-f.x)/d,dz:(g.z-f.z)/d,height:1}
+      s.kills++
+      signal('down')
+    } else if(d<32) investigate(g,f,7)
+  }
+  const p=s.player,d=Math.hypot(distance(p,f),eye(p)-f.y)
+  if(d<6 && visible(f,f.y,p,eye(p),s.open)) {
+    p.hp=Math.max(0,p.hp-Math.round(24*(6-d)))
+    s.quiet=0
+    impulse(p,1.65,0,1)
+    signal('damage',f)
+  }
+}
+
 function shoot(s,signal,scope) {
   const p=s.player
   if (p.cool || p.reload) return
   if (!p.ammo) return reload(p,signal)
   p.ammo--
-  p.cool=.235
+  p.cool=p.auto?.095:.235
   s.shots++
   const {pitch,yaw}=sight(p)
   const y=eye(p), dx=Math.sin(yaw)*Math.cos(pitch), dz=-Math.cos(yaw)*Math.cos(pitch), dy=Math.sin(pitch)
-  const strength=(p.crouch?.68:1)*(scope?.74:1)
+  const strength=(p.prone?.42:p.crouch?.68:1)*(scope?.74:1)*(p.auto?.7:1)
   impulse(p,1.24*strength,.32*Math.sin(s.shots*2)*strength,-.24*strength)
   p.lastShot=s.time
-  signal('fire')
+  signal(p.auto?'burst':'fire')
   const impact={dx,dy,dz}
-  let range=trace(p.x,y,p.z,dx,dy,dz,110,false,impact), target, height
+  let range=trace(p.x,y,p.z,dx,dy,dz,110,false,impact,s.open), target, height
   for (const c of [...s.guards,...s.cameras]) {
     if (c.hp===0 || c.broken || (c.broken===false && s.stage)) continue
     const x=c.x-p.x,z=c.z-p.z, t=(x*dx+z*dz)/(dx*dx+dz*dz)
@@ -223,16 +394,20 @@ function shoot(s,signal,scope) {
     signal(target.hp?'hit':'down')
   }
   for (const g of s.guards) {
-    if (g.hp && (distance(g,p)<13 || Math.hypot(g.x-p.x-dx*range,g.z-p.z-dz*range)<4))
-      investigate(g,p,6)
+    if(!g.hp) continue
+    const nearby=Math.hypot(g.x-p.x-dx*range,g.z-p.z-dz*range)<6
+    if(nearby || distance(g,p)<(p.auto?37:14)) {
+      investigate(g,p,7)
+      g.suspicion=Math.max(g.suspicion,nearby?.68:.36)
+    }
   }
   if(impact.material) signal('impact',{...impact,x:p.x+dx*range,y:y+dy*range,z:p.z+dz*range})
 }
 function detect(s,g,y,arc,range,dt,signal) {
   const p=s.player,d=distance(g,p)
   const seen=d<range && (d<2.2 || Math.abs(angle(bearing(g,p)-g.yaw))<arc)
-    && visible(g,y,p,eye(p)-.09)
-  const rate=(p.crouch?.49:.92)*(1.75-d/range)
+    && visible(g,y,p,eye(p)-.09,s.open)
+  const rate=(p.prone?.31:p.crouch?.49:.92)*(1.75-d/range)
   g.suspicion=clamp(g.suspicion+dt*(seen?(s.alarm?3:rate):-.55),0,1)
   if (seen && g.suspicion>=1) alarm(s,signal)
   return seen
@@ -240,13 +415,16 @@ function detect(s,g,y,arc,range,dt,signal) {
 function patrol(s,g,i,dt,noise,signal) {
   if(g.strike && s.time-g.strike.time<.25) return
   const p=s.player,d=distance(g,p)
-  const seen=detect(s,g,ground(g.x,g.z)+1.6,g.search?1.3:.84,(p.crouch?18:29)+(g.search?10:0),dt,signal)
+  const uphill=Math.max(0,ground(p.x,p.z)-ground(g.x,g.z))
+  const range=g.search?48:Math.max(6,(p.prone?11:p.crouch?18:29)-uphill*1.2)
+  const seen=detect(s,g,ground(g.x,g.z)+1.6,g.search?1.45:.93,range,dt,signal)
+  g.aim=seen?Math.atan2(eye(p)-ground(g.x,g.z)-1.46,d):0
   g.fire=Math.max(0,g.fire-dt)
   if (seen && g.suspicion>=1) {
     g.yaw=bearing(g,p)
     investigate(g,p,8)
     if (!g.fire) {
-      g.fire=1.62+i*.055
+      g.fire=1.34+(i%5)*.09
       g.lastShot=s.time
       const side=Math.sin(bearing(p,g)-p.yaw)
       const force=d<10?1:.72
@@ -254,6 +432,10 @@ function patrol(s,g,i,dt,noise,signal) {
       p.hp=Math.max(0,p.hp-(d<10?15:9))
       s.quiet=0
       signal('damage',g)
+    } else if(d>4 && g.fire>.42) {
+      // Sidestep between shots without moving through cover.
+      const side=Math.sin(s.time*1.7+i)*dt*1.55
+      moveActor(g,Math.cos(g.yaw)*side,Math.sin(g.yaw)*side,s.open)
     }
     return
   }
@@ -263,26 +445,34 @@ function patrol(s,g,i,dt,noise,signal) {
   }
   if (noise>d && !s.alarm) investigate(g,p,4)
   g.search=Math.max(0,g.search-dt)
+  if(!g.search && g.wait>0) {
+    g.wait-=dt
+    g.yaw+=dt*Math.cos(g.wait*4)
+    return
+  }
   const route=routes[i], [x,z]=route[g.index]
   const goal=g.search?g.goal:{x,z}
   if (distance(g,goal)<.65) {
     if (g.search) g.yaw+=dt*1.6
-    else g.index=(g.index+1)%route.length
+    else {
+      g.index=(g.index+1)%route.length
+      g.wait=.45+((i+g.index)%4)*.35
+    }
     g.plan=0
     return
   }
   g.plan-=dt
   if (g.plan<=0 || distance(g,g.step)<.18) {
-    g.step=nextStep(g,goal)
+    g.step=nextStep(g,goal,s.open)
     g.plan=.45
   }
-  const dir=bearing(g,g.step), move=dt*(g.search?2.7:1.26)
+  const dir=bearing(g,g.step), move=dt*(g.search?3.05:1.1+(i%4)*.13)
   g.yaw+=clamp(angle(dir-g.yaw),-dt*4,dt*4)
-  if (Math.abs(angle(dir-g.yaw))<.7) moveActor(g,Math.sin(dir)*move,-Math.cos(dir)*move)
+  if (Math.abs(angle(dir-g.yaw))<.7) moveActor(g,Math.sin(dir)*move,-Math.cos(dir)*move,s.open)
 }
-function moveActor(p,dx,dz) {
-  if (!blocked(p.x+dx,p.z)) p.x+=dx
-  if (!blocked(p.x,p.z+dz)) p.z+=dz
+function moveActor(p,dx,dz,open) {
+  if (!blocked(p.x+dx,p.z,.36,open)) p.x+=dx
+  if (!blocked(p.x,p.z+dz,.36,open)) p.z+=dz
 }
 export function tick(s,input,dt,signal) {
   if (!s.player.hp || s.stage===4) return
@@ -295,28 +485,24 @@ export function tick(s,input,dt,signal) {
   if (p.reload) {
     p.reload=Math.max(0,p.reload-dt)
     if (!p.reload) {
-      const n=Math.min(12-p.ammo,p.reserve)
+      const n=Math.min((p.auto?30:12)-p.ammo,p.reserve)
       p.ammo+=n
       p.reserve-=n
     }
   }
+  if(s.frag) grenade(s,dt,signal)
+  if(!p.hp) return signal('dead')
   if (input.fire) shoot(s,signal,input.scope)
   if(p.recoil) settle(p.recoil,dt)
-  const speed=(input.scope?1.6:p.crouch?2.1:4.65)*dt
+  const speed=(p.prone?.95:input.scope?1.6:p.crouch?2.1:4.65)*dt
   const sin=Math.sin(p.yaw), cos=Math.cos(p.yaw)
-  moveActor(p,(cos*input.x+sin*input.z)*speed,(sin*input.x-cos*input.z)*speed)
-  const noise=p.crouch || input.scope?0:Math.hypot(input.x,input.z)*7
+  moveActor(p,(cos*input.x+sin*input.z)*speed,(sin*input.x-cos*input.z)*speed,s.open)
+  const noise=p.prone || p.crouch || input.scope?0:Math.hypot(input.x,input.z)*7
   if (!s.stage) s.cameras.forEach((c,i)=>{
     c.yaw=cameras[i].yaw+Math.sin(s.time*.74+i)*.86
     if (!c.broken) detect(s,c,3.6,.52,22,dt*1.35,signal)
   })
-  s.guards.forEach((g,i)=>{ if (g.hp) patrol(s,g,i,dt,noise,signal) })
+  s.guards.forEach((g,i)=>{ if (g.hp && p.hp) patrol(s,g,i,dt,noise,signal) })
   if (!p.hp) return signal('dead')
-  s.hold=input.use && canUse(s)?s.hold+dt:0
-  if (s.hold>=1.15) {
-    s.hold=0
-    s.stage++
-    p.reserve+=s.stage===1?24:0
-    signal(s.stage===4?'win':'checkpoint')
-  }
+  interact(s,input,dt,signal)
 }

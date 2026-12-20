@@ -91,7 +91,8 @@ function upperBody(parent) {
   arms.castShadow=false
   arms.geometry.translate(0,-.489,.02)
   arms.position.set(0,.489,-.02)
-  return {torso,arms}
+  torso.name='torso'
+  arms.name='arms'
 }
 
 function leg(parent,side) {
@@ -109,7 +110,8 @@ function leg(parent,side) {
   b.pad(armor,0,-.413,-.062,.085,.073,.157)
   b.pad(belt,0,-.466,-.063,.087,.034,.158)
   b.finish().castShadow=false
-  return {thigh,shin}
+  thigh.name='thigh'+side
+  shin.name='shin'+side
 }
 // Test the space for the shoulders and feet. A wall can deflect a fall sideways.
 function fallDirection(g) {
@@ -124,9 +126,18 @@ function fallDirection(g) {
   return new T.Vector3(Math.sin(best),0,Math.cos(best))
 }
 
+// Clones share the mesh data. Each patrol keeps its own pose and animation.
+let model
 export function soldier(scene) {
-  const body=group(scene),{torso,arms}=upperBody(body)
-  const legs=[leg(body,-1),leg(body,1)]
+  if(!model) {
+    model=new T.Group()
+    upperBody(model)
+    for(const side of [-1,1]) leg(model,side)
+  }
+  const body=model.clone()
+  scene.add(body)
+  const torso=body.getObjectByName('torso'),arms=body.getObjectByName('arms')
+  const legs=[-1,1].map(side=>({thigh:body.getObjectByName('thigh'+side),shin:body.getObjectByName('shin'+side)}))
   const flash=glow(torso,.077,.52,-1.02,0xffbb55,1.7)
   const shadow=new T.Mesh(new T.CircleGeometry(.4,16),new T.MeshBasicMaterial({color:0x1d3545,opacity:.34,transparent:true}))
   shadow.rotation.x=-Math.PI/2
@@ -145,7 +156,7 @@ export function soldier(scene) {
     const flinch=age<.42?Math.sin(age*9)*Math.exp(-age*6):0
     const recoil=fired<.3?Math.sin(fired*13)*Math.exp(-fired*10):0
     const bend=g.hp?(low?.65:.15)*flinch:Math.min(1,age*4)
-    torso.rotation.set((ready?.035:-.19)+Math.sin(t*2.6+i)*.014+recoil*.23,0,0)
+    torso.rotation.set((ready?g.aim||0:-.19)+Math.sin(t*2.6+i)*.014+recoil*.23,0,0)
     arms.rotation.x=-flinch*.26
     body.rotation.set(0,-g.yaw,0)
     hip.set(g.x,y+.9+(moving?.024*Math.cos(gait*2):0),g.z)

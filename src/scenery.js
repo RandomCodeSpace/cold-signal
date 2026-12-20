@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { blocks, ground } from './mission.js'
+import { blocks, cabins, ground, rocks } from './mission.js'
 
 const steel=0x374755, black=0x162027, paint=0xc24729, white=0xa5b2b9
 const up=new T.Vector3(0,1,0)
@@ -168,17 +168,7 @@ function terrain(scene,rng,map,branches) {
   mesh(scene,mergeGeometries(trees),new T.MeshBasicMaterial({map:branches,color:0x93a3ad,side:T.DoubleSide,alphaTest:.34}))
 }
 
-function outcrop(stone,ice,rng,{x,y,z,w,h,d}) {
-  const geo=new T.IcosahedronGeometry(1,3)
-  const pos=geo.attributes.position
-  for(let i=0;i<pos.count;i++) {
-    const a=pos.getX(i),b=pos.getY(i),c=pos.getZ(i)
-    const r=.97+.09*Math.sin(a*8+b*6+x)*Math.cos(c*6+z)+.065*Math.sin(c*13+b*7)
-    pos.setXYZ(i,a*r,Math.sign(b)*Math.pow(Math.abs(b),.76)*r,c*r)
-  }
-  geo.computeVertexNormals()
-  stone.shape(geo,0xffffff,x,y,z,w*.59,h,d*.6)
-  ice.shape(geo,0xffffff,x,y+h*.38,z,w*.52,h*.66,d*.53)
+function gravel(stone,rng,{x,z,w,d}) {
   for(let i=0;i<26;i++) {
     const a=rng()*Math.PI*2,r=.08+rng()**3*.53
     const u=x+Math.cos(a)*w*.52,v=z+Math.sin(a)*d*.53
@@ -226,6 +216,54 @@ function radar(scene) {
   return pivot
 }
 
+function supplyRoom(scene,{x,z,w,d,h,door,cache},b,metal,glass) {
+  const teal=0x52ffd7
+  b.box(steel,x,.025,z,w,.05,d)
+  b.box(black,door.x,(h+2.45)/2,door.z,1.86,h-2.45,.28)
+  for(const side of [-1,1]) b.box(steel,door.x+side*.93,1.24,door.z,.12,2.48,.46)
+  b.box(black,door.x,2.49,door.z,2.1,.16,.58)
+  glass.box(teal,door.x,2.48,door.z+.3,1.75,.065,.03)
+  const shutter=group(scene,door.x,0,door.z)
+  const frame=batch(shutter)
+  frame.box(0x53616a,0,1.23,0,1.8,2.46,.18)
+  for(let i=1;i<12;i++) frame.box(steel,0,.2*i,0,1.8,.025,.235)
+  frame.box(black,0,1.42,.12,1.25,.62,.04)
+  frame.finish().castShadow=false
+  sign(shutter,'+ SUPPLY',0,1.42,.15,1.21,.42,'#103732','#8affdc')
+
+  // The shutter slides inside the wall. The case remains after collection.
+  metal.box(0x747f84,x,.41,cache.z,2.6,.82,1)
+  b.box(black,x,.84,cache.z,2.68,.09,1.04)
+  b.box(steel,x,1.3,cache.z-.46,2.64,.94,.13)
+  for(let i=0;i<6;i++) b.box(black,x,.99+i*.13,cache.z-.385,2.48,.022,.04)
+  glass.box(0xffe6bd,x,h-.16,z,2.7,.1,.36)
+  sign(scene,'FIELD SUPPLIES',x,2.19,z-d/2+.15,2.53,.48)
+  const stock=group(scene,x,.9,cache.z)
+  const kit=batch(stock)
+  kit.box(0xbb452b,-.86,.22,0,.58,.44,.35)
+  kit.box(black,-.86,.47,0,.23,.08,.07)
+  for(const a of [-1.08,-.64]) kit.box(steel,a,.22,0,.04,.46,.36)
+  kit.box(0xffffff,-.86,.22,.18,.26,.08,.02)
+  kit.box(0xffffff,-.86,.22,.18,.08,.26,.02)
+  kit.box(0x61707b,.04,.32,0,.82,.16,.14)
+  kit.box(black,-.4,.29,0,.17,.22,.13)
+  kit.box(black,-.14,.15,0,.11,.28,.12)
+  kit.box(steel,.12,.14,0,.13,.28,.1)
+  kit.box(black,-.02,.455,0,.14,.12,.09)
+  for(let i=0;i<6;i++) kit.box(black,.19+i*.04,.32,.071,.018,.07,.01)
+  kit.beam(black,.4,.34,0,.76,.34,0,.04)
+  for(const a of [.88,1.12]) {
+    kit.stone(0x526339,a,.15,0,.12,.16,.12)
+    kit.box(0xd6ae59,a,.22,0,.2,.03,.2)
+    kit.box(steel,a,.3,0,.12,.07,.1)
+    kit.box(black,a+.04,.35,0,.16,.024,.045)
+  }
+  kit.box(teal,0,-.2,.51,2.42,.07,.03)
+  kit.finish().castShadow=false
+  glow(stock,0,-.2,.54,teal,.72).material.opacity=.45
+  return {shutter,stock}
+}
+
 export async function scenery(scene) {
   let seed=1238
   const rng=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
@@ -260,6 +298,10 @@ export async function scenery(scene) {
   sun.shadow.normalBias=.045
   scene.add(sun)
   const ice=batch(scene),stone=batch(scene),cement=batch(scene),metal=batch(scene)
+  for(const [i,rock] of rocks.entries()) {
+    const surface=i%2?ice:stone
+    surface.shape(rock.geometry,0xffffff,0,0,0,1,1,1)
+  }
   const frost=powder.clone()
   terrain(scene,rng,powder,trees)
   const b=batch(scene), glass=batch(scene), {box,beam}=b
@@ -272,7 +314,9 @@ export async function scenery(scene) {
   })
   wire.wrapS=wire.wrapT=T.RepeatWrapping
   const net=new T.MeshBasicMaterial({map:wire,side:T.DoubleSide,transparent:true,opacity:.58,depthWrite:false})
-  for(const {x,y,z,w,h,d,kind} of blocks) {
+  const rooms=cabins.map(c=>supplyRoom(scene,c,b,metal,glass))
+  for(const {x,y,z,w,h,d,kind} of [...blocks,...cabins]) {
+    if(kind==='door'||kind==='cache') continue
     if (kind==='fence') {
       const len=Math.max(w,d),side=w<d,n=Math.ceil(len/3)
       const panel=new T.PlaneGeometry(len,h)
@@ -284,18 +328,21 @@ export async function scenery(scene) {
         box(steel,x+(side?0:t),1.48,z+(side?t:0),.115,2.96,.115)
       }
       for(const level of [.14,2.65,2.91]) box(steel,x,level,z,side?.08:w,.07,side?d:.08)
-    } else if(kind==='building'||kind==='wall') {
-      cement.box(kind==='wall'?0xd2dce1:0xb9c7ce,x,h*.5,z,w,h,d)
+    } else if(kind==='wall') {
+      cement.box(0xd2dce1,x,h*.5,z,w,h,d)
       cement.box(0x778592,x,.42,z,w+.08,.84,d+.08)
       box(paint,x,h-.65,z,w+.06,.18,d+.06)
-      if(kind==='wall') continue
+    } else if(kind==='cabin'||kind==='building') {
+      if(kind==='building') cement.box(0xb9c7ce,x,h*.5,z,w,h,d)
       box(black,x,h,z,w+.45,.24,d+.45)
       ice.box(0xffffff,x,h+.18,z,w+.53,.18,d+.53)
-      for(let j=-w/2;j<=w/2;j+=.43) box(0x46545e,x+j,h*.5,z,.045,h,d+.055)
-      for(let j=-d/2;j<=d/2;j+=1.45) box(steel,x,h*.5,z+j,w+.14,h,.12)
+      for(let j=-w/2;j<=w/2;j+=.65) box(steel,x+j,h*.5,z-d/2-.15,.05,h,.06)
+      for(let j=-d/2;j<=d/2;j+=1.45) {
+        for(const side of [-1,1]) box(steel,x+side*(w/2+.14),h*.5,z+j,.075,h,.12)
+      }
       if(z===-18) continue
       for(const side of [-1,1]) {
-        const front=z+side*(d/2+.09)
+        const front=z+side*(d/2+.19)
         box(black,x+w*.25,h*.59,front,w*.36,1.12,.18)
         for(let i=0;i<4;i++) {
           const center=x+w*(.12+.086*i)
@@ -306,8 +353,6 @@ export async function scenery(scene) {
         shine.material.opacity=.38
         shine.scale.y*=.58
         box(steel,x+w*.25,h*.59-.55,front+side*.14,w*.39,.08,.22)
-        box(black,x-w*.25,1.2,front,1.55,2.4,.17)
-        metal.box(0x95a3aa,x-w*.25,1.14,front+side*.09,1.36,2.28,.09)
       }
       box(steel,x-1,h+.66,z,2.3,.83,1.65)
       ice.box(0xffffff,x-1,h+1.12,z,2.36,.14,1.7)
@@ -324,7 +369,7 @@ export async function scenery(scene) {
       }
       ice.box(0xffffff,x,h-.02,z,w+.05,.11,d+.05)
     } else if(kind==='rock') {
-      outcrop(stone,ice,rng,{x,y,z,w,h,d})
+      gravel(stone,rng,{x,z,w,d})
     } else if(kind==='barrier') {
       cement.box(0xdbdddf,x,.54,z,w,1.08,d)
       ice.box(0xffffff,x,1.15,z,w+.04,.16,d+.04)
@@ -347,8 +392,8 @@ export async function scenery(scene) {
     for(let j=0;j<4;j++) box(j===3?paint:steel,x-.36+j*.24,1.08,z+.4,.15,.29,.1)
     box(black,x,.72,z+.4,.91,.13,.08)
   }
-  sign(scene,'SECURITY',-11.3,2.98,11.62,2.35,.61,'#af4028')
-  sign(scene,'07',15,2.1,15.14,1.71,1.62)
+  sign(scene,'SECURITY',-11.3,2.98,11.7,2.35,.61,'#af4028')
+  sign(scene,'07',15,2.1,15.19,1.71,1.62)
   box(steel,-11,4.65,-18,1.86,4,1.86)
   for(const [x,y,z,h] of [[9,4.6,-19,18],[-10,4,-4,9],[15,4.55,12,6]]) {
     tower(b,x,y,z,h)
@@ -387,5 +432,5 @@ export async function scenery(scene) {
   cement.finish(concrete)
   metal.finish(siding,2.6)
   b.finish()
-  return {sky,lights,dish:radar(scene)}
+  return {sky,lights,rooms,dish:radar(scene)}
 }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mission, objectives, reload, sight, tick, bearing, ground, eye, distance, trace } from '../src/mission.js'
+import { mission, objectives, reload, sight, tick, bearing, ground, eye, distance, trace, cabins, interaction, restore, stance, swap, heal, throwGrenade } from '../src/mission.js'
 
 function advance(s,frames,input={},signal=()=>{}) {
   for(let i=0;i<frames;i++) tick(s,{x:0,z:0,...input},1/30,signal)
@@ -82,7 +82,7 @@ test('the first round follows the sight, then recoil settles without changing ma
   function burst(crouch,hz) {
     const s=mission(),p=s.player,impacts=[]
     p.crouch=crouch
-    p.pitch=-.38
+    p.pitch=-.5 // Aim at the snowfield before the rock.
     const signal=(k,v)=>{if(k==='impact') impacts.push(v)}
     for(let i=0;i<hz/15;i++) tick(s,{x:0,z:0,fire:true},1/hz,signal)
     const kick=sight(p).pitch-p.pitch
@@ -130,4 +130,132 @@ test('a torso hit interrupts return fire and records the impact direction',()=>{
   advance(s,6)
   assert.equal(s.alarms,0)
   assert.equal(p.hp,100)
+})
+
+test('a scoped shot clears the edge of the ridge rock but not its center',()=>{
+  for(const [x,clear] of [[-3.5,true],[-2,false]]) {
+    const s=mission(),p=s.player,g=s.guards[0]
+    Object.assign(p,{x,z:35,crouch:true})
+    p.yaw=bearing(p,g)
+    p.pitch=Math.atan2(1.65-eye(p),distance(p,g))
+    let hit
+    advance(s,1,{fire:true,scope:true},(kind,v)=>{if(kind==='impact') hit=v})
+    assert.equal(g.hp,clear?0:2)
+    assert.equal(hit.material==='gear',clear)
+    assert.equal(trace(g.x,1.65,g.z,x-g.x,eye(p)-1.65,35-g.z,1)===1,clear)
+  }
+})
+
+test('a wounded guard returns fire at a visible shooter on the ridge',()=>{
+  const s=mission(),p=s.player,g=s.guards[0]
+  assert.equal(s.guards.length,16)
+  s.guards.length=1
+  s.cameras=[]
+  p.yaw=bearing(p,g)
+  p.pitch=Math.atan2(1.2-eye(p),distance(p,g))
+  advance(s,1,{fire:true,scope:true})
+  assert.equal(g.hp,1)
+  advance(s,45)
+  assert.equal(s.alarms,1)
+  assert.ok(p.hp<100)
+})
+
+test('going prone lowers the sight, quiets movement and reduces kick',()=>{
+  const s=mission(),p=s.player
+  Object.assign(p,{x:-9,z:15})
+  stance(p,'crouch')
+  const low=eye(p)
+  stance(p,'prone')
+  assert.ok(!p.crouch && eye(p)<low)
+  advance(s,15,{x:1})
+  assert.equal(s.guards[0].search,0)
+  assert.ok(p.x>-9 && p.x<-8.5)
+  advance(s,1,{fire:true})
+  const kick=sight(p).pitch-p.pitch
+  stance(p,'prone')
+  assert.ok(!p.prone && eye(p)>low)
+  advance(s,30)
+  advance(s,1,{fire:true})
+  assert.ok(sight(p).pitch-p.pitch>kick*2)
+})
+
+test('each supply door blocks movement and shots until opened, then its case can be looted once',()=>{
+  const s=mission(),p=s.player
+  s.guards=[]
+  s.cameras=[]
+  for(const {door,cache,id} of cabins) {
+    Object.assign(p,{x:door.x,z:door.z+1.5,yaw:0})
+    const across=()=>trace(door.x,1,door.z+1,0,0,-2,1,false,null,s.open)
+    assert.ok(across()<1)
+    advance(s,15,{z:1})
+    assert.ok(p.z>door.z)
+    assert.equal(interaction(s).action,'Open door')
+    advance(s,12,{use:true})
+    assert.ok(s.open.includes(id))
+    assert.equal(across(),1)
+    advance(s,16,{z:1})
+    assert.ok(p.z<door.z)
+    const aim={x:cache.x,z:cache.z+1.45}
+    p.yaw=bearing(p,aim)
+    advance(s,Math.round(distance(p,aim)*30/4.65),{z:1})
+    assert.equal(interaction(s).action,'Loot supplies')
+    advance(s,50,{use:true})
+    assert.equal(interaction(s),null)
+    assert.equal(p.meds,id+1)
+    assert.equal(p.grenades,id+1)
+    assert.equal(p.reserve,60*(id+1))
+  }
+  const saved=restore(JSON.parse(JSON.stringify(s)))
+  assert.deepEqual(saved.looted,s.looted)
+  assert.deepEqual(saved.open,s.open)
+  assert.deepEqual(saved.player.other,{ammo:12,reserve:72})
+  assert.equal(p.auto,true)
+  advance(s,10,{fire:true})
+  assert.equal(p.ammo,26)
+  swap(p)
+  assert.equal(p.ammo,12)
+  swap(p)
+  assert.equal(p.ammo,26)
+  assert.equal(heal(p),false)
+  p.hp=61
+  assert.equal(heal(p),true)
+  assert.equal(p.hp,100)
+  assert.equal(p.meds,3)
+})
+
+test('grenades bounce off the roof and the blast respects walls',()=>{
+  const s=mission(),p=s.player
+  s.guards.length=1
+  s.cameras=[]
+  const room=cabins[0],g=s.guards[0]
+  Object.assign(p,{x:room.x,z:room.z,pitch:1.2,grenades:2})
+  throwGrenade(s)
+  throwGrenade(s)
+  advance(s,7)
+  assert.equal(p.grenades,1)
+  assert.ok(s.frag.y<room.h && s.frag.vy<0)
+  Object.assign(g,{x:room.x+1,z:room.z+4})
+  Object.assign(s.frag,{x:g.x,y:.4,z:g.z-1,vx:0,vy:0,vz:0,fuse:.01})
+  advance(s,1)
+  assert.equal(g.hp,2)
+  assert.ok(p.hp<100)
+  throwGrenade(s)
+  Object.assign(s.frag,{x:g.x,y:.4,z:g.z+.5,fuse:.01})
+  advance(s,1)
+  assert.equal(g.hp,0)
+  assert.equal(p.grenades,0)
+  assert.equal(s.kills,1)
+})
+
+test('a six-guard checkpoint retains progress and adds the new patrols and inventory',()=>{
+  const s=mission()
+  s.guards[0].hp=0
+  const saved={player:{ammo:7},stage:2,guards:s.guards.slice(0,6)}
+  const next=restore(saved)
+  assert.equal(next.guards.length,16)
+  assert.equal(next.guards[0].hp,0)
+  assert.equal(next.stage,2)
+  assert.equal(next.player.ammo,7)
+  assert.equal(next.player.meds,0)
+  assert.deepEqual(next.open,[])
 })

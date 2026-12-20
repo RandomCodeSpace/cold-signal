@@ -8,9 +8,11 @@ Cut camera power at Security, copy the intel inside Operations, sabotage the rad
 
 Open the game online and wait for "Offline ready". On iPhone, use Safari's Share menu and choose Add to Home Screen. On Android, choose Install app or Add to Home screen in the browser menu. The game saves a checkpoint on this device after each of the first three objectives. Keep the same browser or installed app to continue.
 
-On a phone, play in landscape. Move with the left stick and drag to look. Tap the sight to zoom. Hold the bullet button to fire and drag it to adjust aim. Tap the ammo count to reload. Hold the action button near each objective.
+Tap the minimap to pause and see the 16 patrols, camera coverage and objectives. Green crosses mark four supply rooms. Hold the action button at the marked door, then again at the case inside. The first case equips the K9 automatic. Each case gives you ammunition, a medkit and a grenade. Walls block the blast.
 
-On a computer, move with WASD and aim with the mouse. Left click fires. Right click or Q toggles the scope. Press C to crouch, R to reload and Escape to pause. Hold E to interact.
+On a phone, turn the screen sideways. Move with the left stick and drag to look. Tap the sight to zoom. Hold the bullet button to fire and drag it to adjust aim. Tap the ammo count to reload. Tap the lying figure to crawl with less recoil. Hold the action button near each objective. After you collect supplies, use the bottom buttons to switch weapons, heal or throw a grenade.
+
+On a computer, move with WASD and aim with the mouse. Left click fires. Right click or Q toggles the scope. Press C to crouch, Z to go prone and M to open the map. Press R to reload, F to switch weapons, H to heal and G to throw a grenade. Hold E to interact. Escape pauses the game.
 
 ## Run locally
 

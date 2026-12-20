@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { batch, group, glow, scenery } from './scenery.js'
-import { ground, eye, objectives, clamp, sight } from './mission.js'
+import { ground, eye, objectives, clamp, sight, cabins } from './mission.js'
 
 import { soldier } from './guard.js'
 
@@ -50,6 +50,32 @@ function debris(scene) {
   return {impact,animate}
 }
 
+function compactGun(parent) {
+  const root=group(parent),b=batch(root)
+  const steel=0x414b52,black=0x101820,trim=0xbe8135
+  b.box(black,0,-.017,-.24,.084,.123,.34)
+  b.box(steel,0,.024,-.36,.086,.072,.44)
+  b.box(black,0,-.017,-.49,.08,.066,.22)
+  b.beam(steel,0,.01,-.53,0,.01,-.72,.019)
+  b.beam(black,0,.01,-.68,0,.01,-.75,.027)
+  b.box(steel,0,-.14,-.38,.048,.22,.081)
+  for(let i=0;i<26;i++) b.box(black,0,.067,-.126-i*.017,.065,.012,.01)
+  for(const side of [-1,1]) {
+    for(let i=0;i<7;i++) b.box(black,.043*side,.028,-.4-i*.026,.006,.031,.018)
+    b.box(black,.038*side,.117,-.34,.012,.097,.049)
+    b.box(trim,.04*side,.015,-.218,.012,.06,.012)
+    b.box(steel,.019*side,.092,-.566,.009,.056,.012)
+  }
+  b.box(black,0,.166,-.34,.088,.015,.049)
+  b.box(0xff532e,0,.091,-.565,.006,.037,.009)
+  b.beam(0x414e58,-.24,-.25,-.18,-.073,-.081,-.477,.071)
+  b.beam(black,-.09,-.1,-.445,-.072,-.072,-.486,.065)
+  b.stone(black,-.041,-.055,-.5,.066,.056,.088)
+  for(let i=0;i<4;i++) b.beam(0x283039,-.067,-.05,-.466-i*.024,-.051,.006,-.466-i*.024,.016)
+  b.finish()
+  return root
+}
+
 export async function createView(state) {
   const renderer=new T.WebGLRenderer({antialias:true,alpha:false})
   renderer.shadowMap.enabled=true
@@ -83,6 +109,13 @@ export async function createView(state) {
   })
   const gun=group(fore)
   gun.add(model.scene)
+  const automatic=compactGun(gun)
+  const grenade=group(scene),shell=batch(grenade)
+  shell.stone(0x475b33,0,0,0,.105,.13,.105)
+  shell.box(0x1c2527,0,.12,0,.11,.065,.082)
+  shell.finish().castShadow=false
+  glow(grenade,0,.18,0,0xff3923,.7)
+  const blast=glow(scene,0,0,0,0xff9a2c,9)
   const guards=state.guards.map(()=>soldier(scene))
   const cameras=state.cameras.map(()=>{
     const body=group(scene), b=batch(body)
@@ -116,7 +149,7 @@ export async function createView(state) {
   const projected=new T.Vector3()
   function render(s,input,dt) {
     const p=s.player,t=s.time+(s.fall||0),pace=Math.hypot(input.x,input.z)
-    walk+=dt*(p.crouch?6:10)*pace
+    walk+=dt*(p.prone?3:p.crouch?6:10)*pace
     chips.animate(dt)
     const aim=sight(p),fall=s.fall||0
     const drop=Math.min(eye(p)-ground(p.x,p.z)-.28,4.905*fall*fall)
@@ -125,6 +158,24 @@ export async function createView(state) {
     const fov=clamp(95/camera.aspect,53,69)
     camera.fov=input.scope?fov*.27:fov
     camera.updateProjectionMatrix()
+    world.rooms.forEach(({shutter,stock},id)=>{
+      const open=s.open.includes(id),x=cabins[id].door.x
+      shutter.position.x=open?Math.min(x+1.86,shutter.position.x+dt*6):x
+      stock.visible=!s.looted.includes(id)
+    })
+    grenade.visible=!!s.frag
+    if(s.frag) {
+      grenade.position.copy(s.frag)
+      grenade.rotation.x=t*10
+    }
+    const age=t-(s.blast?.time??-1)
+    blast.visible=age<.48
+    if(blast.visible) {
+      blast.position.copy(s.blast)
+      blast.position.y+=.5
+      blast.scale.setScalar(7+age*22)
+      blast.material.opacity=(1-age/.48)**2
+    }
     world.sky.position.copy(camera.position)
     world.sky.position.y+=5
     if (s.stage<3) world.dish.rotation.y=Math.PI+.76*Math.cos(t*.36)
@@ -158,11 +209,14 @@ export async function createView(state) {
     renderer.clear()
     renderer.render(scene,camera)
     if(!input.scope) {
+      automatic.visible=p.auto
+      model.scene.visible=!p.auto
+      flash.position.z=p.auto?-.76:-1.04
       const reload=Math.sin(p.reload/1.55*Math.PI)
       const age=t-(p.lastShot??-1)
       const kick=age<.235 ? 32*age*Math.exp(1-32*age) : 0
       gun.position.set(Math.sin(walk)*.009*pace,Math.sin(t*1.74)*.002+Math.cos(2*walk)*.005*pace-.08*reload-.46*fall,kick*.05)
-      gun.rotation.set(kick*.052-reload*.36-aim.pitch*.06,reload*.26,-reload*.55-aim.roll*.7)
+      gun.rotation.set(kick*.052-reload*.36-aim.pitch*.06,reload*.26,-reload*.55-aim.roll*.7+(p.prone?.115:0))
       flash.visible=age<.055
       casing.visible=age<.21
       if(casing.visible) {

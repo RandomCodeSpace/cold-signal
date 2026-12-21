@@ -1,6 +1,6 @@
 # Cold Signal
 
-Start the story in a browser with WebGL 2. Tap the chapter name to select a chapter. Each chapter keeps its own checkpoint on this device. Completing Kestrel Pass opens Blackwing.
+Start the story in a browser with WebGL 2. Tap the chapter name to select a chapter. Each chapter keeps its own checkpoint on this device. After extraction, continue to the next chapter or return to the title. You can replay any of the eight chapters.
 
 ## [01 / Kestrel Pass](https://randomcodespace.github.io/cold-signal/?mission=1)
 
@@ -9,6 +9,30 @@ Find Mara's recorder on the near bank. Cross the bridge or take the ice below. T
 ## [02 / Blackwing](https://randomcodespace.github.io/cold-signal/?mission=2)
 
 Leave the supply truck and intercept the dispatch in the container yard. Twenty-six guards patrol the yard and airfield. Pass through either gap in the west fence. Cut runway power at the west tower. Use the aircraft doors or rear exit to enter Hangar 02. Copy the flight codes and cross the runway. Follow the blue ramp into the bunker. Wiping the server gives you 90 seconds to escape to the northwest flares. Retrying the last checkpoint restores the escape window.
+
+## [03 / Silent Harbour](https://randomcodespace.github.io/cold-signal/?mission=3)
+
+Climb the slip beneath the docks in heavy rain. Cut the power at Customs and board the Corvane by the gangway or the bow ladder. Copy the manifest, flash the lighthouse and escape along the coast road.
+
+## [04 / The Informant](https://randomcodespace.github.io/cold-signal/?mission=4)
+
+Leave the safe house in Orsa. Cut the telephone exchange and search the town hall for the arrest log. Free the clockmaker at the mill and meet the helicopter in the meadow.
+
+## [05 / Iron Valley](https://randomcodespace.github.io/cold-signal/?mission=5)
+
+Leave the helicopter wreck with a V9 pistol. Reach the survey radio to pick up a rifle. Take the west ravine or the east ledge past the checkpoint. Stop the generator, inspect the cargo and open the ventilation shaft at the mine.
+
+## [06 / Underground](https://randomcodespace.github.io/cold-signal/?mission=6)
+
+Follow the intake duct into the cavern and tap the intercom. Cut camera power in the west tunnel. Copy the forged order in the recording lab and trace the master reel to the freight platform.
+
+## [07 / Dead Freight](https://randomcodespace.github.io/cold-signal/?mission=7)
+
+Board the moving train at the rear ramp. Follow the numbers on the cars and use the side walkways to bypass cargo. Taking the master tape starts a 75-second countdown. Cut off the escort and reach the locomotive.
+
+## [08 / Last Transmission](https://randomcodespace.github.io/cold-signal/?mission=8)
+
+Enter the fortress through either gate in the blizzard. Silence the jammer, collect the key and start the broadcast. Stay in the gold circle for 18 seconds. You can move, shoot and take cover. Leaving the circle pauses the broadcast. Escape through the northwest tunnel.
 
 ## Weapons and enemies
 
@@ -34,10 +58,10 @@ GitHub Actions publishes the contents of `dist` to GitHub Pages on pushes to mai
 
 ## Rebuild the models
 
-The game loads the exported models in `assets`. To rebuild the guards, field equipment and weapons with Blender 4.5, run the following commands at the repository root.
+The game loads the exported models in `assets`. To rebuild the characters, field equipment and weapons with Blender 4.5, run the following commands at the repository root.
 
 ```sh
-for model in patrol field loadout rifle; do
+for model in patrol field loadout rifle clockmaker; do
   blender -b --factory-startup -t 2 --python-exit-code 1 -P "tools/$model.py" || break
 done
 ```

@@ -1,24 +1,26 @@
 import { target, level, blocks, cabins, objectives, roleIndex } from './mission.js'
 
-// Both maps are north-up. Canvas units below are metres in the mission's XZ plane.
+// Maps are north-up. Canvas units below are metres in the mission's XZ plane.
 export function drawMap(canvas,s,full=false) {
   const c=canvas.getContext('2d'),p=s.player
-  const w=level.east+31,h=level.south+38
+  const west=level.west??-31
+  const w=level.east-west,h=level.south+38
   const scale=full?Math.min(canvas.height/(h+14),canvas.width/(w+14)):canvas.height/52
-  const unit=full?canvas.height/scale/(level.hangars.length?77:104):1
-  const x=full?(level.east-31)/2:p.x,z=full?(level.south-38)/2:p.z
+  const unit=full?canvas.height/scale/(w>h?77:104):1
+  const x=full?(level.east+west)/2:p.x,z=full?(level.south-38)/2:p.z
   c.setTransform(1,0,0,1,0,0)
   c.fillStyle='#0f202a'
   c.fillRect(0,0,canvas.width,canvas.height)
   c.setTransform(scale,0,0,scale,canvas.width/2-x*scale,canvas.height/2-z*scale)
   c.fillStyle='#1c3340'
-  c.fillRect(-31,-38,w,h)
+  c.fillRect(west,-38,w,h)
   c.fillStyle='#829fac22'
   for(let i=-40;i<=Math.max(w,h);i+=10) {
-    c.fillRect(i,-38,.13,h)
-    c.fillRect(-31,i,w,.13)
+    if(i>=west && i<=level.east) c.fillRect(i,-38,.13,h)
+    c.fillRect(west,i,w,.13)
   }
-  if(!level.hangars.length) {
+  level.drawMap?.(c,s)
+  if(level.id===1) {
     c.fillStyle='#3f788a'
     c.fillRect(-31,98,w,10)
     c.fillStyle='#966e4d'
@@ -84,6 +86,14 @@ export function drawMap(canvas,s,full=false) {
       c.fillStyle='#0b1a24'
       c.fillText(i+1,u,v+.16)
     }
+  }
+  if(s.broadcast!=null) {
+    const o=target(s)
+    c.beginPath()
+    c.arc(o.x,o.z,o.radius,0,2*Math.PI)
+    c.strokeStyle='#ffdb85'
+    c.lineWidth=.25
+    c.stroke()
   }
   if(full) {
     objectives.forEach(pin)

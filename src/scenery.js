@@ -2,7 +2,7 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { installModels } from './models.js'
-import { blackwing } from './levels.js'
+import { kestrel, blackwing } from './levels.js'
 import { blocks, cabins, ground, rocks, level, objectives } from './mission.js'
 
 const steel=0x374755, black=0x162027, paint=0xc24729, white=0xa5b2b9
@@ -41,6 +41,7 @@ export function batch(parent) {
     shape(rod,color,(x+a)/2,(y+b)/2,(z+c)/2,r,v.length(),r,new T.Quaternion().setFromUnitVectors(up,v.normalize()))
   }
   function finish(map,metres=4) {
+    if(!parts.length) return null
     const geometry=mergeGeometries(parts)
     if(map) project(geometry,metres)
     const model=mesh(parent,geometry,map?new T.MeshLambertMaterial({map,vertexColors:true}):matte)
@@ -117,7 +118,7 @@ function groundShading(wide,deep,cx,cz) {
         ctx.fill()
       }
     }
-    if(level===blackwing) return
+    if(level!==kestrel) return
     // Paired wheel tracks turn through the gate into the service yard.
     for(const offset of [-.91,.91]) {
       ctx.beginPath()
@@ -144,19 +145,28 @@ function terrain(scene,rng,map,branches) {
   for(let i=0;i<pos.count;i++) {
     const x=pos.getX(i),z=pos.getZ(i)
     const rough=Math.min(8,Math.max(0,x-level.east,-x-31,z-level.south,-z-38))
-    const ripple=level===blackwing && z<22?0:Math.sin(x*1.2+z*.6)*.035+Math.cos(z*1.8-x*.61)*.03
+    const ripple=level!==kestrel && (level!==blackwing || z<22)?0:Math.sin(x*1.2+z*.6)*.035+Math.cos(z*1.8-x*.61)*.03
     pos.setY(i,ground(x,z)+rough*(Math.sin(x*.2+z*.1)*.24+rng()*.13)+ripple)
     const road=level===blackwing?x>29 || Math.abs(x)<7:
-      z>50?Math.abs(x-3*Math.sin(z*.09))<2.9:Math.min(Math.abs(x),Math.abs(z-5),Math.abs(z+12))<3 && z<25 && z> -25 && Math.abs(x)<25
+      level!==kestrel?false:z>50?Math.abs(x-3*Math.sin(z*.09))<2.9:Math.min(Math.abs(x),Math.abs(z-5),Math.abs(z+12))<3 && z<25 && z> -25 && Math.abs(x)<25
     const shade=road?.58+rng()*.17:.81+rng()*.13
-    const ice=z>=98 && z<=108
+    const ice=level===kestrel && z>=98 && z<=108
     colors.push(shade*(ice?.35:.84),shade*(ice?.62:.92),shade*(ice?.73:1))
   }
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   geo.computeVertexNormals()
   map.repeat.set(wide/5,deep/5)
   const material=new T.MeshLambertMaterial({map,aoMap:groundShading(wide,deep,cx,cz),emissive:level===blackwing?0x151f31:0x434c56,vertexColors:true})
+  if(level.id===3) {
+    material.color.set(0x687782)
+    material.emissive.set(0x111c24)
+  }
+  if(level.id===5) {
+    material.color.set(0xe5a561)
+    material.emissive.set(0x62321a)
+  }
   mesh(scene,geo,material).receiveShadow=true
+  if(level.id===5 || level.id===3) return
   // Each crossed pair shares one of three silhouettes in the same texture.
   const trees=[]
   function spruce(x,z,h) {
@@ -440,12 +450,14 @@ function airbase(scene,b,glass,cement,rng) {
 }
 
 export async function scenery(scene) {
-  const second=level===blackwing
+  const first=level===kestrel,second=level===blackwing
   const models=new GLTFLoader()
-  const [props]=await Promise.all([
-    models.loadAsync('./assets/field.glb'),installModels(scene,path=>models.loadAsync(path))
+  const [props,contact]=await Promise.all([
+    models.loadAsync('./assets/field.glb'),level.id===4 && models.loadAsync('./assets/aurel.glb'),
+    installModels(scene,path=>models.loadAsync(path))
   ])
   const field=Object.fromEntries(props.scene.children.map(part=>[part.name,part]))
+  if(contact) field.Aurel=contact.scene
   let seed=second?4517:1238
   const rng=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
   const loader=new T.TextureLoader()
@@ -484,7 +496,8 @@ export async function scenery(scene) {
     new T.MeshBasicMaterial({map:skyMap,side:T.BackSide,fog:false}))
   scene.background=new T.Color(0x5f758c)
   scene.fog=new T.FogExp2(0x94aabc,.0118)
-  scene.add(new T.HemisphereLight(0xc9e0fc,0x97afc7,second?.96:1.95))
+  const ambient=new T.HemisphereLight(0xc9e0fc,0x97afc7,second?.96:1.95)
+  scene.add(ambient)
   const sun=new T.DirectionalLight(0xfff0df,1.69)
   sun.position.set(35,44,-26)
   if(second) {
@@ -496,13 +509,33 @@ export async function scenery(scene) {
     const moon=mesh(sky,new T.SphereGeometry(3,24,16),new T.MeshBasicMaterial({color:0xe0faff,fog:false}),-112,31,-38)
     glow(moon,0,0,0,0x91beff,52)
   }
+  // Sky tint, haze, sun and reflected light at each hour.
+  const weather={
+    3:[0x64819a,0x537183,.017,0xb1d3f6,.85,1.32],
+    4:[0xffe6ba,0xc6b1a2,.011,0xffcb91,2.2,1.75],
+    5:[0xf8c594,0xe4ad78,.013,0xffe2b6,2.5,1.85],
+    6:[0x112632,0x142936,.014,0x8dcaff,.5,1.6],
+    7:[0xffad78,0x9c796c,.009,0xffb671,2.1,1.75],
+    8:[0x859fc4,0x92a8c1,.021,0xaecfff,1.1,1.75]
+  }[level.id]
+  if(weather) {
+    const [tint,haze,density,direct,power,fill]=weather
+    sky.material.color.set(tint)
+    scene.fog.color.set(haze)
+    scene.background.set(haze)
+    scene.fog.density=density
+    sun.color.set(direct)
+    sun.intensity=power
+    ambient.intensity=fill
+  }
   sun.castShadow=true
   Object.assign(sun.shadow.camera,{left:-84,right:84,bottom:-104,top:104,near:.5,far:335})
   sun.shadow.mapSize.set(1536,1536)
   sun.shadow.bias=-.00035
   sun.shadow.normalBias=.045
   if(second) sun.target.position.x=25
-  else sun.target.position.z=70
+  else if(first) sun.target.position.z=70
+  else sun.target.position.set((level.east-31)/2,0,(level.south-38)/2)
   sun.position.multiplyScalar(2.6).add(sun.target.position)
   scene.add(sun,sun.target)
   const ice=batch(scene),stone=batch(scene),cement=batch(scene),metal=batch(scene)
@@ -511,7 +544,7 @@ export async function scenery(scene) {
     surface.shape(rock.geometry,0xffffff,0,0,0,1,1,1)
   }
   const frost=powder.clone()
-  terrain(scene,rng,powder,trees)
+  if(!level.skipTerrain) terrain(scene,rng,level.id===3?concrete.clone():powder,trees)
   const b=batch(scene), glass=batch(scene), {box,beam}=b
   const lights=[]
   const wire=texture(64,ctx=>{
@@ -522,7 +555,7 @@ export async function scenery(scene) {
   })
   wire.wrapS=wire.wrapT=T.RepeatWrapping
   const net=new T.MeshBasicMaterial({map:wire,side:T.DoubleSide,transparent:true,opacity:.58,depthWrite:false})
-  const aircraft=second?null:river(scene,b,glass,field)
+  const aircraft=first?river(scene,b,glass,field):null
   if(second) freight(scene,b,glass,metal,field.Hauler)
   const rooms=cabins.map(c=>supplyRoom(scene,c,b,metal,glass,field.Supplies))
   const crates=blocks.filter(o=>o.kind==='crate')
@@ -542,7 +575,7 @@ export async function scenery(scene) {
         ctx.fillRect(0,0,256,128)
         ctx.fillStyle='#ff9966'
         ctx.font='bold 20px monospace'
-        ctx.fillText(second?'LINK  /  BW 04':'REC  /  16:12',13,27)
+        ctx.fillText(level.radio??(second?'LINK  /  BW 04':'REC  /  16:12'),13,27)
         ctx.fillRect(12,39,232,2)
         for(let i=0;i<57;i++) {
           const h=5+Math.abs(Math.sin(i*2.76)*Math.cos(i*.4))*60
@@ -552,7 +585,7 @@ export async function scenery(scene) {
       mesh(scene,new T.PlaneGeometry(.84,.43),new T.MeshBasicMaterial({map:display}),x,y+1.32,z+.065)
       beam(black,x+.6,y+1,z,x+.6,y+2.25,z,.03)
       glow(scene,x+.6,y+2.24,z,0xff5c24,2.9)
-      sign(scene,second?'DISPATCH':'REC  /  07',x,y+.68,z+.413,1.34,.35)
+      sign(scene,level.radio??(second?'DISPATCH':'REC  /  07'),x,y+.68,z+.413,1.34,.35)
     } else if(kind==='pine') {
       beam(0x312820,x,y-.38,z,x,y+9,z,.25)
     } else if(['rail','container','trailer','cab'].includes(kind)) continue
@@ -612,14 +645,14 @@ export async function scenery(scene) {
     } else if(kind==='desk') {
       box(steel,x,y+.48,z,w,h,d)
       box(black,x,y+1.32,z,.97,.7,.09)
-    } else box(steel,x,h/2,z,w,h,d)
+    } else if(kind==='pole') box(steel,x,h/2,z,w,h,d)
   }
   for(const [x,z] of level.towers) {
     lights.push(glow(scene,x,12.21,z,0xff3617,3.5))
     for(const side of [-1,1]) glow(scene,x+side,8.1,z+1.74,0xffba66,2.8).material.opacity=.48
   }
   const runway=second?airbase(scene,b,glass,cement,rng):null
-  if(!second) {
+  if(first) {
     const {x,z}=level.relay
     box(black,x,1.55,z+.43,1.24,.83,.16)
     sign(scene,'CCTV  /  LINK',x,1.62,z+.34,1.12,.48,'#16424b','#70ffdd').rotation.y=Math.PI
@@ -655,7 +688,8 @@ export async function scenery(scene) {
       }
     }
   }
-  for(const [x,z] of second?[[-23,20],[4,20],[19,20],[-25,-1],[25,-10],[-18,-29],[19,-29]]:[[-17.5,18],[3,18],[26,2],[-26,-15],[15,-26],[6,1],[-17,1]]) {
+  const lamps=level.lamps??(second?[[-23,20],[4,20],[19,20],[-25,-1],[25,-10],[-18,-29],[19,-29]]:[[-17.5,18],[3,18],[26,2],[-26,-15],[15,-26],[6,1],[-17,1]])
+  for(const [x,z] of lamps) {
     beam(steel,x,0,z,x,5.6,z,.085)
     box(steel,x,5.58,z,.84,.25,.48)
     box(0xffdc8c,x,5.5,z,.76,.16,.51)
@@ -666,18 +700,19 @@ export async function scenery(scene) {
     box(steel,x,.42,z,.16,.84,.16)
     glow(scene,x,.89,z,0x29ffaf,2)
   }
-  for(const [x,z] of [[-8,46],[9,43],[-18,36],[21,39],[-10,27],[9,26]]) {
+  if(first || second) for(const [x,z] of [[-8,46],[9,43],[-18,36],[21,39],[-10,27],[9,26]]) {
     for(let i=0;i<32;i++) {
       const a=x+rng()*6-3,c=z+rng()*4-2,y=ground(a,c)
       beam(0x48524d,a,y-.08,c,a+rng()*.5,y+rng()*.76,c+.1,.018)
     }
   }
+  const animate=level.build?.({scene,T,b,metal,glass,cement,ice,field,granite,trees,wear,glow,group,mesh,sign,batch,tower,texture,rng,lights,ground,blocks,sky,sun,ambient})
   const panes=glass.finish()
-  panes.material=new T.MeshBasicMaterial({vertexColors:true})
+  if(panes) panes.material=new T.MeshBasicMaterial({vertexColors:true})
   stone.finish(granite,3)
-  ice.finish(frost,5).material.emissive.set(0x4c545e)
+  ice.finish(frost,5)?.material.emissive.set(level.id===5?0x4c2b19:0x4c545e)
   cement.finish(concrete)
   metal.finish(siding,2.6)
   b.finish()
-  return {sky,lights,rooms,runway,aircraft,wear,dish:second?null:radar(scene)}
+  return {sky,lights,rooms,runway,aircraft,animate,wear,dish:first?radar(scene):null}
 }

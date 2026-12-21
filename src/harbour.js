@@ -1,0 +1,711 @@
+// Chapter 3. Port Ansel at night in heavy rain. The freighter Corvane lies along the north quay.
+const DECK=3.2, SLIP=-2.4, SEA=-2.8
+
+function ground(x,z) {
+  if(x>=28 && z>=39.3 && z<=50.7) return Math.max(SLIP,(x-28)*SLIP/6)
+  if(x>=-11.5 && x<=43.5 && z>=-37.6 && z<=-27.4) return DECK
+  if(z>-27.4 && z<-25.4) {
+    if((x>=9.5 && x<=11.5) || (x>=29.5 && x<=31.5)) return DECK
+    if(z>-26.9 && x>=1 && x<9.5) return DECK*(x-1)/8.5
+    if(z>-26.9 && x>31.5 && x<=40.5) return DECK*(40.5-x)/9
+  }
+  return 0
+}
+
+const extra=[]
+const solid=(kind,x,z,w,d,h)=>extra.push([kind,x,z,w,d,h])
+// Straight wall between two points on one axis, leaving [from,to] openings along it.
+function wall(kind,x0,z0,x1,z1,h,gaps=[],t=.3) {
+  const alongX=z0===z1
+  let start=alongX?x0:z0
+  for(const [from,to] of [...gaps,[alongX?x1:z1,0]]) {
+    const len=from-start, mid=(start+from)/2
+    if(len>0) alongX?solid(kind,mid,z0,len,t,h):solid(kind,x0,mid,t,len,h)
+    start=to
+  }
+}
+
+// Freighter hull, bulwarks and the two gangways.
+wall('hull',-12,-27.2,44,-27.2,4.3,[[9.5,11.5],[29.5,31.5]])
+solid('hull',16,-37.8,56,.3,4.3)
+solid('hull',-11.8,-32.5,.4,11,4.3)
+solid('hull',43.7,-32.5,.4,11,4.3)
+solid('rail',7.25,-25.2,8.5,.2,1.1)
+solid('rail',11.65,-26.35,.3,2.1,1.1)
+solid('rail',34.25,-25.2,9.5,.2,1.1)
+solid('rail',29.35,-26.35,.3,2.1,1.1)
+// Deckhouse with the chart room on the main deck.
+wall('steel',-11,-36.45,-3,-36.45,3)
+wall('steel',-11,-29.4,-3,-29.4,3,[[-8,-6]])
+wall('steel',-10.85,-36.6,-10.85,-29.4,3)
+wall('steel',-3.15,-36.6,-3.15,-29.4,3,[[-34,-32]])
+solid('chart',-7.5,-35.6,3,1,1)
+solid('console',-10.2,-32.5,.8,2.4,1.1)
+solid('hatch',6,-32.5,8,6,1.3)
+solid('hatch',20,-32.5,8,6,1.3)
+solid('mast',13,-32.5,.7,.7,9)
+solid('mast',27,-32.5,.7,.7,9)
+solid('cargo',33,-35.5,6.1,2.44,2.6)
+solid('cargo',33,-29.5,6.1,2.44,5.2)
+solid('winch',40,-32.5,2,3,1.2)
+// Quay: crane legs, container yard, cold store and the lighthouse.
+for(const x of [17.5,22.5]) for(const z of [-24,-14.5]) solid('crane',x,z,1,1,14)
+solid('cargo',34,-21.5,6.1,2.44,2.6)
+solid('cargo',34,-18,6.1,2.44,5.2)
+solid('cargo',41,-19,2.44,6.1,2.6)
+solid('cargo',27,-17,2.44,6.1,5.2)
+solid('store',35,0,14,12,7.5)
+solid('lighthouse',-25,-32,3.6,3.6,18)
+solid('booth',6.6,-9.6,1.6,1.8,2.6)
+// Customs house with the camera room in its north-west corner.
+wall('brick',-22,-6,-10,-6,7.2,[[-14,-12]],.4)
+wall('brick',-22,6,-10,6,7.2,[[-20,-18]],.4)
+wall('brick',-22,-6,-22,6,7.2,[],.4)
+wall('brick',-10,-6,-10,6,7.2,[[1,3]],.4)
+wall('partition',-22,-1,-16,-1,3.8,[[-20.4,-18.6]],.25)
+wall('partition',-16,-6,-16,-1,3.8,[],.25)
+solid('rack',-21.4,-3.5,.7,2.4,2.2)
+solid('counter',-13,2,4,.8,1.05)
+// Fish hall columns and stalls.
+for(const x of [4,10,16,22]) for(const z of [3.5,16.5]) solid('column',x,z,.45,.45,4.3)
+for(const x of [7,13,19]) for(const z of [8,12.5]) solid('stall',x,z,4,1.4,.95)
+// West warehouses. W1 is open at both ends and on its east side.
+wall('brick',-30,14,-20,14,6,[[-27,-24]],.4)
+wall('brick',-30,30,-20,30,6,[[-27,-24]],.4)
+wall('brick',-30,14,-30,30,6,[],.4)
+wall('brick',-20,14,-20,30,6,[[20,22.4]],.4)
+solid('warehouse',-25,39.5,10,11,6)
+// Net shed at the head of the slip and the slip walls below the timber dock.
+wall('plank',18,43.9,26,43.9,3)
+wall('plank',18,48.1,26,48.1,3)
+wall('plank',18.15,43.75,18.15,48.25,3)
+solid('quay',36,39.6,16,.6,3.8)
+solid('quay',36,50.4,16,.6,3.8)
+solid('cradle',2,44,5.2,11,4.5)
+
+export const harbour={
+  name:'Silent Harbour', id:3,
+  spawn:{x:41,z:45,yaw:-Math.PI/2,pitch:.05}, east:44, south:66,
+  time:'01:40', title:'Below the waterline',
+  story:'The strike order reached Blackwing in the cargo papers of a freighter. A fishing boat has dropped you beneath the docks at Port Ansel. Board the Corvane and find out who signed for the shipment.',
+  briefing:'Climb the slip to the net shed and find Mara\'s radio. The cameras run from the customs house. Go through the building or round the west end of the fence. Board the Corvane by the main gangway or the bow ladder past the container yard. The manifest is in the chart room under the bridge. Then use the lighthouse to signal the village and leave by the coast road.',
+  transmission:'Mara • The manifest is aboard the Corvane. Whoever signed for that cargo passed on the order.',
+  radio:'CH 16 / MARA',
+  messages:['Mara on channel 16','Harbour cameras dark','Manifest copied: consignee A. Dane, Orsa','Lamp signal sent to Orsa'],
+  objectives:[
+    {x:22,z:45.55,name:'Find Mara\'s radio',action:'Tune in'},
+    {x:-20.2,z:-3.5,name:'Cut harbour cameras',action:'Pull fuses'},
+    {x:-7.5,z:-34.3,name:'Steal the manifest',action:'Copy manifest'},
+    {x:-25,z:-29.6,name:'Signal the village',action:'Flash the lamp'},
+    {x:-25,z:61,name:'Reach the coast road',action:'Extract'}
+  ],
+  cameras:[
+    {x:6,z:-13.4,yaw:Math.PI},{x:-8,z:-25.6,yaw:Math.PI/2},
+    {x:24.5,z:18.5,yaw:-2.3},{x:43.5,z:-13,yaw:-2.7}
+  ],
+  cabins:[[-4,-20,7,5,3.4],[8,32,7,5,3.4]],
+  fences:[[-25,-12,6,.25],[-22,-9,.25,6],[-10,-9,.25,6],[-5,-12,10,.25],[22,-12,34,.25],[42.5,-12,3,.25],
+    [-27,56,8,.25],[2,56,38,.25]],
+  barriers:[[1.5,-9.5,2.6,1],[3.8,-14.5,2.6,1],[-21.5,58.5,3,1],[-18.5,54.2,3,1]],
+  crates:[[6,-15,2.5],[7.6,-15,1.3],[-14,-16,1.3],[26,-23.5,2.5],[11,5,1.3],[17,15.2,1.3],[-24,19,2.6],
+    [-24,25,1.3],[14,40,1.3],[15.6,40,2.6],[-6,48,1.3],[28.5,-35.8,1.3],[28.5,-29.2,2.5]],
+  rocks:[[-19,-36.5,4,2.5,1.5],[30,60,6,4,2.2],[38,58,5,5,2.6],[26,64,4,3,1.5]],
+  towers:[[-29,8],[-3,52]],
+  trucks:[[8,-19,1],[-11,61,1]],
+  hangars:[],
+  lamps:[[-6,-25.9],[14,-25.9],[27,-25.9],[-27,-26],[1.5,-11],[-9,7.5],[2,19],[24,19],[-17,32],[12,37],[27,38],[-19,55]],
+  extra,
+  roofs:[[-7,-33,8.6,7.8,6.2,6.6],[-16,0,12.4,12.4,3.8,7.6],[13,10,21,15,4.3,4.8],[-25,22,10.4,16.4,5.6,6.4],
+    [22,46,8.6,5,3,3.3],[39,45,10,11.4,-.25,.1]],
+  routes:[
+    [[.5,-28.3],[11.5,-28.3],[11.5,-36.7],[.5,-36.7]],
+    [[-2,-31.5],[-2,-36.5],[-2,-28.5]],
+    [[-9,-28.3],[0,-28.3]],
+    [[25.5,-36.7],[14.5,-36.7],[14.5,-28.3],[25.5,-28.3]],
+    [[37.5,-32.5],[42.5,-28.3],[42.5,-36.7]],
+    [[10.5,-26.2],[10.5,-30]],
+    [[.5,-24.3],[12,-24.3],[12,-21.5],[.5,-21.5]],
+    [[15,-16],[24.4,-16],[24.4,-22.2],[15,-22.2]],
+    [[30,-23.5],[43,-23.5],[43,-14.5],[38,-14.5]],
+    [[-28,-27.5],[-14,-27.5],[-14,-22],[-28,-22]],
+    [[-22,-29],[-29.5,-29],[-29.5,-36],[-22.5,-36]],
+    [[-20,-14],[-12,-14],[-12,-9],[-20,-9]],
+    [[-14,-4],[-14,4],[-19,4],[-19,1.5]],
+    [[3,3],[23,3],[23,17],[3,17]],
+    [[4,10.25],[22,10.25]],
+    [[26,-9],[43,-9],[43,8],[26,8]],
+    [[0,20],[20,20],[20,24],[0,24]],
+    [[-28,16],[-28,28],[-22,28],[-22,16]],
+    [[-18,12],[-18,46],[-16,46],[-16,12]],
+    [[-6,37],[10,37],[10,52],[-6,52]],
+    [[-22.5,52.5],[-14,52.5]],
+    [[-28,58],[-4,58],[-4,64.5],[-28,64.5]],
+    [[14,30],[24,30],[24,38],[14,38]],
+    [[30,24],[43,24],[43,34],[30,34]]
+  ],
+  ground,
+  skipTerrain:true,
+  drawMap(c) {
+    c.fillStyle='#14394c'
+    c.fillRect(-45,-60,110,22)
+    c.fillRect(44,-60,30,140)
+    c.fillRect(44,39,4,12)
+    c.fillStyle='#33505c'
+    c.fillRect(-12,-38,56,11)
+    c.fillRect(1,-26.9,10.5,1.5)
+    c.fillRect(29.5,-26.9,11,1.5)
+    c.fillStyle='#3c5864'
+    c.fillRect(3,3,20,14)
+    c.fillRect(-22,-6,12,12)
+    c.fillStyle='#2b404b'
+    c.fillRect(28,39.3,16,11.4)
+    c.fillRect(-45,57,110,8)
+  },
+  build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,lights}) {
+    let seed=7331
+    const rng=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+    const tile=(size,draw)=>{
+      const map=texture(size,draw)
+      map.wrapS=map.wrapT=T.RepeatWrapping
+      map.anisotropy=4
+      return map
+    }
+    const turn=(x,y,z,a)=>new T.Quaternion().setFromAxisAngle(new T.Vector3(x,y,z),a)
+    const flat=geo=>{
+      const g=geo.toNonIndexed()
+      g.computeVertexNormals()
+      return g
+    }
+    const gable=flat(new T.CylinderGeometry(1,1,1,3).rotateZ(Math.PI/2).rotateX(-Math.PI/2).translate(0,.5,0).scale(1,1/1.5,1/1.732))
+    const drum=new T.CylinderGeometry(.5,.5,1,14), ball=new T.SphereGeometry(.5,8,6)
+    const bow=flat(new T.CylinderGeometry(1,1,1,3))
+    const spire=flat(new T.ConeGeometry(Math.SQRT1_2,1,4).rotateY(Math.PI/4).translate(0,.5,0))
+
+    const brickMap=tile(256,(ctx,n)=>{
+      ctx.fillStyle='#c9c1ba'
+      ctx.fillRect(0,0,n,n)
+      for(let row=0;row<16;row++) for(let i=-1;i<5;i++) {
+        const v=150+rng()*70|0
+        ctx.fillStyle='rgb('+v+','+(v*.82|0)+','+(v*.74|0)+')'
+        ctx.fillRect(i*64+(row%2)*32+2,row*16+2,60,13)
+      }
+    })
+    const plankMap=tile(256,(ctx,n)=>{
+      ctx.fillStyle='#b9aa94'
+      ctx.fillRect(0,0,n,n)
+      for(let row=0;row<n;row+=21) {
+        ctx.fillStyle='#4d4135'
+        ctx.fillRect(0,row,n,2)
+        for(let i=0;i<40;i++) {
+          ctx.fillStyle='rgba(60,45,30,'+rng()*.25+')'
+          ctx.fillRect(rng()*n,row+2+rng()*18,20+rng()*90,1)
+        }
+      }
+    })
+    const plateMap=tile(256,(ctx,n)=>{
+      ctx.fillStyle='#d8d8d8'
+      ctx.fillRect(0,0,n,n)
+      for(let i=0;i<70;i++) {
+        const x=rng()*n,len=20+rng()*120
+        const g=ctx.createLinearGradient(0,0,0,len)
+        g.addColorStop(0,'rgba(120,60,30,.55)')
+        g.addColorStop(1,'rgba(120,60,30,0)')
+        ctx.fillStyle=g
+        ctx.fillRect(x,rng()*n*.6,1+rng()*3,len)
+      }
+      ctx.fillStyle='#8a8a8a'
+      for(const p of [0,128]) {
+        ctx.fillRect(p,0,2,n)
+        ctx.fillRect(0,p,n,2)
+      }
+    })
+    const brick=batch(scene), wood=batch(scene), plate=batch(scene)
+    const {box,beam}=b
+
+    // Sea, quay slabs and wet patches.
+    const ripple=tile(128,(ctx,n)=>{
+      ctx.fillStyle='#808080'
+      ctx.fillRect(0,0,n,n)
+      for(let i=0;i<900;i++) {
+        ctx.fillStyle=i%2?'#ffffff22':'#00000026'
+        ctx.beginPath()
+        ctx.ellipse(rng()*n,rng()*n,1+rng()*5,.6+rng()*1.4,0,0,Math.PI*2)
+        ctx.fill()
+      }
+    })
+    ripple.repeat.set(90,90)
+    const water=new T.MeshPhongMaterial({color:0x0b1e28,specular:0x6a8ea0,shininess:70,bumpMap:ripple,bumpScale:.6})
+    const sea=mesh(scene,new T.PlaneGeometry(700,700),water,60,SEA,-60)
+    sea.rotation.x=-Math.PI/2
+    sea.receiveShadow=true
+    const quay=0x8c9296, coping=0x6d7378
+    cement.box(quay,-36,-.15,56.5,128,.3,167)
+    cement.box(quay,-26,-.15,-33.5,28,.3,13)
+    cement.box(quay,36,-.15,6.15,16,.3,66.3)
+    cement.box(quay,36,-.15,95.35,16,.3,89.3)
+    for(const [x,z,w,d] of [[44.2,6.15,.4,66.3],[44.2,95.35,.4,89.3],[-26,-40.2,28,.4],[-40.2,-33.5,.4,13]]) {
+      cement.box(coping,x,(SEA-1)/2,z,w,-SEA+1,d)
+      box(0xb7a23a,x,.04,z,w+.02,.06,d+.02)
+    }
+    for(let x=-30;x<44;x+=7.5) box(0x2d3338,x,.35,-26.6,.45,.7,.45)
+    for(let z=-24;z<66;z+=8) if(z<38 || z>52) box(0x2d3338,43.4,.35,z,.45,.7,.45)
+    const puddles=batch(scene)
+    for(let i=0;i<34;i++) {
+      const x=-28+rng()*70,z=-24+rng()*86
+      if(ground(x,z)!==0) continue
+      puddles.box(0x0d151b,x,.012,z,1+rng()*3.5,.01,.8+rng()*2.4)
+    }
+    puddles.finish().material=new T.MeshPhongMaterial({vertexColors:true,specular:0x8fb2c4,shininess:110})
+    for(let x=-12;x<44;x+=3) box(0xc9b24a,x,.01,-24.9,1.6,.02,.14)
+    for(let z=-22;z<56;z+=4) box(0xc9b24a,-8.5,.01,z,.14,.02,2)
+
+    // Slip under the timber dock, where the boat put in.
+    cement.box(0x5d6568,39,SLIP-.15,45,10,.3,11.4)
+    cement.box(0x5d6568,31,SLIP/2-.15,45,6.47,.3,11.4,turn(0,0,1,Math.atan2(SLIP,6)))
+    cement.box(0x4b5355,47,-2.9,45,6.2,.3,11.4,turn(0,0,1,-.17))
+    for(const z of [39.6,50.4]) {
+      cement.box(0x5f666a,36,SLIP/2-.6,z,16,-SLIP+1.2,.6)
+      for(let x=28.5;x<=44;x+=1.55) box(0x2a3136,x,.55,z,.07,1.1,.07)
+      box(0x2a3136,36,1.08,z,16,.07,.07)
+      box(0x2a3136,36,.6,z,16,.05,.05)
+      for(let x=34;x<=50;x+=3) wood.box(0x4a3a2c,x,-1.6,z+(z<45?.4:-.4),.3,3.4,.3)
+    }
+    for(let x=34.2;x<50;x+=.5) wood.box(rng()<.1?0x5b4836:0x7a6550,x,-.05,45,.46,.12,11.6)
+    for(const z of [40.4,43,45,47,49.6]) wood.box(0x3f3226,42,-.24,z,16,.26,.22)
+    for(const x of [46,48,50]) for(const z of [40.3,49.7]) wood.box(0x3f3226,x,-2.2,z,.32,4,.32)
+    for(let i=0;i<8;i++) b.box([0x2f6c8a,0xbe4a2b,0x6a7a83][i%3],35.5+(i%4)*.9,.34,40.2+(i>>2)*.9,.8,.5,.6)
+    for(let x=29;x<44;x+=2.3) box(0x7a8086,x,ground(x,45)+.02,45,.1,.03,8)
+    sign(scene,'SLIP 3',28.3,.75,50.08,1.4,.5,'#1d3340','#e7e1c8').rotation.y=Math.PI
+    glow(scene,34.5,-.5,45,0xffb46a,4.2).material.opacity=.55
+
+    // The fishing boat that brought you in, still idling at the foot of the slip.
+    const boat=group(scene,48.4,SEA,45)
+    const hull=batch(boat)
+    hull.box(0x284e63,0,.55,0,6.4,1.5,2.9)
+    hull.shape(bow,0x284e63,3.75,.55,0,1.65,1.5,1.1,turn(0,1,0,Math.PI/2))
+    hull.box(0x9d2f25,0,-.15,0,6.3,.25,2.8)
+    hull.box(0xd8d4c8,0,1.32,0,6.6,.08,3)
+    hull.box(0xd8d4c8,-1,2.05,0,2.1,1.5,2)
+    hull.box(0x1b2228,-1,2.9,0,2.4,.12,2.3)
+    hull.beam(0xb0b6ba,-1,2.9,0,-1,5.6,0,.05)
+    hull.box(0x3a4a2f,1.6,1.5,0,1.8,.35,1.9)
+    for(const s of [-1,1]) hull.box(0x151a1f,-.3+s*.2,1.4,s*1.47,.9,.5,.05)
+    hull.finish()
+    const cabin=batch(boat)
+    cabin.box(0xffd59a,-1,2.25,0,2.14,.5,2.04)
+    cabin.finish().material=new T.MeshBasicMaterial({vertexColors:true})
+    glow(boat,-1,5.6,0,0xfff1d0,1.2)
+    glow(boat,1.2,1.8,-1.5,0xff3a22,.9)
+    for(const z of [43.6,46.4]) beam(0xc9c1a8,44.2,.05,z,46.2,SEA+1.4,z<45?44:46,.03)
+
+    // Net shed with Mara's radio.
+    for(const [x,z,w,d] of [[22,43.9,8,.3],[22,48.1,8,.3],[18.15,46,.3,4.5]]) wood.box(0x8a7a62,x,1.5,z,w,3,d)
+    wood.box(0x5a4b3b,22,3.15,46,8.8,.18,5.4,turn(1,0,0,-.06))
+    for(const z of [44.1,47.9]) wood.box(0x4a3d30,25.85,1.5,z,.18,3,.18)
+    for(let i=0;i<5;i++) b.box(0x24392d,19+i*1.5,1.55,44.15,1.3,2.2,.1)
+    for(const [i,x] of [18.8,19.5,20.2,20.9,23.3,24,24.7,25.4].entries()) b.shape(ball,[0xe5622b,0xf2c64a,0xe5622b][i%3],x,2.45-(i%2)*.4,44.35,.35,.35,.35)
+    for(let i=0;i<4;i++) {
+      const x=19+i*1.1, z=47.2
+      wood.box(0x6a5a46,x,.3+(i%2)*.6,z,1,.6,.8)
+      for(const s of [-.3,0,.3]) beam(0x2d2a24,x+s,.6+(i%2)*.6,z-.4,x+s,.6+(i%2)*.6,z+.4,.02)
+    }
+    box(0x2b3238,25.7,1.9,46,.12,.5,.12)
+    glow(scene,25.6,2.35,46,0xffb05a,2.6)
+    sign(scene,'NETS  /  KEEP OUT',22,2.6,48.26,2.4,.45,'#3a2e24','#efe4c8')
+
+    // Boatyard: a trawler on blocks.
+    plate.box(0x2e5a7a,2,2.6,43.3,3.4,2.2,8.6)
+    plate.shape(bow,0x2e5a7a,2,2.6,48.23,1.96,2.2,1.27)
+    plate.box(0x8e2b22,2,1.2,43.3,3,.9,8.4)
+    plate.box(0xdad6cc,2,4.3,41.5,2.6,1.9,3)
+    glass.box(0x2a3a44,2,4.7,43.02,2.4,.5,.04)
+    for(const z of [40,44,48]) for(const s of [-1,1]) wood.box(0x5a4a38,2+s*1.9,.6,z,.3,1.2,.9)
+    for(const s of [-1,1]) for(let z=39;z<=49;z+=2.5) beam(0x9aa2a8,2+s*2.4,0,z,2+s*2.4,5.2,z,.05)
+    for(const s of [-1,1]) for(const y of [1.8,3.6]) box(0x9aa2a8,2+s*2.4,y,44,.06,.06,10)
+    wood.box(0x6e5b46,2-2.35,3.62,44,.5,.06,10)
+
+    // Freighter Corvane. Bulwarks follow the collision walls.
+    const navy=0x223845, rust=0x6b3a2b, white=0xd5d9d6
+    plate.box(navy,16,-.15,-27.2,55.6,6.7,.3)
+    for(const [x0,x1] of [[-11.8,9.5],[11.5,29.5],[31.5,43.8]]) {
+      plate.box(navy,(x0+x1)/2,3.75,-27.2,x1-x0,1.1,.3)
+      box(white,(x0+x1)/2,4.3,-27.2,x1-x0,.1,.4)
+    }
+    plate.box(navy,16,.35,-37.8,55.6,7.7,.3)
+    plate.box(navy,-11.8,.35,-32.5,.4,7.7,11)
+    plate.shape(bow,navy,46.1,.9,-32.5,6.35,8.8,4.67,turn(0,1,0,Math.PI/2))
+    box(0x7a2a22,16,SEA-.25,-32.5,56,.8,10.8)
+    box(white,16,4.3,-37.8,55.6,.1,.4)
+    for(const z of [-27.04,-37.96]) box(0x7a2a22,16,SEA+.3,z,55.6,.5,.02)
+    box(rust,16,3.1,-32.5,55.2,.2,10.3)
+    sign(scene,'CORVANE',36,1.6,-27.03,6.4,1.1,'#223845','#eef0ea')
+    sign(scene,'CORVANE  /  ANSEL',-11.62,1.5,-32.5,5,.8,'#223845','#eef0ea').rotation.y=-Math.PI/2
+    for(let i=0;i<6;i++) box(0xd5d9d6,46.5-i*.8,SEA+1.4+i*.4,-27.06,.4,.06,.02)
+    // Deckhouse: chart room below, two decks above and the bridge on top.
+    for(const [x,z,w,d] of [[-7,-36.45,8,.3],[-9.5,-29.4,3,.3],[-4.5,-29.4,3,.3],[-10.85,-33,.3,7.2],[-3.15,-35.3,.3,2.6],[-3.15,-30.7,.3,2.6]])
+      plate.box(white,x,4.7,z,w,3,d)
+    box(white,-7,6.1,-29.4,2,.8,.3)
+    box(white,-3.15,6.1,-33,.3,.8,2)
+    plate.box(white,-7,7.7,-33,8.4,3,7.6)
+    plate.box(white,-7.2,10.5,-33,7.2,2.6,9.8)
+    box(0x2f3a40,-7,6.25,-33,7.8,.1,7)
+    box(0x343c40,-7.2,11.9,-33,7.6,.2,10.2)
+    for(const s of [-1,1]) {
+      box(white,-5,9.22,-33+s*5.6,3,.15,1.6)
+      box(0x2b3238,-5,9.8,-33+s*6.35,3,1,.06)
+      glow(scene,-4,10,-33+s*6.4,s<0?0xff2a1a:0x29ff7a,1.2)
+    }
+    for(let i=0;i<7;i++) glass.box(0x3d5a48,-3.58,10.7,-36.6+i*1.2,.04,.9,1)
+    for(let i=0;i<5;i++) for(const z of [-29.18,-36.82]) glass.box(rng()<.5?0xffd08a:0x37474f,-9.8+i*1.3,7.9,z,.8,.6,.04)
+    plate.shape(drum,0x203038,-9.6,14,-33,2.4,4,2.4)
+    box(0xe56a2a,-9.6,15.2,-33,2.46,.7,2.46)
+    box(0x15191c,-9.6,16.05,-33,2.3,.1,2.3)
+    beam(0x9aa2a8,-6,12,-33,-6,16,-33,.08)
+    const radar=group(scene,-6,15.6,-33)
+    const scan=batch(radar)
+    scan.box(0x1b2227,0,0,0,2.6,.18,.3)
+    scan.finish()
+    glow(scene,-6,16.2,-33,0xfff4dc,1.1)
+    lights.push(glow(scene,-6,16.35,-33,0xff3a1f,1.6))
+    // Chart room interior.
+    box(0x3a2f27,-7.5,4.15,-35.6,3,.08,1)
+    for(const x of [-8.85,-6.15]) box(0x2d241d,x,3.67,-35.6,.1,.9,.9)
+    box(0xe9e4d4,-7.9,4.2,-35.5,.9,.02,.6)
+    box(0xd8cfb3,-7,4.22,-35.4,.5,.05,.35)
+    box(0xc23a24,-7.24,4.25,-35.4,.04,.07,.37)
+    box(0x2b3238,-10.2,3.75,-32.5,.8,1.1,2.4)
+    for(let i=0;i<3;i++) glass.box([0x46ffb0,0xffb347,0x46ffb0][i],-9.78,4.1,-33.3+i*.8,.03,.32,.55)
+    glow(scene,-7,5.8,-33,0xffd59a,3.4).material.opacity=.5
+    sign(scene,'CHART ROOM',-2.98,5.6,-33,1.6,.36,'#1f2d36','#e3e8e0').rotation.y=Math.PI/2
+    // Hatches, kingposts, deck cargo and the bow winch.
+    for(const x of [6,20]) {
+      plate.box(0x2f4a3d,x,3.85,-32.5,8,1.3,6)
+      for(let i=-3;i<=3;i++) box(0x263d32,x+i*1.1,4.55,-32.5,.14,.12,6.04)
+      box(0xc9a43a,x,4.52,-29.48,8.04,.06,.06)
+    }
+    for(const x of [13,27]) {
+      box(0xcfa23a,x,7.7,-32.5,.7,9,.7)
+      box(0xcfa23a,x,11.4,-32.5,.25,.25,4)
+      for(const s of [-1,1]) {
+        beam(0xcfa23a,x,4,-32.5+s*.4,x+(x<20?-5:5),9,-32.5+s*2.2,.16)
+        beam(0x2a2f33,x,11.4,-32.5+s*2,x+(x<20?-5:5),9,-32.5+s*2.2,.025)
+      }
+      lights.push(glow(scene,x,12.4,-32.5,0xff3a1f,1.4))
+    }
+    for(const [x,z,h,color] of [[33,-35.5,2.6,0xb24a2c],[33,-29.5,2.6,0x3d6f8e],[33,-29.5,5.2,0xd9a441]]) {
+      metal.box(color,x,DECK+h-1.3,z,6.1,2.58,2.44)
+      box(0x2a3136,x+3.06,DECK+h-1.3,z,.04,2.4,2.3)
+    }
+    plate.box(0x3c4a52,40,DECK+.6,-32.5,2,1.2,3)
+    plate.shape(drum,0x2a3136,40,DECK+1.1,-32.5,.9,3.4,.9,turn(1,0,0,Math.PI/2))
+    for(let x=-1;x<43;x+=11) for(const z of [-28,-37]) box(0x2a3136,x,DECK+.35,z,.4,.7,.4)
+    for(let x=-1;x<41;x+=.5) box(0x4f5a60,x,DECK+.25,-27.8,.5,.12,.12)
+    // Gangways: plank walk, landing towers and handrails.
+    for(const [x0,x1,land] of [[1,9.5,10.5],[40.5,31.5,30.5]]) {
+      const len=Math.hypot(x1-x0,DECK), mid=(x0+x1)/2
+      wood.box(0x6e5b46,mid,DECK/2,-26.15,len,.14,1.4,turn(0,0,1,Math.atan2(DECK,x1-x0)))
+      wood.box(0x6e5b46,land,DECK-.07,-26.4,2,.14,2)
+      for(const z of [-25.4,-26.95]) {
+        beam(0xd5d9d6,x0,1,z,x1,DECK+1,z,.03)
+        beam(0xd5d9d6,x1,DECK+1,z,land+(x1>x0?1:-1),DECK+1,z,.03)
+      }
+      for(const dx of [-.9,.9]) beam(0x3c464c,land+dx,0,-25.5,land+dx,DECK,-25.5,.09)
+      beam(0x3c464c,land-.9,.2,-25.5,land+.9,DECK-.2,-25.5,.05)
+    }
+
+    // Ship-to-shore crane. The trolley animates; the frame bakes.
+    const yellow=0xd99a2a
+    for(const x of [17.5,22.5]) {
+      for(const z of [-24,-14.5]) plate.box(yellow,x,7,z,.9,14,.9)
+      plate.box(yellow,x,14.5,-19.25,.9,1,10.5)
+      for(const z of [-24,-14.5]) beam(yellow,x,1.5,z,x,12,z===-24?-14.5:-24,.13)
+    }
+    for(const z of [-24,-14.5]) {
+      plate.box(yellow,20,14.5,z,5.9,1,.9)
+      box(0x2a3136,15,.03,z,58,.06,.3)
+    }
+    for(const x of [18.6,21.4]) {
+      plate.box(yellow,x,17.5,-28,.6,1.2,44)
+      for(let z=-49;z<-7;z+=3) beam(yellow,x,16.9,z,x,18.1,z+3,.07)
+    }
+    for(let z=-49;z<-7;z+=6) box(yellow,20,16.95,z,3.4,.2,.25)
+    for(const x of [18.6,21.4]) {
+      beam(yellow,x,15,-14.5,x,26,-19,.22)
+      beam(yellow,x,15,-24,x,26,-19,.22)
+      beam(0x2a2f33,x,26,-19,x,18,-48,.05)
+      beam(0x2a2f33,x,26,-19,x,18,-8,.05)
+    }
+    box(yellow,20,26,-19,3.4,.5,.6)
+    plate.box(0xc7cbc8,20,19.3,-10,4.4,2.4,4)
+    sign(scene,'ANSEL  /  STS 2',20,19.4,-7.99,3.4,.7,'#c7cbc8','#1d2a33')
+    lights.push(glow(scene,20,26.6,-19,0xff3a1f,2.4))
+    lights.push(glow(scene,20,18.4,-49.5,0xff3a1f,1.8))
+    for(const z of [-36,-26,-16]) glow(scene,20,16.6,z,0xfff0cc,3.6).material.opacity=.55
+    const trolley=group(scene,20,16.6,-32)
+    const carriage=batch(trolley)
+    carriage.box(0x9aa2a8,0,0,0,3.2,.7,2.2)
+    carriage.box(0x2b3238,0,-1.2,-.6,1.6,1.4,1.6)
+    carriage.finish()
+    const cab=batch(trolley)
+    cab.box(0xffd59a,0,-1.2,-.6,1.64,.5,1.64)
+    cab.finish().material=new T.MeshBasicMaterial({vertexColors:true})
+    const hoist=group(trolley,0,-1,0)
+    const load=batch(hoist)
+    for(const s of [-1,1]) for(const t of [-1,1]) load.beam(0x1c2226,s*.8,0,t*.6,s*2.6,-1,t*.9,.03)
+    load.box(0xe2b43a,0,-1.1,0,6,.3,2.4)
+    load.box(0x3f7c5a,0,-2.55,0,6.06,2.58,2.44)
+    load.finish()
+    const cable=batch(trolley)
+    for(const s of [-1,1]) cable.box(0x1c2226,s*.8,-.5,0,.04,1,.04)
+    const ropes=cable.finish()
+
+    // Lighthouse on the mole. The beam sweeps, then signals after stage four.
+    const tower=batch(scene)
+    for(let i=0;i<4;i++) {
+      const r0=1.9-i*.15, r1=1.9-(i+1)*.15
+      tower.shape(new T.CylinderGeometry(r1,r0,4,16),i%2?0xb8352a:0xe9e6df,-25,2+i*4,-32,1,1,1)
+    }
+    tower.shape(drum,0x6d7378,-25,.35,-32,4.4,.7,4.4)
+    tower.shape(drum,0x2a3136,-25,16.1,-32,4.4,.2,4.4)
+    tower.shape(new T.ConeGeometry(1.2,1.1,16),0xb8352a,-25,18.4,-32,1,1,1)
+    tower.finish()
+    for(let i=0;i<16;i++) {
+      const a=i*Math.PI/8
+      box(0x2a3136,-25+Math.sin(a)*2.1,16.7,-32+Math.cos(a)*2.1,.05,1,.05)
+    }
+    glass.shape(drum,0xfff1c4,-25,17.1,-32,2.2,1.6,2.2)
+    box(0x1b2227,-25,1.1,-30.12,1,2.2,.1)
+    box(0x2a3136,-24,1.3,-30,.6,.8,.3)
+    glass.box(0xff9b36,-24,1.45,-29.84,.3,.12,.03)
+    sign(scene,'LAMP',-24,1.05,-29.84,.5,.2,'#1d2a33','#ffd27a')
+    const beamMaterial=new T.MeshBasicMaterial({color:0xfff0c0,transparent:true,opacity:.09,blending:T.AdditiveBlending,depthWrite:false,side:T.DoubleSide})
+    const lamp=group(scene,-25,17.1,-32)
+    for(const s of [-1,1]) {
+      const cone=mesh(lamp,new T.CylinderGeometry(.35,6,70,16,1,true),beamMaterial,s*35,0,0)
+      cone.rotation.z=s*Math.PI/2
+    }
+    const lampGlow=glow(lamp,0,0,0,0xfff0c0,7)
+
+    // Customs house, two storeys of brick around the camera room.
+    const ochre=0xc7b79c
+    for(const [,x,z,w,d,h] of extra.filter(e=>e[0]==='brick')) brick.box(0xd59f86,x,h/2,z,w,h,d)
+    for(const [x,z,w,d] of [[-16,-6,12.4,.5],[-16,6,12.4,.5],[-22,0,.5,12.4],[-10,0,.5,12.4]]) {
+      box(ochre,x,.35,z,w+.06,.7,d+.06)
+      box(ochre,x,3.9,z,w+.08,.25,d+.08)
+      box(ochre,x,7.25,z,w+.3,.35,d+.3)
+    }
+    box(0x3a4246,-16,7.2,0,11.6,.1,11.6)
+    box(0x2b3236,-16,3.9,0,11.4,.12,11.4)
+    for(let i=0;i<5;i++) for(const [face,y] of [[0,2],[0,5.6],[1,2],[1,5.6]]) {
+      const x=-20.6+i*2.4, z=face?6.21:-6.21
+      if((face===0 && x>-14.5 && x<-11.5) || (face===1 && x>-20.5 && x<-17.5 && y<4)) continue
+      glass.box(rng()<.45?0xffcf86:0x2c3a42,x,y,z,1,1.5,.05)
+      box(ochre,x,y+.85,z,1.3,.18,.12)
+    }
+    for(const [x,z,text,r] of [[-13,-6.24,'CUSTOMS  /  PORT ANSEL',Math.PI],[-19,6.24,'HARBOUR OFFICE',0]])
+      sign(scene,text,x,3.2,z,3.6,.5,'#203440','#efe7d2').rotation.y=r
+    plate.box(0xd5c6aa,-13,9.4,-3,3,4.4,3)
+    plate.shape(spire,0x3f5560,-13,11.6,-3,3.4,2.4,3.4)
+    const clock=texture(128,(ctx,n)=>{
+      ctx.fillStyle='#f2ead6'
+      ctx.beginPath()
+      ctx.arc(64,64,60,0,Math.PI*2)
+      ctx.fill()
+      ctx.strokeStyle='#1d2328'
+      ctx.lineWidth=5
+      ctx.stroke()
+      for(let i=0;i<12;i++) {
+        const a=i*Math.PI/6
+        ctx.fillStyle='#1d2328'
+        ctx.fillRect(64+Math.sin(a)*48-2,64-Math.cos(a)*48-2,4,4)
+      }
+      ctx.lineCap='round'
+      for(const [a,len,w] of [[-Math.PI/6+Math.PI*2*40/720,30,7],[Math.PI*2*40/60,46,4]]) {
+        ctx.lineWidth=w
+        ctx.beginPath()
+        ctx.moveTo(64,64)
+        ctx.lineTo(64+Math.sin(a)*len,64-Math.cos(a)*len)
+        ctx.stroke()
+      }
+    })
+    const face=new T.MeshBasicMaterial({map:clock,transparent:true})
+    for(const r of [0,Math.PI]) {
+      const dial=mesh(scene,new T.PlaneGeometry(2.1,2.1),face,-13,10,-3+(r?-1.52:1.52))
+      dial.rotation.y=r
+    }
+    beam(0x9aa2a8,-13,13.6,-3,-13,17,-3,.05)
+    const flag=mesh(scene,new T.PlaneGeometry(2.2,1.3,10,1),new T.MeshLambertMaterial({map:texture(64,(ctx,n)=>{
+      ctx.fillStyle='#5b1f1a'
+      ctx.fillRect(0,0,n,n)
+      ctx.fillStyle='#d8c9a6'
+      ctx.fillRect(0,n*.42,n,n*.16)
+      ctx.beginPath()
+      ctx.arc(n*.3,n/2,n*.16,0,Math.PI*2)
+      ctx.fill()
+    }),side:T.DoubleSide}),-11.9,16.3,-3)
+    const cloth=flag.geometry.attributes.position, rest=cloth.array.slice()
+    // Interior: counter, camera wall and fuse rack.
+    box(0x4d3b2c,-13,.52,2,4,1.05,.8)
+    box(0xe8e2d0,-13.6,1.07,2,.5,.04,.36)
+    for(const [x,z,w,d] of extra.filter(e=>e[0]==='partition').map(e=>e.slice(1))) b.box(0xb8b4a8,x,1.9,z,w,3.8,d)
+    box(0x1b2227,-21.4,1.1,-3.5,.7,2.2,2.4)
+    for(let i=0;i<12;i++) glass.box(i%4?0x48ffb4:0xff5b2e,-21.04,.5+(i%6)*.3,-4.3+(i>>1&1)*.6+(i>5?.9:0),.03,.07,.12)
+    const feeds=texture(256,(ctx,n)=>{
+      ctx.fillStyle='#0b1216'
+      ctx.fillRect(0,0,n,n)
+      for(let i=0;i<4;i++) {
+        const x=(i%2)*128+6,y=(i>>1)*128+6
+        ctx.fillStyle='#24343a'
+        ctx.fillRect(x,y,116,116)
+        ctx.fillStyle='#43575e'
+        for(let j=0;j<6;j++) ctx.fillRect(x+rng()*90,y+40+rng()*60,8+rng()*30,4+rng()*20)
+        ctx.fillStyle='#bfe9d8'
+        ctx.font='bold 14px monospace'
+        ctx.fillText('CAM '+(i+1),x+6,y+18)
+      }
+    })
+    const screen=mesh(scene,new T.PlaneGeometry(2.4,2.4),new T.MeshBasicMaterial({map:feeds}),-18.5,2.2,-5.75)
+    glow(scene,-18.5,2.2,-5.4,0x8fffe0,3).material.opacity=.3
+    sign(scene,'CCTV  /  FUSES',-21.02,2.45,-3.5,1.4,.34,'#16424b','#70ffdd').rotation.y=Math.PI/2
+    glow(scene,-13,3.4,0,0xffd59a,5).material.opacity=.45
+
+    // Fish hall: steel frame, raised roof light and swinging lamps.
+    for(const [x,z] of extra.filter(e=>e[0]==='column').map(e=>e.slice(1,3))) box(0x50626e,x,2.15,z,.45,4.3,.45)
+    metal.box(0x7a8a92,13,4.45,10,21,.2,15)
+    metal.box(0x8a989e,13,5.65,10,21,.2,5)
+    glass.box(0xffe2a8,13,5.05,7.48,20.6,.9,.05)
+    glass.box(0xffe2a8,13,5.05,12.52,20.6,.9,.05)
+    for(const x of [3,23]) box(0x50626e,x,5,10,.2,1.2,5)
+    sign(scene,'FISH HALL  02',13,3.7,17.25,4.2,.7,'#18323f','#f0e6c8')
+    for(const [x,z] of extra.filter(e=>e[0]==='stall').map(e=>e.slice(1,3))) {
+      box(0x9aa6ac,x,.45,z,4,.9,1.4)
+      box(0xe8eef0,x,.93,z,3.8,.08,1.2)
+      for(let i=0;i<7;i++) box(0xa9b6bb,x-1.5+i*.5,1.0,z-.3+(i%2)*.5,.42,.07,.13)
+      for(const s of [-1,1]) b.box(0x2e6e9a,x+s*1.2,.3,z,.9,.6,.6)
+    }
+    const lamps=[]
+    for(const x of [7,13,19]) {
+      const pivot=group(scene,x,4.3,10.25)
+      const shade=batch(pivot)
+      shade.beam(0x1c2226,0,0,0,0,-1.4,0,.02)
+      shade.shape(new T.ConeGeometry(.45,.35,12,1,true),0x2f4a55,0,-1.55,0,1,1,1)
+      shade.finish()
+      glow(pivot,0,-1.75,0,0xffd9a0,2.4)
+      lamps.push(pivot)
+    }
+
+    // Cold store, reefers and the container yard.
+    metal.box(0xd8dde0,35,3.75,0,14,7.5,12)
+    box(0xb8352a,35,6.8,6.02,14,.4,.04)
+    for(const x of [30,35,40]) {
+      box(0x1b2227,x,1.6,6.05,3,3.2,.1)
+      for(const s of [-1,1]) box(0x2a2f33,x+s*1.6,1.6,6.1,.25,3.4,.2)
+      glass.box(0xffc46a,x,3.45,6.1,.6,.15,.05)
+    }
+    sign(scene,'COLD STORE  /  ANSEL FISH',35,5.4,6.06,6.4,.8,'#d8dde0','#1f2d36')
+    for(const x of [30,34,38]) box(0x6d777c,x,7.8,-2,2.4,.6,2)
+    const containers=[[0xb24a2c,0],[0x3d6f8e,1],[0xd9a441,2],[0x4e7a52,3]]
+    for(const [i,[,x,z,w,d,h]] of extra.filter(e=>e[0]==='cargo' && e[2]>-27).entries()) {
+      for(let y=1.3;y<h;y+=2.6) {
+        metal.box(containers[(i+y|0)%4][0],x,y,z,w,2.58,d)
+        box(0x2a3136,x,y+1.27,z,w+.06,.08,d+.06)
+      }
+    }
+
+    // Warehouses with sawtooth roofs.
+    for(const [z0,z1] of [[14,30],[34,45]]) {
+      const z=(z0+z1)/2, d=z1-z0
+      if(z0===34) brick.box(0xc98d72,-25,3,z,10,6,d)
+      for(let x=-30;x<-20;x+=2.5) {
+        metal.shape(gable,0x6a747a,x+1.25,6,z,d,1.6,2.5,turn(0,1,0,Math.PI/2))
+        glass.box(0x3a4a52,x+.15,6.6,z,.05,.9,d-.4)
+      }
+      for(const [zz,r] of [[z0-.22,Math.PI],[z1+.22,0]])
+        sign(scene,z0===14?'W1':'W2',-28,4.5,zz,1.6,1.2,'#e3dccb','#2a2f33').rotation.y=r
+    }
+    box(0x24292d,-25,5.7,22,9.6,.1,15.6)
+    for(const z of [18,22,26]) box(0x1b2227,-25.6,.15,z,2,.3,1.2)
+    glow(scene,-25,5,22,0xffc98a,4).material.opacity=.35
+
+    // Coast road, gatehouse and the town climbing the hill behind it.
+    box(0x2a2f33,-28,.01,61,150,.02,8)
+    for(let x=-100;x<44;x+=5) box(0xd8d4c4,x,.03,61,2.2,.02,.15)
+    plate.box(0x3c4a52,6.6,1.3,-9.6,1.6,2.6,1.8)
+    glass.box(0xffcf86,6.6,1.8,-8.68,1.2,.7,.05)
+    for(const x of [.1,4.9]) box(0x2a3136,x,1.65,-12.1,.14,3.3,.14)
+    box(0x2a3136,2.5,3.3,-12.1,5,.14,.14)
+    sign(scene,'CUSTOMS GATE',2.5,2.9,-12,2.6,.45,'#b8352a','#fff2dc')
+    for(let k=1;k<4;k++) {
+      cement.box(0x4d5650,(-150-33.5-9*k)/2,k*1.3-.5,20,150-33.5-9*k,k*2.6+1,100)
+      cement.box(0x4d5650,0,k*1.5-.5,(67+10*k+160)/2,160,k*3+1,160-67-10*k)
+    }
+    for(let i=0;i<46;i++) {
+      const west=i<22, j=west?i:i-22
+      const x=west?-38-(j%4)*9-rng()*3:-26+(j%9)*9+rng()*2
+      const z=west?-18+(j>>2)*14+rng()*4:72+(j/9|0)*10
+      const lift=west?(j%4)*2.6:(j/9|0)*3, w=5+rng()*3, h=5+rng()*4, d=6+rng()*2
+      plate.box([0xd8cdb8,0xb9c2c2,0xc9a88e,0x9fb0b6][i%4],x,lift+h/2-.5,z,w,h+1,d)
+      brick.shape(gable,0x6a4a3e,x,lift+h,z,w+.4,1.6+rng(),d+.5)
+      for(let k=0;k<3;k++) {
+        if(rng()>.55) continue
+        const color=rng()<.8?0xffcf86:0xa7c4ff
+        if(west) glass.box(color,x+w/2+.03,lift+h*.6,z-d/2+1+k*(d-2)/2,.04,.9,.8)
+        else glass.box(color,x-w/2+1+k*(w-2)/2,lift+h*.6,z-d/2-.03,.8,.9,.04)
+      }
+    }
+    plate.box(0xd5d0c4,-58,10,40,4,20,4)
+    plate.shape(spire,0x4b5a62,-58,20,40,4.4,7,4.4)
+    lights.push(glow(scene,-58,27.4,40,0xff3a1f,2))
+    for(const [x,z,c] of [[78,-70,0xff3a22],[104,-52,0x2bff7c]]) {
+      cement.box(0x4b5355,x,SEA+1.5,z,3,3,3)
+      glow(scene,x,SEA+5,z,c,5)
+    }
+    for(let i=0;i<9;i++) cement.box(0x252e33,60+i*22,SEA+6+rng()*10,-170-rng()*25,30,28+rng()*24,20)
+    for(let i=0;i<6;i++) glow(scene,40+i*30+rng()*10,SEA+1+rng()*4,-150-rng()*12,0xffc27a,3.4).material.opacity=.6
+    // Harbour tug alongside the outer quay.
+    const tug=group(scene,52,SEA,-6)
+    const tugHull=batch(tug)
+    tugHull.box(0x1f2a30,0,.7,0,3.6,1.8,9)
+    tugHull.shape(bow,0x1f2a30,0,.7,-5.5,1.5,1.8,1.3,turn(0,1,0,Math.PI))
+    tugHull.box(0xb8352a,0,1.7,0,3.7,.2,9.1)
+    tugHull.box(0xe9e6df,0,2.7,1,2.4,1.8,3)
+    tugHull.shape(drum,0xb8352a,0,4,2.2,.8,1.6,.8)
+    for(let i=0;i<8;i++) tugHull.shape(drum,0x111111,1.85,1.1,-3.5+i,.5,.5,.5,turn(0,0,1,Math.PI/2))
+    tugHull.finish()
+    glow(tug,0,4.8,2.2,0xfff1d0,1.2)
+    glow(tug,1.3,3.2,-1,0x29ff7a,.9)
+
+    brick.finish(brickMap,2.6)
+    wood.finish(plankMap,3)
+    plate.finish(plateMap,6)
+
+    return (s,t)=>{
+      ripple.offset.set(t*.012,t*.02)
+      boat.position.y=SEA+Math.sin(t*1.3)*.07
+      boat.rotation.set(Math.sin(t*1.1)*.025,0,Math.sin(t*.8)*.04)
+      tug.position.y=SEA+Math.sin(t*.9+1)*.06
+      tug.rotation.z=Math.sin(t*.7)*.02
+      radar.rotation.y=t*2.1
+      // Crane cycle: lower onto hatch two, lift, cross over the quay and return.
+      const k=(t%36)/36, out=k<.3?0:k<.45?(k-.3)/.15:k<.8?1:1-(k-.8)/.2
+      trolley.position.z=-32.5+out*12
+      const drop=k<.12?k/.12:k<.24?1-(k-.12)/.12:0
+      hoist.position.y=-1-drop*7.2
+      ropes.scale.y=1+drop*7.2
+      lamp.rotation.y=s.stage>=4?t*.4:t*.9
+      const signal=s.stage>=4?(Math.sin(t*9)>0 && t%3<1.8?1:.15):1
+      beamMaterial.opacity=.09*signal
+      lampGlow.material.opacity=.4+.6*signal
+      for(const [i,pivot] of lamps.entries()) {
+        pivot.rotation.x=Math.sin(t*1.7+i)*.09
+        pivot.rotation.z=Math.cos(t*1.3+i*2)*.07
+      }
+      for(let i=0;i<cloth.count;i++) {
+        const x=rest[i*3]+1.1
+        cloth.setZ(i,Math.sin(t*6-x*2.4)*.16*x)
+        cloth.setX(i,rest[i*3]-Math.abs(Math.sin(t*6-x*2.4))*.03*x)
+      }
+      cloth.needsUpdate=true
+    }
+  }
+}

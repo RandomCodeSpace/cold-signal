@@ -1,3 +1,10 @@
+import { harbour } from './harbour.js'
+import { village } from './village.js'
+import { canyon } from './canyon.js'
+import { underground } from './underground.js'
+import { freight } from './freight.js'
+import { fortress } from './fortress.js'
+
 export const kestrel={
   name:'Kestrel Pass', id:1,
   spawn:{x:3,z:176,yaw:-.08,pitch:-.01}, east:31, south:184,
@@ -74,7 +81,7 @@ export const blackwing={
     {x:48,z:-11,name:'Intercept dispatch',action:'Tap dispatch'},
     {x:-12,z:17.4,name:'Cut runway power',action:'Trip breaker'},
     {x:-21,z:-14.6,name:'Steal flight codes',action:'Copy codes'},
-    {x:21,z:-4,name:'Erase targeting data',action:'Wipe server'},
+    {x:21,z:-4,name:'Erase targeting data',action:'Wipe server',escape:90},
     {x:-21,z:-34,name:'Escape lockdown',action:'Extract'}
   ],
   messages:['Launch order intercepted','Runway dark','Flight codes copied','Lockdown in 90s'],
@@ -111,3 +118,23 @@ export const blackwing={
     [[76,-7],[67,-7],[68,-14],[76,-14]], [[35,14],[35,18],[58,18],[58,14]]
   ]
 }
+
+// The first weapon is equipped. Counts are spare rounds in addition to a full magazine.
+export const campaign=[
+  {level:kestrel,key:'kestrel',arms:{SR4:24,V9:20},reward:'K9',result:'Flight plan',
+    ending:'The file names six bombers at Blackwing. A message comes through on the stolen radio. "Freight truck seven. Get in before they seal it."'},
+  {level:blackwing,key:'blackwing',arms:{V9:20,K9:30},reward:'M12',result:'Bells at midnight',
+    ending:'The last bomber turns back. Mara holds her radio out the window so you can hear the village bells. She traced the order to a freighter.'},
+  {level:harbour,key:'harbour',arms:{V9:30,M12:12},reward:'SR4',result:'A name in ink',
+    ending:'Rain drums on the dock roof. Beside a shipment of rifles, someone has pencilled a name and address on the manifest. Mara knows the clockmaker in Orsa.'},
+  {level:village,key:'village',arms:{SR4:24,V9:20},reward:'K9',result:'The convoy',
+    ending:'You pull Aurel aboard. Through the open door of the helicopter, he points to a line of trucks carrying weapons into Iron Valley.'},
+  {level:canyon,key:'canyon',arms:{V9:20},reward:'SR4',result:'Under the ridge',
+    ending:'The convoy tracks disappear into the mine. Your radio cuts out beside a ventilation shaft. Warm air rises through the grille.'},
+  {level:underground,key:'underground',arms:{M12:18,V9:30},reward:'K9',result:'Her voice',
+    ending:'You hear Mara order the bombing of her own village. They spliced her voice together. The freight train carrying the master tape is already pulling away.'},
+  {level:freight,key:'freight',arms:{K9:60,V9:30},reward:'M12',result:'End of the line',
+    ending:'The train enters the mountain fortress. High above the tracks, a red light blinks on the transmitter mast. Every squadron is listening.'},
+  {level:fortress,key:'fortress',arms:{SR4:36,K9:60,V9:20},reward:'M12',result:'Signal clear',
+    ending:'Every squadron heard the tape. One by one the pilots confirm they are standing down. At dawn Mara calls. "Can you hear them?" The village bells ring again. "Come down for breakfast."'}
+]

@@ -114,12 +114,21 @@ export async function createView(state) {
   const casing=new T.Mesh(new T.CylinderGeometry(.006,.006,.044,8),new T.MeshStandardMaterial({color:0xeeba67,metalness:.38}))
   fore.add(casing)
   let walk=0
-  const flakes=new Float32Array(1050*3)
-  for(let i=0;i<flakes.length;i++) flakes[i]=Math.random()*36-18
+  const rain=level.id===3,storm=level.id===8
+  const stride=rain?6:3
+  const flakes=new Float32Array(stride*(rain?1500:storm?2750:[1,2,4].includes(level.id)?1050:0))
+  for(let i=0;i<flakes.length;i+=stride) {
+    flakes[i]=state.player.x+Math.random()*36-18
+    flakes[i+1]=eye(state.player)+Math.random()*36-18
+    flakes[i+2]=state.player.z+Math.random()*36-18
+  }
   const points=new T.BufferGeometry()
   points.setAttribute('position',new T.BufferAttribute(flakes,3))
-  const snow=new T.Points(points,new T.PointsMaterial({color:0xf1fbff,size:.046,transparent:true,opacity:.66,depthWrite:false}))
-  scene.add(snow)
+  const weather=rain?
+    new T.LineSegments(points,new T.LineBasicMaterial({color:0xc2dff6,transparent:true,opacity:.33,depthWrite:false})):
+    new T.Points(points,new T.PointsMaterial({color:0xf1fbff,size:storm?.069:.046,transparent:true,opacity:.66,depthWrite:false}))
+  weather.frustumCulled=false
+  if(flakes.length) scene.add(weather)
   function resize() {
     const w=document.body.clientWidth,h=document.body.clientHeight
     renderer.setPixelRatio(Math.min(devicePixelRatio,1.8,Math.sqrt(1650000/(w*h))))
@@ -163,6 +172,7 @@ export async function createView(state) {
     world.sky.position.copy(camera.position)
     world.sky.position.y+=5
     world.aircraft?.(t)
+    world.animate?.(s,t,dt)
     if(world.runway) world.runway.visible=s.stage<2
     if (world.dish && s.stage<4) world.dish.rotation.y=Math.PI+.76*Math.cos(t*.36)
     world.lights.forEach(l=>l.visible=s.stage<(world.runway?2:4) && t%1.6<1)
@@ -181,24 +191,28 @@ export async function createView(state) {
       const g=s.guards[i]
       animate(g,ground(g.x,g.z),t,p,input.scope)
     })
-    for (let i=0;i<flakes.length;i+=3) {
-      flakes[i]+=dt*1.5
-      flakes[i+1]-=dt*(1.4+i%5*.3)
+    for (let i=0;i<flakes.length;i+=stride) {
+      flakes[i]+=dt*(storm?8+Math.sin(t)*4:rain?3:1.5)
+      flakes[i+1]-=dt*(rain?19:1.4+i%5*.3)
       for(let j=0;j<3;j++) {
         const diff=flakes[i+j]-(j===0?p.x:j===1?eye(p):p.z)
-        if(diff>18) flakes[i+j]-=36
-        if(diff< -18) flakes[i+j]+=36
+        if(Math.abs(diff)>18) flakes[i+j]-=Math.round(diff/36)*36
       }
       // Keep flakes outside the near plane and out of the covered rooms.
       const x=flakes[i],z=flakes[i+2]
-      if((x-p.x)**2+(z-p.z)**2<1 || ground(x,z)<-2.9 || (world.runway && x>=72 && x<80 && Math.abs(z-7)<1.7) ||
+      if((x-p.x)**2+(z-p.z)**2<1 || (world.runway && (ground(x,z)<-2.9 || (x>=72 && x<80 && Math.abs(z-7)<1.7))) ||
+        level.roofs?.some(([cx,cz,w,d])=>Math.abs(x-cx)<w/2 && Math.abs(z-cz)<d/2) ||
         level.hangars.some(([hx,hz])=>Math.abs(hx-x)<8 && Math.abs(hz-z)<8) ||
         cabins.some(c=>Math.abs(x-c.x)<c.w/2 && Math.abs(z-c.z)<c.d/2)) {
         flakes[i+1]=eye(p)+17
       }
+      if(rain) {
+        flakes[i+3]=x-.09
+        flakes[i+4]=flakes[i+1]+.57
+        flakes[i+5]=z
+      }
     }
     points.attributes.position.needsUpdate=true
-    snow.frustumCulled=false
     renderer.clear()
     renderer.render(scene,camera)
     if(!input.scope) {

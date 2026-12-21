@@ -173,6 +173,8 @@ export function soldier(scene,kits,i,glow) {
   let gait=i,fallen,dir,last,lastGuard,pace=0,forward=0,across=0,aim=0,raised=0
 
   return (g,y,t,player,scoped)=>{
+    body.visible=shadow.visible=!g.reserve
+    if(g.reserve) return
     const dx=g.x-body.position.x,dz=g.z-body.position.z,d=Math.hypot(dx,dz)
     const dt=last===undefined?0:t-last
     last=t

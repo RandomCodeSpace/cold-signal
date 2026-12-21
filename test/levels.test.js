@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { Scene } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { campaign } from '../src/levels.js'
 import { installModels } from '../src/models.js'
 import { blocked, eye, ground, interaction, level, mission, restore, selectMission, tick, trace } from '../src/mission.js'
 
@@ -93,20 +94,23 @@ test('Blackwing saves the full escape window, fails on timeout and allows extrac
   assert.deepEqual(hold(retry,-21,-34),['win'])
 })
 
-test('both approaches start behind cover and the truck ramp leads onto the apron',async()=>{
-  for(const id of [1,2]) {
+test('every chapter starts behind cover with its own loadout',async()=>{
+  for(const [i,chapter] of campaign.entries()) {
+    const id=i+1
+    assert.equal(chapter.level.id,id)
     const s=await deploy(id),p=s.player
     s.guards=mission().guards
     s.cameras=mission().cameras
     for(let i=0;i<300;i++) tick(s,{x:0,z:0},1/30,()=>{})
-    assert.equal(s.alarms,0)
-    assert.equal(p.hp,100)
+    assert.equal(s.alarms,0,level.name)
+    assert.equal(p.hp,100,level.name)
+    assert.deepEqual(Object.keys(p.guns),Object.keys(chapter.arms))
     assert.ok(!blocked(p.x,p.z))
     if(id===1) {
       assert.ok(p.z>150)
       assert.ok(ground(0,103)-ground(10,103)>2)
       assert.ok(!blocked(0,103) && !blocked(10,103))
-    } else {
+    } else if(id===2) {
       assert.equal(p.weapon,'V9')
       assert.equal(ground(p.x,p.z),1)
       for(let i=0;i<45;i++) tick(s,{x:0,z:1},1/30,()=>{})
@@ -128,4 +132,48 @@ test('existing Blackwing checkpoints retain ammo, unlocks and the escape timer',
   assert.deepEqual(s.looted,[1])
   assert.equal(s.deadline-s.time,90)
   assert.equal(restore(s).stage,4)
+})
+
+test('the six new chapters preserve objectives and equipment through checkpoint retries',async()=>{
+  for(let id=3;id<=8;id++) {
+    let s=await deploy(id)
+    if(id===5) assert.deepEqual(Object.keys(s.player.guns),['V9'])
+    const {objectives,name}=level
+    for(const [stage,{x,z,duration}] of objectives.entries()) {
+      assert.ok(!blocked(x,z),name+' objective '+stage)
+      const events=hold(s,x,z)
+      if(duration) {
+        assert.deepEqual(events,['broadcast'])
+        const relief=s.guards.filter(g=>g.hp)
+        assert.equal(relief.length,4)
+        for(const g of relief) {
+          assert.ok(g.search>0)
+          g.hp=0
+        }
+        const sent=s.broadcast
+        s.player.x=x+10
+        for(let i=0;i<60;i++) tick(s,{x:0,z:0},1/30,()=>{})
+        assert.equal(s.broadcast,sent)
+        s.player.x=x
+        for(let i=0;i<duration*30;i++) tick(s,{x:0,z:0},1/30,k=>events.push(k))
+        assert.equal(s.broadcast,undefined)
+      }
+      assert.equal(events.at(-1),stage===4?'win':'checkpoint',name)
+      assert.equal(s.stage,stage+1)
+      if(stage===4) break
+      const retry=restore(s)
+      assert.deepEqual(retry.player.guns,s.player.guns)
+      assert.ok(retry.player.guns[campaign[id-1].reward])
+      assert.equal(retry.stage,s.stage)
+      if(id===4) assert.equal(blocked(39.5,-25.6,.36,retry.open),stage<3)
+      if(id===7 && stage===2) {
+        assert.ok(retry.deadline-retry.time>74.9)
+        s.time=s.deadline
+        tick(s,{x:0,z:0},1/30,()=>{})
+        assert.equal(s.player.hp,0)
+        assert.equal(retry.player.hp,100)
+      }
+      s=retry
+    }
+  }
 })

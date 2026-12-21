@@ -1,4 +1,5 @@
-import { target, level, selectMission, mission, tick, reload, objectives, angle, bearing, distance, interaction, clamp, restore, stance, guns, nextGun, swap, heal, throwGrenade } from './mission.js'
+import { campaign } from './levels.js'
+import { target, level, chapter, selectMission, mission, tick, reload, objectives, angle, bearing, distance, interaction, clamp, restore, stance, guns, nextGun, swap, heal, throwGrenade } from './mission.js'
 import { drawMap } from './map.js'
 import { createView } from './view.js'
 import { audio, play } from './audio.js'
@@ -30,7 +31,7 @@ $('sound').onclick=()=>{
   sound=!sound
   soundIcon()
   try { localStorage.setItem('cold-signal:audio',sound?'on':'off') } catch {}
-  if(sound) {audio(true);play('hit')} else audio(false)
+  if(sound) {audio(true,level.id);play('hit')} else audio(false)
 }
 
 function resetPointers() {
@@ -59,14 +60,14 @@ function choose(id) {
   key='cold-signal:checkpoint:'+id
   checkpoint=null
   try { checkpoint=JSON.parse(localStorage.getItem(key)) } catch {}
-  $('menu').classList.toggle('airbase',id===2)
-  $('kestrel').setAttribute('aria-pressed',id===1)
-  $('blackwing').setAttribute('aria-pressed',id===2)
+  $('menu').dataset.location=chapter.key
+  for(const {key,level} of campaign) $(key).setAttribute('aria-pressed',id===level.id)
   $('location').textContent=level.name
   $('chapters').firstChild.textContent='0'+id+' / '+level.name
   const chart=document.querySelector('#chart canvas')
-  chart.width=id===1?620:1344
-  $('chart').classList.toggle('wide',id===2)
+  const wide=level.east+31>level.south+38
+  chart.width=wide?1344:620
+  $('chart').classList.toggle('wide',wide)
   chart.setAttribute('aria-label',level.name+' map')
   for(const tag of document.querySelectorAll('.mission')) tag.textContent='Chapter 0'+id+' / '+level.name
   home()
@@ -74,7 +75,7 @@ function choose(id) {
 function home() {
   if(updatePending) {
     const url=new URL(location.href)
-    if(level.id===2) url.searchParams.set('mission','2')
+    if(level.id>1) url.searchParams.set('mission',level.id)
     else url.searchParams.delete('mission')
     history.replaceState(null,'',url)
     location.reload()
@@ -86,7 +87,7 @@ function home() {
   $('missions').hidden=true
   $('chapters').hidden=false
   $('chapters').setAttribute('aria-expanded','false')
-  $('deploy').firstChild.textContent=checkpoint || level.id===2?'Continue story':'Start story'
+  $('deploy').firstChild.textContent=checkpoint || level.id>1?'Continue story':'Start story'
   $('new').hidden=!checkpoint
 }
 function panel(title,details,label,action,guide=false) {
@@ -129,23 +130,21 @@ function pause() {
 }
 function result(won) {
   stop()
+  const next=won && campaign[level.id]?.level
   if(won) {
     save(null)
-    remember(level.id===1?2:1)
+    remember(next?.id??1)
   }
   const time=Math.floor(s.time/60)+':'+String(Math.floor(s.time%60)).padStart(2,'0')
   const rank=s.alarms?'Compromised':s.kills?'Undetected':'Ghost'
-  const next=won && level.id===1
   const expired=s.deadline && s.time>=s.deadline
-  const ending=next?'The file names six bombers at Blackwing. A message comes through on the stolen radio. "Freight truck seven. Get in before they seal it."':
-    'The last bomber turns back. On the radio, Mara holds the line open so you can hear the church bells in the valley. It is midnight. The village is still there.'
-  panel(next?'Flight plan':won?'Signal clear':expired?'Lockdown':'Chapter failed',
-    (won?'<p>'+ending+'</p>':'')+
+  panel(won?chapter.result:expired?(level.expired??'Lockdown'):'Chapter failed',
+    (won?'<p>'+chapter.ending+'</p>':'')+
     '<b>'+(won?rank:expired?'Extraction window closed':'Agent down')+'</b> &nbsp; / &nbsp; '+time+
     '<p>'+s.stage+' of 5 objectives &nbsp; · &nbsp; '+s.alarms+' alarms &nbsp; · &nbsp; '+s.kills+' kills</p>',
-    next?'Continue to Blackwing':won?'Back to title':checkpoint?'Retry checkpoint':'Retry chapter',
-    ()=>{if(won) {choose(next?2:1);if(next && !updatePending) briefing()} else start(checkpoint)})
-  if(next) $('exit').onclick=()=>choose(2)
+    next?'Continue to '+next.name:won?'Back to title':checkpoint?'Retry checkpoint':'Retry chapter',
+    ()=>{if(won) {choose(next?.id??1);if(next && !updatePending) briefing()} else start(checkpoint)})
+  if(next) $('exit').onclick=()=>choose(next.id)
   else if(won) $('exit').hidden=true
 }
 function guide() {
@@ -160,8 +159,13 @@ function guide() {
     'Back',back,true)
 }
 document.querySelectorAll('.guide').forEach(b=>b.onclick=guide)
-$('kestrel').onclick=()=>choose(1)
-$('blackwing').onclick=()=>choose(2)
+for(const {level,key} of campaign) {
+  const button=document.createElement('button')
+  button.id=key
+  button.innerHTML='<b>0'+level.id+'</b>'+level.name
+  button.onclick=()=>choose(level.id)
+  $('missions').append(button)
+}
 $('chapters').onclick=()=>{
   $('chapters').hidden=true
   $('chapters').setAttribute('aria-expanded','true')
@@ -185,11 +189,11 @@ function briefing() {
 $('deploy').onclick=()=>checkpoint?start(checkpoint):briefing()
 $('new').onclick=()=>panel('Restart','Replace the '+level.name+' checkpoint and start the chapter again?','Start over',()=>start(null),true)
 $('new').addEventListener('click',()=>{$('exit').hidden=false})
-let chapter=new URLSearchParams(location.search).get('mission')
+let selected=new URLSearchParams(location.search).get('mission')
 try {
-  chapter??=localStorage.getItem('cold-signal:chapter') || (!localStorage.getItem('cold-signal:checkpoint:1') && localStorage.getItem('cold-signal:checkpoint:2')?'2':'1')
+  selected??=localStorage.getItem('cold-signal:chapter') || (!localStorage.getItem('cold-signal:checkpoint:1') && localStorage.getItem('cold-signal:checkpoint:2')?'2':'1')
 } catch {}
-choose(chapter==='2'?2:1)
+choose(campaign.find(({level})=>String(level.id)===selected)?.level.id??1)
 
 function lock() {
   if(!touch && !document.pointerLockElement) $('hud').requestPointerLock?.()?.catch(()=>{})
@@ -202,7 +206,7 @@ async function start(saved) {
   $('menu').hidden=false
   $('menu').inert=true
   try {
-    audio(sound)
+    audio(sound,level.id)
     s=restore(saved)
     view??=await createView(s)
     if(!saved && checkpoint) save(null)
@@ -213,6 +217,7 @@ async function start(saved) {
     hurt=hit=message=steps=0
     resume()
   } catch(error) {
+    audio(false)
     console.error(error)
     home()
     $('status').textContent='Load failed. Check WebGL 2 and reconnect to retry.'
@@ -224,7 +229,7 @@ function resume() {
   $('touch').hidden=!touch
   active=true
   nextMap=0
-  audio(sound)
+  audio(sound,level.id)
   lock()
   last=performance.now()
   frameId=requestAnimationFrame(frame)
@@ -236,6 +241,7 @@ function notify(text) {
 function signal(kind,data) {
   play(kind)
   if(kind==='impact') view.impact(data)
+  if(kind==='broadcast') notify('Stay inside the gold ring / '+target(s).duration+' seconds')
   if(kind==='door') notify('Door open / Supplies inside')
   if(kind==='loot') {
     input.scope=false
@@ -252,11 +258,11 @@ function signal(kind,data) {
     const snapshot=structuredClone(s)
     snapshot.alarm=0
     snapshot.frag=null
-    const fresh=mission()
+    const fresh=mission(s.stage)
     snapshot.guards.forEach((g,i)=>{if(g.hp) snapshot.guards[i]=fresh.guards[i]})
     save(snapshot)
     if(s.stage===1) {
-      notify(level.transmission+'  /  '+(level.id===1?'K9':'M12')+' acquired')
+      notify(level.transmission+'  /  '+chapter.reward+' acquired')
       message=6
     } else notify(level.messages[s.stage-1]+' / Checkpoint')
   }
@@ -393,7 +399,9 @@ function updateHUD(p,marker,dt) {
     nextMap=s.time+.12
   }
   $('stage').textContent='0'+(s.stage+1)+' / 05'
-  $('task').textContent=o.name+(s.deadline?'  '+Math.max(0,Math.ceil(s.deadline-s.time))+'s':'')
+  $('task').textContent=s.broadcast!=null?
+    (d>o.radius?'Return to mast':'On air')+'  '+Math.floor(100*s.broadcast/o.duration)+'%':
+    o.name+(s.deadline?'  '+Math.max(0,Math.ceil(s.deadline-s.time))+'s':'')
   const heading=(Math.round(p.yaw*180/Math.PI)+360)%360
   $('compass').textContent=['N','NE','E','SE','S','SW','W','NW','N'][Math.round(heading/45)]+'  '+String(heading).padStart(3,'0')+'°'
   $('optic').hidden=!input.scope
@@ -402,7 +410,9 @@ function updateHUD(p,marker,dt) {
   $('crouch').classList.toggle('active',p.crouch)
   $('prone').classList.toggle('active',p.prone)
   const mag=p.guns[p.weapon]
-  $('swap').lastChild.textContent=nextGun(p)
+  const next=nextGun(p)
+  $('swap').disabled=next===p.weapon
+  $('swap').lastChild.textContent=next===p.weapon?'':next
   $('heal').lastChild.textContent=p.meds
   $('frag').lastChild.textContent=p.grenades
   $('heal').disabled=!p.meds

@@ -1,8 +1,8 @@
 import { outcrop, traceCover } from './rocks.js'
-import { kestrel, blackwing } from './levels.js'
+import { campaign, kestrel, blackwing } from './levels.js'
 
 // One mission is active. Rendering, navigation and ballistics share its geometry.
-export let level, objectives, cameras, blocks, cabins, rocks, covers
+export let chapter, level, objectives, cameras, blocks, cabins, rocks, covers
 let solids, grid, width
 export const roleIndex=i=>i%5===1?1:i%5===2?2:0
 export const guns={
@@ -16,6 +16,7 @@ export const angle = n => Math.atan2(Math.sin(n), Math.cos(n))
 export const bearing = (a, b) => Math.atan2(b.x - a.x, a.z - b.z)
 export const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
 export function ground(x, z) {
+  if(level!==kestrel && level!==blackwing) return level.ground?.(x,z)??0
   if(level===blackwing) {
     if(x>69 && x<79 && Math.abs(z-7)<1.6) return clamp((x-69)/3,0,1)
     if(x>=16 && x<=26 && z>=-6 && z<=2) return -3
@@ -79,7 +80,8 @@ function airfield() {
 }
 
 export function selectMission(id) {
-  level=id===2?blackwing:kestrel
+  chapter=campaign[id-1]??campaign[0]
+  level=chapter.level
   objectives=level.objectives
   cameras=level.cameras
   blocks=[]
@@ -92,7 +94,7 @@ export function selectMission(id) {
     for(const cargo of level.containers) block('container',...cargo)
     for(const side of [-1,1]) block('trailer',74.5,7+side*1.53,5.1,.16,3.7)
     block('cab',78.5,7,3,3.2,3.75)
-  } else {
+  } else if(level===kestrel) {
     operations()
     for(const side of [-1,1]) block('rail',side*2.55,103,.18,23,1.12)
     // Keep the central trail and the river bed open.
@@ -102,6 +104,7 @@ export function selectMission(id) {
       block('pine',x,z,.54,.54,10)
     }
   }
+  for(const obstacle of level.extra??[]) block(...obstacle)
   for(const wall of level.barriers) block('barrier',...wall,1.23)
   for(const [x,z,h] of level.crates) block('crate',x,z,1.5,1.5,h)
   for(const rock of level.rocks) block('rock',...rock)
@@ -120,7 +123,8 @@ export function selectMission(id) {
     solids.push({...bounds(21,-2,10.4,8.4),bottom:-.54,y:0,h:.6})
     solids.push({...bounds(74.5,7,5,3.2),bottom:3.65,y:0,h:3.82})
   }
-  else solids.push({...bounds(7,-3,10.7,8.7),bottom:3.54,y:0,h:3.95})
+  else if(level===kestrel) solids.push({...bounds(7,-3,10.7,8.7),bottom:3.54,y:0,h:3.95})
+  for(const [x,z,w,d,bottom,h] of level.roofs??[]) solids.push({...bounds(x,z,w,d),bottom,y:0,h})
   width=level.east+32
   grid=Array.from({length:width*(level.south+39)},(_,i)=> {
     const x=i%width-31,z=Math.floor(i/width)-38
@@ -132,7 +136,7 @@ export function selectMission(id) {
 selectMission(1)
 
 export function blocked(x,z,r=.36,open=[]) {
-  return x < -31 || x>level.east || z < -38 || z > level.south ||
+  return x < (level.west??-31) || x>level.east || z < -38 || z > level.south ||
     blocks.some(b=>!(b.kind==='door' && open.includes(b.door)) && x>b.left-r && x<b.right+r && z>b.near-r && z<b.far+r)
 }
 
@@ -162,7 +166,7 @@ export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact,open=[]) {
     }
   }
   if(!walk) limit=traceCover(covers,x,y,z,dx,dy,dz,limit,impact)
-  if (!walk && (impact || (level===blackwing && (x>69 || x+dx*limit>69 || y<0 || y+dy*limit<0)) || z>22 || z+dz*limit>22)) {
+  if (!walk && (impact || level.ground || (level===blackwing && (x>69 || x+dx*limit>69 || y<0 || y+dy*limit<0)) || z>22 || z+dz*limit>22)) {
     const step=.5/Math.max(1,Math.hypot(dx,dy,dz))
     const below=t=>y+dy*t<ground(x+dx*t,z+dz*t)
     for(let i=0;i<limit;i+=step) {
@@ -207,21 +211,21 @@ function nextStep(g,goal,open) {
   return grid[best]
 }
 
-export function mission() {
+export function mission(stage=0) {
+  const posted=level.routes.length-(stage<4?(level.reserves??0):0)
   return {
     story:true,
-    player:{...level.spawn,hp:100,crouch:false,prone:false,meds:0,grenades:0,reload:0,cool:0,
-      weapon:level===kestrel?'SR4':'V9',guns:level===kestrel?
-        {SR4:{ammo:12,reserve:24},V9:{ammo:10,reserve:20}}:
-        {V9:{ammo:10,reserve:20},K9:{ammo:30,reserve:30}}},
+    player:{hp:100,crouch:false,prone:false,meds:0,grenades:0,reload:0,cool:0,...level.spawn,
+      weapon:Object.keys(chapter.arms)[0],
+      guns:Object.fromEntries(Object.entries(chapter.arms).map(([id,reserve])=>[id,{ammo:guns[id].size,reserve}]))},
     guards:level.routes.map((route,i)=>({x:route[0][0],z:route[0][1],yaw:level===kestrel && i<6?(i%2?0:Math.PI/2):Math.atan2(route[1][0]-route[0][0],route[0][1]-route[1][1]),
-      hp:roleIndex(i)===2?4:2,index:1,suspicion:0,search:0,fire:0,plan:0})),
+      hp:i>=posted?0:roleIndex(i)===2?4:2,reserve:i>=posted,index:1,suspicion:0,search:0,fire:0,plan:0})),
     cameras:cameras.map(c=>({...c,broken:false,suspicion:0})),
-    open:[],looted:[],time:0,stage:0,alarm:0,alarms:0,shots:0,kills:0,hold:0,quiet:0
+    open:[],looted:[],time:0,stage,alarm:0,alarms:0,shots:0,kills:0,hold:0,quiet:0
   }
 }
 export function restore(saved) {
-  const fresh=mission()
+  const fresh=mission(saved?.stage)
   if(!saved) return fresh
   const copy=structuredClone(saved)
   // Checkpoints made before the camp expansion have six patrols and no inventory.
@@ -257,6 +261,7 @@ export function canUse(s) {
 }
 export function interaction(s) {
   const p=s.player,o=target(s)
+  if(s.broadcast!=null) return null
   let best=canUse(s)?{action:o.action,distance:distance(p,o),seconds:1.15}:null
   for(const {door,cache,id} of cabins) {
     if(s.looted.includes(id)) continue
@@ -270,6 +275,16 @@ export function interaction(s) {
   return best
 }
 function interact(s,input,dt,signal) {
+  const channel=objectives[s.stage]
+  if(s.broadcast!=null) {
+    if(distance(s.player,channel)<=channel.radius) s.broadcast+=dt
+    if(s.broadcast>=channel.duration) {
+      delete s.broadcast
+      s.stage++
+      signal('checkpoint')
+    }
+    return
+  }
   const use=input.use && interaction(s)
   if(!use || s.action!==use.action) s.hold=0
   s.action=use?.action
@@ -279,10 +294,24 @@ function interact(s,input,dt,signal) {
   s.hold=0
   const p=s.player
   if(use.id===undefined) {
+    if(channel.duration) {
+      s.broadcast=0
+      for(const [i,g] of s.guards.entries()) {
+        if(g.reserve) {
+          g.hp=roleIndex(i)===2?4:2
+          g.reserve=false
+        }
+        if(g.hp && distance(g,channel)<38) investigate(g,channel,channel.duration+4)
+      }
+      signal('broadcast')
+      return
+    }
     s.stage++
-    if(level===blackwing && s.stage===4) s.deadline=s.time+90
+    if(channel.escape) s.deadline=s.time+channel.escape
+    if(channel.divert) s.diverted=s.time
+    if(channel.unlock!=null) s.open.push(channel.unlock)
     if(s.stage===1) {
-      const found=level===kestrel?'K9':'M12'
+      const found=chapter.reward
       p.guns[found]??={ammo:guns[found].size,reserve:0}
       p.guns[found].reserve+=guns[found].size
       p.meds++

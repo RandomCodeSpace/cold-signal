@@ -1,5 +1,80 @@
 let context,volume,noise
-export function audio(on) {
+let chapter=0
+const loops=[]
+
+// Loop the sound at the audio clock rate so the train rhythm survives slow frames.
+function ambience(id) {
+  if(id===chapter) return
+  for(const source of loops) source.stop()
+  loops.length=0
+  chapter=id
+  if(!id) return
+  const t=context.currentTime
+  function gain(value,to=volume) {
+    const node=context.createGain()
+    node.gain.value=value
+    node.connect(to)
+    return node
+  }
+  function loop(source,to) {
+    source.connect(to)
+    source.start(t)
+    loops.push(source)
+  }
+  function tone(hz,level,to,type='sine') {
+    const oscillator=context.createOscillator()
+    oscillator.type=type
+    oscillator.frequency.value=hz
+    loop(oscillator,gain(level,to))
+  }
+  function wind(hz,level,q=.7,drift=0) {
+    const source=context.createBufferSource(),filter=context.createBiquadFilter()
+    source.buffer=noise
+    source.loop=true
+    filter.frequency.value=hz
+    filter.Q.value=q
+    if(drift) tone(.13,drift,filter.frequency)
+    const amp=gain(level)
+    filter.connect(amp)
+    loop(source,filter)
+    return amp
+  }
+  function rhythm(to,seconds,attack,hits) {
+    const source=context.createBufferSource()
+    source.buffer=context.createBuffer(1,Math.round(seconds*8000),8000)
+    const samples=source.buffer.getChannelData(0)
+    for(const [at,level,decay] of hits) {
+      for(let i=0;i<decay*48000;i++) {
+        const time=i/8000
+        samples[(Math.round(at*8000)+i)%samples.length]+=Math.min(1,time/attack)*Math.exp(-time/decay)*level
+      }
+    }
+    source.loop=true
+    loop(source,to.gain)
+  }
+  if(id===3) {
+    wind(480,.42,.9,140)
+    wind(1800,.18)
+  } else if(id===4) {
+    wind(320,.5,1.2,95)
+    const bell=gain(0)
+    for(const [hz,level] of [[294,.09],[353.5,.065],[588,.04]]) tone(hz,level,bell)
+    rhythm(bell,14,.025,[[1.2,1,2.1],[5.8,.78,2.1]])
+  } else if(id===5) wind(540,.36,3,180)
+  else if(id===6) {
+    wind(260,.36,1.6,24)
+    tone(58,.072,volume,'triangle')
+    tone(116.4,.04,volume)
+  } else if(id===7) {
+    wind(150,.62,1.2)
+    tone(54,.07,volume,'triangle')
+    rhythm(wind(520,0,1.1),1.65,.006,[[0,.82,.045],[.16,.58,.04],[.6,.76,.045],[.76,.52,.04]])
+  } else if(id===8) wind(610,.82,1.8,310)
+  else wind(360,1,1)
+}
+
+export function audio(on,id) {
+  if(!context && !on) return
   if(!context) {
     context=new AudioContext()
     volume=context.createGain()
@@ -7,13 +82,8 @@ export function audio(on) {
     noise=context.createBuffer(1,context.sampleRate*3,context.sampleRate)
     const samples=noise.getChannelData(0)
     for(let i=0;i<samples.length;i++) samples[i]=Math.random()*2-1
-    const wind=context.createBufferSource(), filter=context.createBiquadFilter()
-    wind.buffer=noise
-    wind.loop=true
-    filter.frequency.value=360
-    wind.connect(filter).connect(volume)
-    wind.start()
   }
+  ambience(on?id:0)
   volume.gain.value=on?.32:0
   if(on) context.resume()
 }

@@ -320,18 +320,16 @@ function supplyRoom(scene,{x,z,w,d,h,door,cache},b,metal,glass,supplies) {
 function river(scene,b,glass,{Kite,Rotor,Fan}) {
   // The deck and ice below share the same heights as movement and ballistics.
   for(let i=0;i<60;i++) b.box(i%3?0x725947:0x524437,0,-.035,91.2+i*.4,5.4,.22,.39)
-  for(const side of [-1,1]) {
-    const x=2.54*side
-    for(let i=0;i<=8;i++) {
-      const z=91.5+i*2.875
-      b.box(steel,x,-1,z,.19,4.4,.2)
-      if(i<8) b.beam(steel,x,.14,z,x,-2.85,z+2.875,.12)
-      if(i%4===0) {
-        glass.box(0xffb044,x,1.31,z,.13,.22,.13)
-        glow(scene,x,1.36,z,0xff8424,2.5)
-      }
+  for(const [kind,x,y,z,w,h,d] of kestrel.bridgeRails) {
+    if(kind==='lamp') {
+      glass.box(0xffb044,x,y,z,w,h,d)
+      glow(scene,x,y+.05,z,0xff8424,2.5)
+    } else {
+      b.box(kind==='bar'?paint:steel,x,y,z,w,h,d)
+      if(kind==='post' && z<114.5) b.beam(steel,x,.14,z,x,-2.85,z+2.875,.12)
     }
-    for(const y of [.5,1.1]) b.box(paint,x,y,103,.12,.1,23.3)
+  }
+  for(const side of [-1,1]) {
     for(const z of [169,179]) {
       const a=3+side*4.25,y=ground(a,z)
       b.box(steel,a,y+.24,z,.15,.64,.15)

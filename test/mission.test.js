@@ -39,6 +39,7 @@ test('the west gap allows entry and the fence stops movement but passes shots',(
 
 test('the ridge sightline permits a headshot and a reload transfers only missing rounds',()=>{
   const s=mission(),p=s.player,g=s.guards[0]
+  assert.deepEqual(p.guns.SR4,{ammo:12,reserve:60})
   Object.assign(p,{x:0,z:45})
   p.yaw=bearing(p,g)
   p.pitch=Math.atan2(ground(g.x,g.z)+1.65-eye(p),distance(p,g))
@@ -51,7 +52,36 @@ test('the ridge sightline permits a headshot and a reload transfers only missing
   reload(p,()=>{})
   advance(s,48)
   assert.equal(p.guns.SR4.ammo,12)
-  assert.equal(p.guns.SR4.reserve,23)
+  assert.equal(p.guns.SR4.reserve,59)
+})
+
+test('the first shot uses the sight at trigger press even if aim changes before the frame',()=>{
+  const s=mission(),p=s.player,g=s.guards[17]
+  Object.assign(p,{x:0,z:138,yaw:0,pitch:Math.atan2(-ground(0,138),50)})
+  const triggerAim=sight(p)
+  p.yaw=.025
+  advance(s,1,{scope:true,triggerAim})
+  assert.equal(g.hp,0)
+  assert.equal(p.yaw,.025)
+  const shots=[]
+  advance(s,9,{fire:true,scope:true},(kind,hit)=>{if(kind==='impact') shots.push(hit)})
+  assert.ok(shots[0].dx>.02)
+})
+
+test('the Kestrel bridge stops movement but shots pass between the metal bars',()=>{
+  for(const side of [-1,1]) {
+    const s=mission(),p=s.player,g=s.guards[17]
+    Object.assign(p,{x:side*10,z:104,yaw:-side*Math.PI/2,pitch:Math.atan2(3,10)})
+    Object.assign(g,{x:0,z:104})
+    advance(s,1,{fire:true,scope:true})
+    assert.equal(g.hp,0)
+    assert.ok(trace(0,0,104,side,0,0,4,true)<3)
+    for(const [height,z] of [[.5,104],[1.1,104],[.85,103]]) {
+      const contact={}
+      assert.ok(trace(0,height,z,side,0,0,4,false,contact)<3)
+      assert.equal(contact.material,'metal')
+    }
+  }
 })
 
 test('each guard drops one load of the correct ammunition and can only be looted once',()=>{
@@ -228,6 +258,7 @@ test('going prone lowers the sight, quiets movement and reduces kick',()=>{
 
 test('each supply door blocks movement and shots until opened, then its case can be looted once',()=>{
   const s=mission(),p=s.player
+  const initial=p.guns.SR4.reserve
   s.guards=[]
   s.cameras=[]
   for(const {door,cache,id} of cabins) {
@@ -256,7 +287,7 @@ test('each supply door blocks movement and shots until opened, then its case can
   assert.deepEqual(saved.looted,s.looted)
   assert.deepEqual(saved.open,s.open)
   assert.deepEqual(saved.player.guns,p.guns)
-  assert.deepEqual(saved.player.guns.SR4,{ammo:12,reserve:72})
+  assert.deepEqual(saved.player.guns.SR4,{ammo:12,reserve:initial+12*cabins.length})
   swap(p,'K9')
   advance(s,8)
   advance(s,10,{fire:true})

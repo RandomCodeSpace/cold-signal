@@ -1,5 +1,5 @@
 import { campaign } from './levels.js'
-import { target, level, chapter, selectMission, mission, tick, reload, objectives, angle, bearing, distance, interaction, nearbyPickup, pickupName, collect, clamp, restore, stance, guns, nextGun, swap, heal, throwGrenade } from './mission.js'
+import { target, level, chapter, selectMission, mission, tick, reload, objectives, angle, bearing, distance, interaction, nearbyPickup, pickupName, collect, clamp, restore, stance, guns, nextGun, swap, heal, throwGrenade, sight } from './mission.js'
 import { drawMap } from './map.js'
 import { createView } from './view.js'
 import { audio, play } from './audio.js'
@@ -37,7 +37,8 @@ $('sound').onclick=()=>{
 function resetPointers() {
   fingers.clear()
   stick.x=stick.z=0
-  input.fire=input.use=input.tap=false
+  input.fire=input.use=false
+  input.triggerAim=null
   $('stick').firstChild.style.transform=''
 }
 function stop() {
@@ -366,6 +367,8 @@ $('hud').addEventListener('pointerdown',e=>{
   }
   toggle(action)
   if(action==='stick') joystick(e.clientX,e.clientY)
+  // Keep the trigger direction even if the thumb moves before the next frame.
+  if(action==='fire') input.triggerAim=sight(s.player)
   fingers.set(e.pointerId,{action,x:e.clientX,y:e.clientY})
   if(e.pointerType!=='mouse') $('hud').setPointerCapture(e.pointerId)
 })
@@ -375,7 +378,18 @@ document.addEventListener('pointermove',e=>{
   const finger=fingers.get(e.pointerId)
   if(!finger) return
   if(finger.action==='stick') joystick(e.clientX,e.clientY)
-  if(finger.action==='look'||finger.action==='fire') aim(e.clientX-finger.x,e.clientY-finger.y)
+  if(finger.action==='look'||finger.action==='fire') {
+    let dx=e.clientX-finger.x,dy=e.clientY-finger.y
+    if(finger.action==='fire' && e.pointerType==='touch' && !finger.dragging) {
+      // Ignore small slips on Fire. Start a deliberate drag without a jump.
+      const length=Math.hypot(dx,dy)
+      if(length<=6) return
+      finger.dragging=true
+      dx*=1-6/length
+      dy*=1-6/length
+    }
+    aim(dx,dy)
+  }
   finger.x=e.clientX
   finger.y=e.clientY
 })
@@ -385,7 +399,6 @@ function release(e) {
     stick.x=stick.z=0
     $('stick').firstChild.style.transform=''
   }
-  if(finger?.action==='fire' && !finger.sampled) input.tap=true
   fingers.delete(e.pointerId)
 }
 document.addEventListener('pointerup',release)
@@ -462,16 +475,18 @@ function frame(now) {
   const length=Math.max(1,Math.hypot(input.x,input.z))
   input.x/=length
   input.z/=length
-  input.fire=input.tap
-  input.tap=false
+  input.fire=false
   input.use=keys.has('KeyE')
   for(const f of fingers.values()) {
-    if(f.action==='fire') {input.fire=true;f.sampled=true}
+    if(f.action==='fire') input.fire=true
     if(f.action==='use') input.use=true
   }
   steps-=dt
   if((input.x||input.z) && steps<0){play('step');steps=s.player.prone?.94:s.player.crouch?.63:.36}
-  for(let remaining=dt;remaining>0 && active;remaining-=.033) tick(s,input,Math.min(remaining,.033),signal)
+  for(let remaining=dt;remaining>0 && active;remaining-=.033) {
+    tick(s,input,Math.min(remaining,.033),signal)
+    input.triggerAim=null
+  }
   if(!active) return
   if(!s.player.hp) {
     s.fall=(s.fall||0)+dt

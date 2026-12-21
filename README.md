@@ -36,7 +36,7 @@ Enter the fortress through either gate in the blizzard. Silence the jammer, coll
 
 ## Weapons and enemies
 
-Kestrel starts with the suppressed SR4 rifle and a quiet V9 pistol. The recorder unlocks the K9 automatic. Blackwing starts with the V9 and K9. The dispatch unlocks the M12 shotgun. Each shell fires seven pellets. Each weapon has its own magazine and reserve. The swap button shows the next weapon.
+Kestrel starts with the suppressed SR4 rifle and a quiet V9 pistol. The SR4 starts with 12 rounds loaded and 60 in reserve. The recorder unlocks the K9 automatic. Blackwing starts with the V9 and K9. The dispatch unlocks the M12 shotgun. Each shell fires seven pellets. Each weapon has its own magazine and reserve. The swap button shows the next weapon.
 
 The map marks patrols in red, scouts in yellow and armoured guards in purple. Scouts see and hear farther. Armoured guards advance under fire and shoot in pairs. Break contact to recover up to 60 health. Use a medkit to recover another 60.
 

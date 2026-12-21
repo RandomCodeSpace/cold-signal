@@ -5,8 +5,19 @@ import { underground } from './underground.js'
 import { freight } from './freight.js'
 import { fortress } from './fortress.js'
 
+// Rendering and bullet traces use the same post, lamp and bar dimensions.
+const bridgeRails=[]
+for(const x of [-2.54,2.54]) {
+  for(let i=0;i<=8;i++) {
+    const z=91.5+i*2.875
+    bridgeRails.push(['post',x,-1,z,.19,4.4,.2])
+    if(i%4===0) bridgeRails.push(['lamp',x,1.31,z,.13,.22,.13])
+  }
+  for(const y of [.5,1.1]) bridgeRails.push(['bar',x,y,103,.12,.1,23.3])
+}
+
 export const kestrel={
-  name:'Kestrel Pass', id:1,
+  name:'Kestrel Pass', id:1, bridgeRails,
   spawn:{x:3,z:176,yaw:-.08,pitch:-.01}, east:31, south:184,
   pickups:[[.95,170.6,'medkit'],[4,157,'M12'],[-4,136,'ammo'],[1.1,93,'grenade'],[-4,65,'medkit'],[8,24,'ammo'],[14,-8,'medkit']],
   time:'16:40', title:'The last call',
@@ -123,7 +134,7 @@ export const blackwing={
 
 // The first weapon is equipped. Counts are spare rounds in addition to a full magazine.
 export const campaign=[
-  {level:kestrel,key:'kestrel',arms:{SR4:24,V9:20},reward:'K9',result:'Flight plan',
+  {level:kestrel,key:'kestrel',arms:{SR4:60,V9:20},reward:'K9',result:'Flight plan',
     ending:'The file names six bombers at Blackwing. A message comes through on the stolen radio. "Freight truck seven. Get in before they seal it."'},
   {level:blackwing,key:'blackwing',arms:{V9:20,K9:30},reward:'M12',result:'Bells at midnight',
     ending:'The last bomber turns back. Mara holds her radio out the window so you can hear the village bells. She traced the order to a freighter.'},

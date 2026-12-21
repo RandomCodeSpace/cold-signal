@@ -120,7 +120,8 @@ export function selectMission(id) {
   for(const b of blocks) b.y=b.kind==='bunker'?-3:ground(b.x,b.z)
   rocks=blocks.filter(b=>b.kind==='rock').flatMap(outcrop)
   covers=rocks.slice()
-  solids=blocks.filter(b=>!['rock','fence','hauler','watchtower','hangar','jet'].includes(b.kind))
+  solids=blocks.filter(b=>!['rock','fence','hauler','watchtower','hangar','jet'].includes(b.kind)
+    && !(level===kestrel && b.kind==='rail'))
   for(const {x,z,w,d,h,door} of cabins) {
     solids.push({...bounds(x,z,w+.45,d+.45),bottom:h-.12,y:0,h:h+.27})
     solids.push({...bounds(door.x,door.z,1.8,.28),bottom:2.45,y:0,h})
@@ -129,7 +130,13 @@ export function selectMission(id) {
     solids.push({...bounds(21,-2,10.4,8.4),bottom:-.54,y:0,h:.6})
     solids.push({...bounds(74.5,7,5,3.2),bottom:3.65,y:0,h:3.82})
   }
-  else if(level===kestrel) solids.push({...bounds(7,-3,10.7,8.7),bottom:3.54,y:0,h:3.95})
+  else if(level===kestrel) {
+    solids.push({...bounds(7,-3,10.7,8.7),bottom:3.54,y:0,h:3.95})
+    // The continuous edge blocks walking. Only the metalwork blocks shots and sight.
+    for(const [,x,y,z,w,h,d] of level.bridgeRails) {
+      solids.push({...bounds(x,z,w,d),kind:'bridgeRail',bottom:y-h/2,y:0,h:y+h/2})
+    }
+  }
   for(const [x,z,w,d,bottom,h] of level.roofs??[]) solids.push({...bounds(x,z,w,d),bottom,y:0,h})
   width=level.east+32
   grid=Array.from({length:width*(level.south+39)},(_,i)=> {
@@ -165,7 +172,7 @@ export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact,open=[],r=walk ? .3
     if (start <= end && start < limit) {
       limit = start
       if(impact) {
-        impact.material=b.kind==='pole'||b.kind==='crate'?'metal':'stone'
+        impact.material=b.kind==='pole'||b.kind==='crate'||b.kind==='bridgeRail'?'metal':'stone'
         impact.vertical=vertical
       }
     }
@@ -515,7 +522,7 @@ function grenade(s,dt,signal) {
   }
 }
 
-function shoot(s,signal,scope) {
+function shoot(s,signal,scope,triggerAim) {
   const p=s.player
   if (p.cool || p.reload) return
   const mag=p.guns[p.weapon],gun=guns[p.weapon]
@@ -523,7 +530,7 @@ function shoot(s,signal,scope) {
   mag.ammo--
   p.cool=gun.interval
   s.shots++
-  const {pitch,yaw}=sight(p)
+  const {pitch,yaw}=triggerAim??sight(p)
   const strength=(p.prone?.42:p.crouch?.68:1)*(scope?.74:1)*gun.kick
   impulse(p,1.24*strength,.32*Math.sin(s.shots*2)*strength,-.24*strength)
   p.lastShot=s.time
@@ -674,7 +681,7 @@ export function tick(s,input,dt,signal) {
   }
   if(s.frag) grenade(s,dt,signal)
   if(!p.hp) return signal('dead')
-  if (input.fire) shoot(s,signal,input.scope)
+  if (input.fire || input.triggerAim) shoot(s,signal,input.scope,input.triggerAim)
   if(p.recoil) settle(p.recoil,dt)
   const speed=(p.prone?.95:input.scope?1.6:p.crouch?2.1:4.65)*dt
   const sin=Math.sin(p.yaw), cos=Math.cos(p.yaw)

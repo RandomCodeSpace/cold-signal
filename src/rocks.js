@@ -16,17 +16,17 @@ export function outcrop({x,y,z,w,h,d}) {
 }
 
 const ray=new T.Raycaster(),hits=[]
-export function traceRocks(rocks,x,y,z,dx,dy,dz,limit,impact) {
+export function traceCover(meshes,x,y,z,dx,dy,dz,limit,impact) {
   ray.ray.origin.set(x,y,z)
   const length=ray.ray.direction.set(dx,dy,dz).length()
   if(!length) return limit
   ray.ray.direction.normalize()
   ray.far=length*limit
   hits.length=0
-  ray.intersectObjects(rocks,false,hits)
+  ray.intersectObjects(meshes,false,hits)
   if(!hits.length) return limit
   if(impact) {
-    impact.material=rocks.indexOf(hits[0].object)%2?'snow':'stone'
+    impact.material=hits[0].object.userData.metal?'metal':meshes.indexOf(hits[0].object)%2?'snow':'stone'
     impact.vertical=Math.abs(hits[0].face.normal.y)>.65
   }
   return hits[0].distance/length

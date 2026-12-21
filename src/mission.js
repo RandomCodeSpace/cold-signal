@@ -1,59 +1,30 @@
-import { outcrop, traceRocks } from './rocks.js'
+import { outcrop, traceCover } from './rocks.js'
+import { kestrel, blackwing } from './levels.js'
 
-// North is -Z. Bearings increase clockwise from north.
-export const objectives = [
-  { x: -11, z: 12.5, name: 'Disable cameras', action: 'Cut power' },
-  { x: 7, z: -4.8, name: 'Steal intel', action: 'Copy intel' },
-  { x: -11, z: -14.5, name: 'Sabotage radar', action: 'Overload' },
-  { x: 22, z: -34, name: 'Reach extraction', action: 'Extract' }
-]
-const routes = [
-  [[-5, 15], [8, 15], [8, 10], [-5, 10]],
-  [[-20, 10], [-20, -9], [-16, -9], [-16, 10]],
-  [[17, 4], [1, 4], [1, 8], [17, 8]],
-  [[-5, -9], [12, -9], [12, -14], [-5, -14]],
-  [[-19, -22], [3, -22], [3, -19], [-19, -19]],
-  [[21, -19], [21, -2], [17, -2], [17, -19]],
-  [[19,23], [10,23], [11,25], [21,25]],
-  [[-25,22], [-21,22], [-20,25], [-25,25]],
-  [[-24,-11], [-24,-2], [-19,-2], [-19,-11]],
-  [[25,13], [20,14], [20,3], [25,1]],
-  [[0,-6], [-4,-7], [-5,1], [0,1]],
-  [[-14,3], [-5,3.6], [-2,2], [-10,3.8]],
-  [[14,-22], [15,-14], [24,-16], [24,-23]],
-  [[3,-30], [12,-30], [17,-32], [13,-35], [1,-35]],
-  [[-23,-24], [-13,-24], [-16,-16], [-23,-17]],
-  [[29,5], [29,-16], [24,-2], [22,2]]
-]
-export const cameras = [
-  { x: 3, z: 17, yaw: Math.PI }, { x: -2, z: -7, yaw: 2.5 },
-  { x: 16, z: -21, yaw: -2.3 }
-]
+// One mission is active. Rendering, navigation and ballistics share its geometry.
+export let level, objectives, cameras, blocks, cabins, rocks, covers
+let solids, grid
 export const clamp = (n, min, max) => Math.max(min, Math.min(n, max))
 export const angle = n => Math.atan2(Math.sin(n), Math.cos(n))
 export const bearing = (a, b) => Math.atan2(b.x - a.x, a.z - b.z)
 export const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
 export function ground(x, z) {
+  if(level===blackwing) {
+    if(x>=16 && x<=26 && z>=-6 && z<=2) return -3
+    if(x>=19 && x<=23 && z>2 && z<10) return (z-10)*.375
+  }
   const t = clamp((z - 22) / 23, 0, 1)
   return 8 * t * t * (3 - 2 * t) + Math.max(0, Math.abs(x) - 31) * .31
     + Math.max(0, -z - 38) * .18
 }
 
-export const blocks = []
 function bounds(x,z,w,d) {
   return {left:x-w/2,right:x+w/2,near:z-d/2,far:z+d/2}
 }
 function block(kind, x, z, w, d, h, door) {
   blocks.push({ kind, door, x, z, w, d, h, ...bounds(x,z,w,d) })
 }
-for (const [x,z,w,d] of [
-  [-24,18,6,.25], [-10,18,14,.25], [15,18,24,.25], [-27,-4,.25,44],
-  [27,10,.25,16], [27,-15,.25,22], [-6,-26,42,.25], [24,-26,6,.25]
-]) block('fence',x,z,w,d,2.7)
-// The same door openings and supply locations drive collision, scenery and the map.
-export const cabins=[
-  [-11,8,8,7,3.7],[15,12,9,6,4.4],[-10,-4,7,8,4],[9,-19,8,6,4.5]
-].map(([x,z,w,d,h],id)=>{
+function supplyRoom([x,z,w,d,h],id) {
   const door={x:x-w/4,z:z+d/2}
   const cache={x,z:z-d/2+1}
   block('wall',x,z-d/2,w,.26,h)
@@ -63,30 +34,68 @@ export const cabins=[
   block('door',door.x,door.z,1.8,.26,h,id)
   block('cache',cache.x,cache.z,2.6,1,.82)
   return {x,z,w,d,h,door,cache,id,kind:'cabin'}
-})
-block('building',-11,-18,6,6,2.7)
-// Operations has a south entrance and an east exit.
-for (const [x,z,w,d] of [[7,-7,10,.3],[2,-3,.3,8],[4,1,4,.3],[10,1,4,.3],
-  [12,0,.3,2],[12,-5,.3,4]]) block('wall',x,z,w,d,3.6)
-block('desk',7,-6,3,1,.96)
-for (const [x,z,w,d] of [[-5,23,5,1],[6,21,4,1],[-4,5,4,1],[2,-13,1,5],
-  [-20,-14,5,1],[16,-10,1,5],[10,-24,6,1],[23,-28,4,1]]) block('barrier',x,z,w,d,1.23)
-for (const [x,z,h] of [[-15,22,2.5],[-16,21,1.3],[12,20,1.4],[-23,3,2.6],[-21.5,3,1.3],
-  [-7,2,1.4],[0,12,1.3],[5,7,1.4],[13,-6,2.5],[14.5,-6,1.3],[-4,-16,2.5],
-  [-17,-18,1.3],[19,-23,2.6],[17.5,-23,1.3],[23,7,2.6]]) block('crate',x,z,1.5,1.5,h)
-for (const [x,z,w,d,h] of [[-7,41,5,4,2],[6,39,4,4,2],[-2,33,4,3,1.7],[-12,30,5,4,2],
-  [13,29,6,5,2],[26,34,6,6,4],[-25,37,7,8,4],[-28,-31,6,6,3],[6,-33,5,5,2.5]]) block('rock',x,z,w,d,h)
-for (const c of cameras) block('pole',c.x,c.z,.28,.28,3.6)
-for (const b of blocks) b.y = ground(b.x,b.z)
-
-export const rocks=blocks.filter(b=>b.kind==='rock').flatMap(outcrop)
-// Overhead cover stops bullets and grenades while leaving the floor walkable.
-const solids=blocks.filter(b=>b.kind!=='rock' && b.kind!=='fence')
-for(const {x,z,w,d,h,door} of cabins) {
-  solids.push({...bounds(x,z,w+.45,d+.45),bottom:h-.12,y:0,h:h+.27})
-  solids.push({...bounds(door.x,door.z,1.8,.28),bottom:2.45,y:0,h})
 }
-solids.push({...bounds(7,-3,10.7,8.7),bottom:3.54,y:0,h:3.95})
+
+function operations() {
+  block('building',-11,-18,6,6,2.7)
+  // Operations has a south entrance and an east exit.
+  for (const [x,z,w,d] of [[7,-7,10,.3],[2,-3,.3,8],[4,1,4,.3],[10,1,4,.3],
+    [12,0,.3,2],[12,-5,.3,4]]) block('wall',x,z,w,d,3.6)
+  block('desk',7,-6,3,1,.96)
+}
+
+function airfield() {
+  for(const [x,z] of level.hangars) {
+    for(const side of [-1,1]) {
+      block('hangar',x+8*side,z,.4,16,4.6)
+      block('hangar',x+6.8*side,z+8,2.4,.4,4.5)
+    }
+    block('hangar',x-2.15,z-8,11.7,.3,4.6)
+    block('hangar',x+7.15,z-8,1.7,.3,4.6)
+    block('jet',x,z+.6,2.6,11.9,3.5)
+    block('jet',x,z-1.65,10.2,2.6,1.55)
+  }
+  // Two retaining walls border the ramp. The room is three metres below the apron.
+  for(const [x,z,w,d] of [[19,6,.4,8],[23,6,.4,8],[16,-2,.4,8],[26,-2,.4,8],
+    [21,-6,10,.4],[17.5,2,3,.4],[24.5,2,3,.4]]) block('bunker',x,z,w,d,3.6)
+  block('desk',-21,-15.85,3,1,.96)
+  block('desk',21,-5.18,3,1,.96)
+  block('crate',24,-3,1.5,1.5,1.3)
+}
+
+export function selectMission(id) {
+  level=id===2?blackwing:kestrel
+  objectives=level.objectives
+  cameras=level.cameras
+  blocks=[]
+  for(const fence of level.fences) block('fence',...fence,2.7)
+  cabins=level.cabins.map(supplyRoom)
+  if(level===blackwing) airfield()
+  else operations()
+  for(const wall of level.barriers) block('barrier',...wall,1.23)
+  for(const [x,z,h] of level.crates) block('crate',x,z,1.5,1.5,h)
+  for(const rock of level.rocks) block('rock',...rock)
+  for(const c of cameras) block('pole',c.x,c.z,.28,.28,3.6)
+  for(const [x,z] of level.towers) block('watchtower',x,z,3,3,6.5)
+  for(const [x,z,side] of level.trucks) block('hauler',x,z,side?7:2.5,side?2.5:7,2.9)
+  for(const b of blocks) b.y=b.kind==='bunker'?-3:ground(b.x,b.z)
+  rocks=blocks.filter(b=>b.kind==='rock').flatMap(outcrop)
+  covers=rocks.slice()
+  solids=blocks.filter(b=>!['rock','fence','hauler','watchtower','hangar','jet'].includes(b.kind))
+  for(const {x,z,w,d,h,door} of cabins) {
+    solids.push({...bounds(x,z,w+.45,d+.45),bottom:h-.12,y:0,h:h+.27})
+    solids.push({...bounds(door.x,door.z,1.8,.28),bottom:2.45,y:0,h})
+  }
+  if(level===blackwing) solids.push({...bounds(21,-2,10.4,8.4),bottom:-.54,y:0,h:.6})
+  else solids.push({...bounds(7,-3,10.7,8.7),bottom:3.54,y:0,h:3.95})
+  grid=Array.from({length:63*88},(_,i)=> {
+    const x=i%63-31,z=Math.floor(i/63)-38
+    const door=cabins.findIndex(c=>Math.abs(x-c.door.x)<1.28 && Math.abs(z-c.door.z)<.51)
+    return {x,z,door,wall:blocked(x,z,.38,[door])}
+  })
+}
+
+selectMission(1)
 
 export function blocked(x,z,r=.36,open=[]) {
   return Math.abs(x)>31 || z < -38 || z > 49 ||
@@ -105,7 +114,7 @@ export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact,open=[]) {
     let end = Math.min(Math.max(a,c),Math.max(e,f))
     let vertical=false
     if (!walk) {
-      const low=((b.bottom??-2)-y)*iy, high=(b.y+b.h-y)*iy
+      const low=((b.bottom??-6)-y)*iy, high=(b.y+b.h-y)*iy
       vertical=Math.min(low,high)>start
       start = Math.max(start,Math.min(low,high))
       end = Math.min(end,Math.max(low,high))
@@ -118,8 +127,8 @@ export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact,open=[]) {
       }
     }
   }
-  if(!walk) limit=traceRocks(rocks,x,y,z,dx,dy,dz,limit,impact)
-  if (!walk && (impact || z>22 || z+dz*limit>22)) {
+  if(!walk) limit=traceCover(covers,x,y,z,dx,dy,dz,limit,impact)
+  if (!walk && (impact || (level===blackwing && (y<0 || y+dy*limit<0)) || z>22 || z+dz*limit>22)) {
     const step=.5/Math.max(1,Math.hypot(dx,dy,dz))
     const below=t=>y+dy*t<ground(x+dx*t,z+dz*t)
     for(let i=0;i<limit;i+=step) {
@@ -143,11 +152,6 @@ function visible(a,y,b,by,open) {
   return trace(a.x,y,a.z,b.x-a.x,by-y,b.z-a.z,1,false,null,open)===1
 }
 const cell = (x,z) => (Math.round(z)+38)*63+Math.round(x)+31
-const grid = Array.from({length:63*88},(_,i)=> {
-  const x=i%63-31,z=Math.floor(i/63)-38
-  const door=cabins.findIndex(c=>Math.abs(x-c.door.x)<1.28 && Math.abs(z-c.door.z)<.51)
-  return {x,z,door,wall:blocked(x,z,.38,[door])}
-})
 // A shared grid allows guards to reach the last reported position around buildings.
 function nextStep(g,goal,open) {
   if (trace(g.x,0,g.z,goal.x-g.x,0,goal.z-g.z,1,true,null,open)===1) return goal
@@ -172,7 +176,7 @@ function nextStep(g,goal,open) {
 export function mission() {
   return {
     player:{x:0,z:45,yaw:0,pitch:-.16,hp:100,crouch:false,prone:false,meds:0,grenades:0,auto:false,ammo:12,reserve:72,reload:0,cool:0},
-    guards:routes.map((route,i)=>({x:route[0][0],z:route[0][1],yaw:i<6?(i%2?0:Math.PI/2):Math.atan2(route[1][0]-route[0][0],route[0][1]-route[1][1]),
+    guards:level.routes.map((route,i)=>({x:route[0][0],z:route[0][1],yaw:level===kestrel && i<6?(i%2?0:Math.PI/2):Math.atan2(route[1][0]-route[0][0],route[0][1]-route[1][1]),
       hp:2,index:1,suspicion:0,search:0,fire:0,plan:0})),
     cameras:cameras.map(c=>({...c,broken:false,suspicion:0})),
     open:[],looted:[],time:0,stage:0,alarm:0,alarms:0,shots:0,kills:0,hold:0,quiet:0
@@ -192,12 +196,17 @@ export function stance(p,name) {
   p.crouch=p.prone=false
   p[name]=enabled
 }
+export function target(s) {
+  const o=objectives[s.stage]
+  if(!s.stage && level.relay && distance(s.player,level.relay)<distance(s.player,o)) return level.relay
+  return o
+}
 export function canUse(s) {
-  const p=s.player, o=objectives[s.stage]
-  return o && distance(p,o)<(s.stage===3?3.5:2.25) && visible(p,eye(p),o,1.2,s.open)
+  const p=s.player,o=target(s)
+  return o && distance(p,o)<(s.stage===3?3.5:2.25) && visible(p,eye(p),o,ground(o.x,o.z)+1.2,s.open)
 }
 export function interaction(s) {
-  const p=s.player,o=objectives[s.stage]
+  const p=s.player,o=target(s)
   let best=canUse(s)?{action:o.action,distance:distance(p,o),seconds:1.15}:null
   for(const {door,cache,id} of cabins) {
     if(s.looted.includes(id)) continue
@@ -221,6 +230,7 @@ function interact(s,input,dt,signal) {
   const p=s.player
   if(use.id===undefined) {
     s.stage++
+    if(level===blackwing && s.stage===3) s.deadline=s.time+90
     if(s.stage===1) (p.auto?p.other:p).reserve+=24
     signal(s.stage===4?'win':'checkpoint')
   } else if(!s.open.includes(use.id)) {
@@ -450,7 +460,7 @@ function patrol(s,g,i,dt,noise,signal) {
     g.yaw+=dt*Math.cos(g.wait*4)
     return
   }
-  const route=routes[i], [x,z]=route[g.index]
+  const route=level.routes[i], [x,z]=route[g.index]
   const goal=g.search?g.goal:{x,z}
   if (distance(g,goal)<.65) {
     if (g.search) g.yaw+=dt*1.6
@@ -477,6 +487,10 @@ function moveActor(p,dx,dz,open) {
 export function tick(s,input,dt,signal) {
   if (!s.player.hp || s.stage===4) return
   s.time+=dt
+  if(s.deadline && s.time>=s.deadline) {
+    s.player.hp=0
+    return signal('dead')
+  }
   s.quiet+=dt
   s.alarm=Math.max(0,s.alarm-dt)
   const p=s.player

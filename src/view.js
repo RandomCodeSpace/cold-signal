@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { batch, group, glow, scenery } from './scenery.js'
-import { ground, eye, objectives, clamp, sight, cabins } from './mission.js'
+import { level, target, ground, eye, objectives, clamp, sight, cabins } from './mission.js'
 
 import { soldier } from './guard.js'
 
@@ -124,7 +124,8 @@ export async function createView(state) {
     b.finish().castShadow=false
     return {body,lamp:glow(body,0,0,-.56,0xff290d,1.12)}
   })
-  const smoke=Array.from({length:9},()=>glow(scene,22,1,-34,0x37efa8,3))
+  const exit=objectives[3]
+  const smoke=Array.from({length:9},()=>glow(scene,exit.x,1,exit.z,0x37efa8,3))
   const chips=debris(scene)
   const flash=glow(gun,0,0,-1.04,0xffb568,.22)
   const casing=new T.Mesh(new T.CylinderGeometry(.006,.006,.044,8),new T.MeshStandardMaterial({color:0xeeba67,metalness:.38}))
@@ -178,11 +179,12 @@ export async function createView(state) {
     }
     world.sky.position.copy(camera.position)
     world.sky.position.y+=5
-    if (s.stage<3) world.dish.rotation.y=Math.PI+.76*Math.cos(t*.36)
-    world.lights.forEach(l=>l.visible=s.stage<3 && t%1.6<1)
+    if(world.runway) world.runway.visible=s.stage===0
+    if (world.dish && s.stage<3) world.dish.rotation.y=Math.PI+.76*Math.cos(t*.36)
+    world.lights.forEach(l=>l.visible=s.stage<(world.runway?1:3) && t%1.6<1)
     smoke.forEach((m,i)=>{
       const f=(t*.42+i/9)%1
-      m.position.set(22+f*2, .2+f*5,-34+Math.sin(i+t)*.45)
+      m.position.set(exit.x+f*2, .2+f*5,exit.z+Math.sin(i+t)*.45)
       m.material.opacity=(1-f)*.85
     })
     cameras.forEach(({body,lamp},i)=>{
@@ -202,6 +204,13 @@ export async function createView(state) {
         const diff=flakes[i+j]-(j===0?p.x:j===1?eye(p):p.z)
         if(diff>18) flakes[i+j]-=36
         if(diff< -18) flakes[i+j]+=36
+      }
+      // Keep flakes outside the near plane and out of the covered rooms.
+      const x=flakes[i],z=flakes[i+2]
+      if((x-p.x)**2+(z-p.z)**2<1 || ground(x,z)<-2.9 ||
+        level.hangars.some(([hx,hz])=>Math.abs(hx-x)<8 && Math.abs(hz-z)<8) ||
+        cabins.some(c=>Math.abs(x-c.x)<c.w/2 && Math.abs(z-c.z)<c.d/2)) {
+        flakes[i+1]=eye(p)+17
       }
     }
     points.attributes.position.needsUpdate=true
@@ -226,8 +235,14 @@ export async function createView(state) {
       renderer.clearDepth()
       renderer.render(fore,eyeCam)
     }
-    const o=objectives[s.stage]
-    if(o) return projected.set(o.x,2.3,o.z).project(camera)
+    const o=target(s)
+    if(o) return projected.set(o.x,ground(o.x,o.z)+2.3,o.z).project(camera)
   }
-  return {render,impact:chips.impact}
+  function dispose() {
+    removeEventListener('resize',resize)
+    renderer.dispose()
+    renderer.forceContextLoss()
+    renderer.domElement.remove()
+  }
+  return {render,impact:chips.impact,dispose}
 }

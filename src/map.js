@@ -1,4 +1,4 @@
-import { blocks, cabins, objectives } from './mission.js'
+import { target, level, blocks, cabins, objectives } from './mission.js'
 
 // Both maps are north-up. Canvas units below are metres in the mission's XZ plane.
 export function drawMap(canvas,s,full=false) {
@@ -15,8 +15,17 @@ export function drawMap(canvas,s,full=false) {
     c.fillRect(i,-45,.13,100)
     c.fillRect(-42,i,84,.13)
   }
+  if(level.hangars.length) {
+    c.fillStyle='#101d29'
+    c.fillRect(-7,-38,14,60)
+    c.fillStyle='#62717c'
+    for(let z=-36;z<20;z+=4) c.fillRect(-.28,z,.56,2)
+    c.fillStyle='#235783'
+    c.fillRect(16,-6,10,8)
+    c.fillRect(19,2,4,8)
+  }
   for(const b of blocks) {
-    c.fillStyle=b.kind==='fence'?'#adc0bf':b.kind==='wall'||b.kind==='building'?'#a3b5be':'#506672'
+    c.fillStyle=b.kind==='fence'?'#adc0bf':['wall','hangar','bunker','building'].includes(b.kind)?'#a3b5be':'#506672'
     if(b.kind==='door'||b.kind==='cache') continue
     const w=Math.max(b.w,.65),d=Math.max(b.d,.65)
     c.fillRect(b.x-w/2,b.z-d/2,w,d)
@@ -53,8 +62,7 @@ export function drawMap(canvas,s,full=false) {
     c.stroke()
     dot(g.x,g.z,full?.84:1.24,'#ff6747')
   }
-  for(const [i,o] of objectives.entries()) {
-    if(!full && i!==s.stage) continue
+  function pin(o,i) {
     const ratio=full?1:Math.min(1,21/Math.hypot(o.x-x,o.z-z))
     const u=x+(o.x-x)*ratio,v=z+(o.z-z)*ratio
     dot(u,v,full?2.2:1.85,i===s.stage?'#ffdb85':i<s.stage?'#518678':'#839ca6')
@@ -66,6 +74,10 @@ export function drawMap(canvas,s,full=false) {
       c.fillText(i+1,u,v+.16)
     }
   }
+  if(full) {
+    objectives.forEach(pin)
+    if(level.relay) pin(level.relay,0)
+  } else pin(target(s),s.stage)
   c.translate(p.x,p.z)
   c.rotate(p.yaw)
   c.fillStyle='#94dbff29'

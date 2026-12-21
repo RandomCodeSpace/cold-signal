@@ -1,10 +1,10 @@
-import { mission, tick, reload, objectives, angle, bearing, distance, interaction, clamp, restore, stance, swap, heal, throwGrenade } from './mission.js'
+import { target, level, selectMission, mission, tick, reload, objectives, angle, bearing, distance, interaction, clamp, restore, stance, swap, heal, throwGrenade } from './mission.js'
 import { drawMap } from './map.js'
 import { createView } from './view.js'
 import { audio, play } from './audio.js'
 
 const $=id=>document.getElementById(id)
-const key='cold-signal:checkpoint:1'
+let key
 let s,view,active=false,loading=false,checkpoint,sound=true,touch=navigator.maxTouchPoints>0
 let frameId,nextMap=0,last=0,message=0,hurt=0,attacker,hit=0,steps=0
 const input={x:0,z:0,scope:false,fire:false,use:false},keys=new Set()
@@ -13,7 +13,6 @@ const rotated=matchMedia('(orientation: portrait)')
 if(touch) screen.orientation?.lock?.('landscape').catch(()=>{}) // CSS rotates the game if refused.
 rotated.addEventListener('change',resetPointers)
 try {
-  checkpoint=JSON.parse(localStorage.getItem(key))
   sound=localStorage.getItem('cold-signal:audio')!=='off'
 } catch {}
 function save(value) {
@@ -50,6 +49,24 @@ function stop() {
   audio(false)
   cancelAnimationFrame(frameId)
 }
+function choose(id) {
+  if(loading) return
+  if(level.id!==id) {
+    view?.dispose()
+    view=null
+    selectMission(id)
+  }
+  key='cold-signal:checkpoint:'+id
+  checkpoint=null
+  try { checkpoint=JSON.parse(localStorage.getItem(key)) } catch {}
+  $('menu').classList.toggle('airbase',id===2)
+  $('kestrel').setAttribute('aria-pressed',id===1)
+  $('blackwing').setAttribute('aria-pressed',id===2)
+  $('location').textContent=level.name
+  document.querySelector('#chart canvas').setAttribute('aria-label',level.name+' map')
+  for(const tag of document.querySelectorAll('.mission')) tag.textContent='Mission 0'+id+' / '+level.name
+  home()
+}
 function home() {
   $('menu').hidden=$('sound').hidden=false
   $('panel').hidden=true
@@ -60,7 +77,7 @@ function panel(title,details,label,action,guide=false) {
   $('panel').hidden=false
   $('sound').hidden=guide
   $('panel').scrollTop=0
-  document.querySelector('h2').textContent=title
+  document.querySelector('#panel h2').textContent=title
   $('details').innerHTML=details
   $('resume').textContent=label
   $('resume').onclick=action
@@ -96,15 +113,18 @@ function result(won) {
   if(won) save(null)
   const time=Math.floor(s.time/60)+':'+String(Math.floor(s.time%60)).padStart(2,'0')
   const rank=s.alarms?'Compromised':s.kills?'Undetected':'Ghost'
-  panel(won?'Extracted':'Mission failed',
-    '<b>'+(won?rank:'Agent down')+'</b> &nbsp; / &nbsp; '+time+
+  const next=won && level.id===1
+  const expired=s.deadline && s.time>=s.deadline
+  panel(won?'Extracted':expired?'Lockdown':'Mission failed',
+    '<b>'+(won?rank:expired?'Extraction window closed':'Agent down')+'</b> &nbsp; / &nbsp; '+time+
     '<p>'+s.stage+' of 4 objectives &nbsp; · &nbsp; '+s.alarms+' alarms &nbsp; · &nbsp; '+s.kills+' kills</p>',
-    won?'Play again':checkpoint?'Retry checkpoint':'Retry mission',()=>start(checkpoint))
+    next?'Mission 02 / Blackwing':won?'Play again':checkpoint?'Retry checkpoint':'Retry mission',
+    ()=>next?choose(2):start(checkpoint))
 }
 function guide() {
   const back=$('panel').hidden?home:$('resume').textContent==='Resume'?pause:()=>result(s.stage===4)
   panel('Field guide',
-    '<p>Cut camera power at Security. Enter Operations through the south door for the intel. Overload the radar and reach the green flares.</p>'+
+    '<p>'+level.briefing+'</p>'+
     '<p><b>Stay low.</b> Use the west fence gap. Crouch or go prone to move silently. Break sight behind solid cover until the search ends. Chain link offers no protection.</p>'+
     '<p><b>Supplies.</b> Open a marked door and loot the case inside. The K9 fires faster and alerts more guards. Medkits restore 60 health. Step away from thrown grenades.</p>'+
     (touch?'<p>Tap the map to plan. Use the lying figure to crawl. Move with the left stick. Drag to look. Tap the sight to zoom, hold the bullet to fire and drag it to aim. Tap ammo to reload. Hold the action button to interact. Use the bottom buttons to switch weapons, heal or throw a grenade.</p>':
@@ -112,12 +132,14 @@ function guide() {
     'Back',back,true)
 }
 document.querySelectorAll('.guide').forEach(b=>b.onclick=guide)
+$('kestrel').onclick=()=>choose(1)
+$('blackwing').onclick=()=>choose(2)
 $('exit').onclick=home
 $('pause').onclick=pause
 $('deploy').onclick=()=>start(checkpoint)
-$('new').onclick=()=>panel('New mission','Replace the saved checkpoint and start at the ridge?','Start over',()=>start(null),true)
+$('new').onclick=()=>panel('Restart','Replace the '+level.name+' checkpoint and start at the ridge?','Start over',()=>start(null),true)
 $('new').addEventListener('click',()=>{$('exit').hidden=false})
-home()
+choose(new URLSearchParams(location.search).get('mission')==='2'?2:1)
 
 function lock() {
   if(!touch && !document.pointerLockElement) $('hud').requestPointerLock?.()?.catch(()=>{})
@@ -126,6 +148,7 @@ async function start(saved) {
   if(loading) return
   loading=true
   $('deploy').firstChild.textContent='Loading'
+  $('missions').inert=true
   try {
     audio(sound)
     s=restore(saved)
@@ -139,7 +162,7 @@ async function start(saved) {
     console.error(error)
     home()
     $('status').textContent='Load failed. Check WebGL 2 and reconnect to retry.'
-  } finally { loading=false }
+  } finally { loading=false; $('missions').inert=false }
 }
 function resume() {
   $('panel').hidden=$('menu').hidden=$('sound').hidden=true
@@ -178,7 +201,7 @@ function signal(kind,data) {
     const fresh=mission()
     snapshot.guards.forEach((g,i)=>{if(g.hp) snapshot.guards[i]=fresh.guards[i]})
     save(snapshot)
-    notify(['Security offline','Intel copied','Radar disabled'][s.stage-1]+' / Checkpoint')
+    notify(level.messages[s.stage-1]+' / Checkpoint')
   }
   if(kind==='win') result(true)
   if(kind==='dead') input.scope=false
@@ -250,6 +273,10 @@ function joystick(x,y) {
   stick.z=-dy/length
   $('stick').firstChild.style.transform='translate('+stick.x*r+'px,'+(-stick.z*r)+'px)'
 }
+// Releasing a held action must not tap a result button that replaced it.
+$('hud').addEventListener('touchend',e=>{
+  if(!active && e.cancelable) e.preventDefault()
+},{passive:false})
 $('hud').addEventListener('pointerdown',e=>{
   if(!active || !s.player.hp) return
   touch=e.pointerType!=='mouse'
@@ -290,7 +317,7 @@ document.addEventListener('pointerup',release)
 document.addEventListener('pointercancel',release)
 
 function updateHUD(p,marker,dt) {
-  const o=objectives[s.stage],dir=angle(bearing(p,o)-p.yaw),d=distance(p,o)
+  const o=target(s),dir=angle(bearing(p,o)-p.yaw),d=distance(p,o)
   const side=marker.z>1 || Math.abs(marker.x)>.86
   const x=side?(dir<0?8:92):50+marker.x*50
   $('marker').className=side?(dir<0?'side left':'side'):''
@@ -309,7 +336,7 @@ function updateHUD(p,marker,dt) {
     nextMap=s.time+.12
   }
   $('stage').textContent='0'+(s.stage+1)+' / 04'
-  $('task').textContent=o.name
+  $('task').textContent=o.name+(s.deadline?'  '+Math.max(0,Math.ceil(s.deadline-s.time))+'s':'')
   const heading=(Math.round(p.yaw*180/Math.PI)+360)%360
   $('compass').textContent=['N','NE','E','SE','S','SW','W','NW','N'][Math.round(heading/45)]+'  '+String(heading).padStart(3,'0')+'°'
   $('optic').hidden=!input.scope

@@ -14,10 +14,14 @@
 <body>
 <main id="menu">
   <div id="home">
-    <div class="eyebrow"><i></i>MISSION 01 <b>/</b> KESTREL PASS</div>
+    <div class="eyebrow"><i></i>Select mission</div>
     <h1>COLD<br>SIGNAL</h1>
+    <div id="missions" role="group" aria-label="Select mission">
+      <button id="kestrel"><b>01</b>Kestrel Pass</button>
+      <button id="blackwing"><b>02</b>Blackwing</button>
+    </div>
     <button class="primary" id="deploy"><span>Deploy</span><svg viewBox="0 0 24 24"><path d="m5 5 7 7-7 7m8-14 7 7-7 7"/></svg></button>
-    <button id="new" hidden>New mission</button>
+    <button id="new" hidden>Restart</button>
     <button class="guide"><svg viewBox="0 0 24 24"><path d="m2 5 6-2 8 2 6-2v16l-6 2-8-2-6 2zm6-2v16m8-14v16"/></svg>Field guide</button>
   </div>
   <div id="status" role="status"></div>
@@ -26,7 +30,7 @@
   <div id="shade"></div>
   <div id="optic" hidden><div></div></div>
   <div id="cross"></div><div id="hit"></div>
-  <div id="objective"><small>KESTREL PASS <b id="stage"></b></small><strong id="task"></strong></div>
+  <div id="objective"><small><span id="location"></span> <b id="stage"></b></small><strong id="task"></strong></div>
   <div id="compass"></div>
   <div id="warning"></div>
   <div id="marker"><i></i><span></span></div>
@@ -53,7 +57,7 @@
 <section id="tactical" hidden>
   <div id="chart"><canvas width="768" height="960" aria-label="Kestrel Pass map"></canvas><b>N</b></div>
   <div id="brief">
-    <div class="eyebrow"><i></i>KESTREL PASS <b>/</b> 01</div>
+    <div class="eyebrow"><i></i><span class="mission"></span></div>
     <h2>Tactical map</h2>
     <ol></ol>
     <div id="legend"><span>You</span><span>Patrols</span><span>Supplies</span></div>
@@ -62,7 +66,7 @@
 </section>
 <section id="panel" hidden>
   <article>
-    <div class="eyebrow"><i></i>MISSION 01 <b>/</b> KESTREL PASS</div>
+    <div class="eyebrow"><i></i><span class="mission"></span></div>
     <h2></h2>
     <div id="details"></div>
     <button class="primary" id="resume"></button>

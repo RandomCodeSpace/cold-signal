@@ -1,6 +1,9 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { blocks, cabins, ground, rocks } from './mission.js'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { installModels } from './models.js'
+import { blackwing } from './levels.js'
+import { blocks, cabins, ground, rocks, level, objectives } from './mission.js'
 
 const steel=0x374755, black=0x162027, paint=0xc24729, white=0xa5b2b9
 const up=new T.Vector3(0,1,0)
@@ -113,6 +116,7 @@ function groundShading() {
         ctx.fill()
       }
     }
+    if(level===blackwing) return
     // Paired wheel tracks turn through the gate into the service yard.
     for(const offset of [-.91,.91]) {
       ctx.beginPath()
@@ -140,7 +144,7 @@ function terrain(scene,rng,map,branches) {
   for(let i=0;i<pos.count;i++) {
     const x=pos.getX(i),z=pos.getZ(i)
     const rough=Math.min(8,Math.max(0,Math.abs(x)-30,Math.abs(z)-44))
-    const ripple=Math.sin(x*1.2+z*.6)*.035+Math.cos(z*1.8-x*.61)*.03
+    const ripple=level===blackwing && z<22?0:Math.sin(x*1.2+z*.6)*.035+Math.cos(z*1.8-x*.61)*.03
     pos.setY(i,ground(x,z)+rough*(Math.sin(x*.2+z*.1)*.24+rng()*.13)+ripple)
     const road=Math.min(Math.abs(x),Math.abs(z-5),Math.abs(z+12))<3 && z<25 && z> -25 && Math.abs(x)<25
     const shade=road?.58+rng()*.17:.81+rng()*.13
@@ -264,8 +268,111 @@ function supplyRoom(scene,{x,z,w,d,h,door,cache},b,metal,glass) {
   return {shutter,stock}
 }
 
+function airbase(scene,b,glass,cement,rng) {
+  const {box,beam}=b
+  const surface=texture(512,ctx=>{
+    ctx.fillStyle='#343c49'
+    ctx.fillRect(0,0,512,2048)
+    for(let x=0;x<512;x+=128) for(let z=0;z<2048;z+=128) {
+      ctx.fillStyle='rgba(212,222,232,'+rng()*.09+')'
+      ctx.fillRect(x,z,126,126)
+    }
+    ctx.fillStyle='#e1e1cf'
+    for(let j=30;j<1570;j+=160) ctx.fillRect(250,j,12,99)
+    for(const x of [15,490]) ctx.fillRect(x,5,6,2038)
+    for(let j=0;j<12;j++) ctx.fillRect(52+j*35,1860,22,133)
+    ctx.font='bold 154px sans-serif'
+    ctx.textAlign='center'
+    ctx.fillText('36',256,1790)
+    ctx.fillStyle='#f7b240'
+    for(const x of [45,463]) ctx.fillRect(x,0,4,2048)
+    for(let i=0;i<28000;i++) {
+      ctx.fillStyle=i%2?'#ffffff10':'#060c1550'
+      ctx.fillRect(rng()*512,rng()*2048,1+rng()*3,1+rng()*4)
+    }
+    ctx.fillStyle='#0d101720'
+    for(let i=0;i<180;i++) ctx.fillRect((i%2?174:317)+rng()*24,rng()*2010,1+rng()*3,40+rng()*210)
+  },2048)
+  surface.anisotropy=8
+  const runway=mesh(scene,new T.PlaneGeometry(14,60),new T.MeshLambertMaterial({map:surface}),0,.04,-8)
+  runway.rotation.x=-Math.PI/2
+  runway.receiveShadow=true
+  const lamps=group(scene),bulbs=batch(lamps)
+  for(const side of [-1,1]) {
+    for(let z=-37;z<21;z+=3.6) {
+      box(steel,side*6.78,.13,z,.19,.2,.19)
+      bulbs.box(0x96eeff,side*6.78,.28,z,.16,.16,.16)
+      glow(lamps,side*6.78,.33,z,0x26bfff,1.85)
+    }
+  }
+  bulbs.finish().material=new T.MeshBasicMaterial({vertexColors:true})
+  const shade=texture(128,ctx=>{
+    const gradient=ctx.createRadialGradient(64,64,1,64,64,64)
+    gradient.addColorStop(0,'#02050acd')
+    gradient.addColorStop(.6,'#02050a84')
+    gradient.addColorStop(1,'#02050a00')
+    ctx.fillStyle=gradient
+    ctx.fillRect(0,0,128,128)
+  })
+  const umbra=new T.MeshBasicMaterial({map:shade,transparent:true,depthWrite:false})
+  for(const [x,z] of level.hangars) {
+    mesh(scene,new T.PlaneGeometry(5.7,14),umbra,x,.085,z).rotation.x=-Math.PI/2
+    mesh(scene,new T.PlaneGeometry(11,4.4),umbra,x,.086,z-1.25).rotation.x=-Math.PI/2
+    sign(scene,x<0?'02':'01',x-2.3,2.3,z-7.82,3.72,2.69,'#263544','#b3c2c7')
+    for(const j of [-4,0,4]) {
+      for(const side of [-1,1]) {
+        glass.box(0xffe3ae,x+4*side,4.33,z+j,2.7,.05,.17)
+        glow(scene,x+4*side,4.22,z+j,0xffca79,2.25).material.opacity=.38
+      }
+    }
+    cement.box(0x747985,x,-.02,z,16,.16,16)
+    for(const side of [-1,1]) {
+      const a=x+side*5.55
+      box(0xffac24,a,.067,z,.09,.01,15.6)
+      for(let i=0;i<5;i++) box(0xf1eee0,a+side*.49,.07,z-6+i*3,.86,.02,.1)
+      sign(scene,x<0?'02':'01',x+side*6.8,2.58,z+8.21,1.82,1.58,'#ac3819')
+      glow(scene,x+side*4.1,5.62,z+8.3,0xffac51,3.1)
+    }
+    for(let i=-2;i<=2;i++) box(0xd9ac56,x,.071,z+i*3,.12,.02,1.64)
+  }
+  sign(scene,'FLIGHT DATA',-21,1.32,-15.79,.91,.5,'#16424b','#70ffdd')
+  sign(scene,'GRID',-12,1.62,16.76,.95,.6,'#aa391d')
+  box(black,-12,1.13,16.72,1.04,.52,.15)
+  for(let i=-1;i<=1;i++) glass.box(0xff9833,-12+i*.3,1.14,16.8,.16,.27,.06)
+
+  // The command bunker has a concrete lid and a ramp below apron level.
+  cement.box(0x707c87,21,.03,-2,10.4,1.14,8.4)
+  cement.box(0x83898c,21,-3.04,-2,10,.18,8)
+  sign(scene,'COMMAND   /   B2',21,.04,2.22,3.5,.68,'#13364b','#87eeff')
+  sign(scene,'TARGETS',21,-1.68,-5.12,.91,.5,'#16424b','#70ffdd')
+  for(const x of [19,23]) {
+    beam(0x60caff,x,-2.64,2,x,.36,10,.066)
+    for(let j=0;j<5;j++) {
+      const z=2.5+j*1.78,y=ground(21,z)+.38
+      glass.box(0x77e4ff,x+(x===19?.21:-.21),y,z,.04,.12,.64)
+      glow(scene,x+(x===19?.27:-.27),y,z,0x49bcff,1.1)
+    }
+    for(const z of [-4,-1,1]) glass.box(0xffd296,x,-.61,z,2,.11,.16)
+  }
+  for(const side of [-1,1]) {
+    for(let i=0;i<3;i++) {
+      beam(steel,21+side*(3+.2*i),-.72,-5.8,21+side*(3+.2*i),-.72,1.85,.08)
+      const x=21+side*(1.6+i*1.06)
+      box(black,x,-1.87,-5.69,.94,2.24,.24)
+      for(let j=0;j<9;j++) {
+        box(steel,x,-2.79+j*.23,-5.54,.85,.14,.08)
+        glass.box(j%3?0x5fffd7:0xff7342,x+.3,-2.79+j*.23,-5.48,.12,.055,.03)
+      }
+    }
+  }
+  return lamps
+}
+
 export async function scenery(scene) {
-  let seed=1238
+  const second=level===blackwing
+  const models=new GLTFLoader()
+  await installModels(scene,path=>models.loadAsync(path))
+  let seed=second?4517:1238
   const rng=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
   const loader=new T.TextureLoader()
   const [skyMap,trees,powder,granite,concrete,siding]=await Promise.all(
@@ -280,7 +387,7 @@ export async function scenery(scene) {
     }))
   skyMap.wrapS=T.MirroredRepeatWrapping
   skyMap.repeat.set(-2,1)
-  skyMap.offset.x=.55
+  skyMap.offset.x=second?.82:.55
   const dome=new T.CylinderGeometry(156,156,460,96,4,true)
   const uv=dome.attributes.uv
   for(let i=0;i<uv.count;i++) uv.setY(i,.5+(uv.getY(i)-.5)*460/168)
@@ -291,6 +398,15 @@ export async function scenery(scene) {
   scene.add(new T.HemisphereLight(0xc9e0fc,0x97afc7,1.95))
   const sun=new T.DirectionalLight(0xfff0df,1.69)
   sun.position.set(35,44,-26)
+  if(second) {
+    sky.material.color.set(0xffb39b)
+    scene.fog.color.set(0xb59094)
+    sun.position.set(-36,23,-42)
+    sun.color.set(0xffab71)
+    sun.intensity=2.7
+    const sunset=glow(scene,-53,21,-107,0xff9c49,83)
+    sunset.material.opacity=.8
+  }
   sun.castShadow=true
   Object.assign(sun.shadow.camera,{left:-48,right:48,bottom:-50,top:50,near:.5,far:145})
   sun.shadow.mapSize.set(1536,1536)
@@ -316,7 +432,7 @@ export async function scenery(scene) {
   const net=new T.MeshBasicMaterial({map:wire,side:T.DoubleSide,transparent:true,opacity:.58,depthWrite:false})
   const rooms=cabins.map(c=>supplyRoom(scene,c,b,metal,glass))
   for(const {x,y,z,w,h,d,kind} of [...blocks,...cabins]) {
-    if(kind==='door'||kind==='cache') continue
+    if(['door','cache','hangar','jet','hauler','watchtower'].includes(kind)) continue
     if (kind==='fence') {
       const len=Math.max(w,d),side=w<d,n=Math.ceil(len/3)
       const panel=new T.PlaneGeometry(len,h)
@@ -328,6 +444,9 @@ export async function scenery(scene) {
         box(steel,x+(side?0:t),1.48,z+(side?t:0),.115,2.96,.115)
       }
       for(const level of [.14,2.65,2.91]) box(steel,x,level,z,side?.08:w,.07,side?d:.08)
+    } else if(kind==='bunker') {
+      cement.box(0x888f9a,x,y+h/2,z,w,h,d)
+      box(0x368ed0,x,.35,z,w+.035,.22,d+.035)
     } else if(kind==='wall') {
       cement.box(0xd2dce1,x,h*.5,z,w,h,d)
       cement.box(0x778592,x,.42,z,w+.08,.84,d+.08)
@@ -359,7 +478,7 @@ export async function scenery(scene) {
       for(let j=0;j<6;j++) box(black,x-1,h+.4+j*.1,z+.84,2,.045,.05)
     } else if(kind==='crate') {
       for(let i=0;i<Math.round(h/1.3);i++) {
-        const level=i*1.24+.62
+        const level=y+i*1.24+.62
         metal.box(0xb1a48a,x,level,z,w,1.24,d)
         for(const v of [-.55,.55]) {
           box(0x2e3532,x+v,level,z,.11,1.28,d+.05)
@@ -367,7 +486,7 @@ export async function scenery(scene) {
         }
         box(0xd6c698,x,level+.12,z+.76,.41,.22,.03)
       }
-      ice.box(0xffffff,x,h-.02,z,w+.05,.11,d+.05)
+      if(y>=0) ice.box(0xffffff,x,h-.02,z,w+.05,.11,d+.05)
     } else if(kind==='rock') {
       gravel(stone,rng,{x,z,w,d})
     } else if(kind==='barrier') {
@@ -375,47 +494,59 @@ export async function scenery(scene) {
       ice.box(0xffffff,x,1.15,z,w+.04,.16,d+.04)
       for(let j=-w/2+.25;j<w/2;j+=.65) box(paint,x+j,.87,z,.31,.23,d+.03)
     } else if(kind==='desk') {
-      box(steel,x,.48,z,w,h,d)
-      box(black,x,1.32,z,.97,.7,.09)
+      box(steel,x,y+.48,z,w,h,d)
+      box(black,x,y+1.32,z,.97,.7,.09)
     } else box(steel,x,h/2,z,w,h,d)
   }
-  box(steel,7,3.68,-3,10.7,.28,8.7)
-  ice.box(0xffffff,7,3.88,-3,10.76,.14,8.76)
-  box(black,7,3.08,1,2.1,1,.3)
-  sign(scene,'04',4,1.94,1.18,1.9,1.45,'#495966')
-  sign(scene,'OPERATIONS',7,3.15,1.17,2.04,.51)
-  sign(scene,'ARCHIVE',7,1.32,-5.94,.88,.51,'#16424b','#70ffdd')
-  for (const [x,z,text] of [[-11,11.8,'CCTV'],[-11,-14.7,'RDR']]) {
-    box(black,x,1.17,z,1.32,2,.62)
-    box(white,x,1.2,z+.32,1.16,1.74,.1)
-    sign(scene,text,x,1.61,z+.39,1,.52)
-    for(let j=0;j<4;j++) box(j===3?paint:steel,x-.36+j*.24,1.08,z+.4,.15,.29,.1)
-    box(black,x,.72,z+.4,.91,.13,.08)
+  for(const [x,z] of level.towers) {
+    lights.push(glow(scene,x,12.21,z,0xff3617,3.5))
+    for(const side of [-1,1]) glow(scene,x+side,8.1,z+1.74,0xffba66,2.8).material.opacity=.48
   }
-  sign(scene,'SECURITY',-11.3,2.98,11.7,2.35,.61,'#af4028')
-  sign(scene,'07',15,2.1,15.19,1.71,1.62)
-  box(steel,-11,4.65,-18,1.86,4,1.86)
-  for(const [x,y,z,h] of [[9,4.6,-19,18],[-10,4,-4,9],[15,4.55,12,6]]) {
-    tower(b,x,y,z,h)
-    lights.push(glow(scene,x,y+h+1.6,z,0xff3316,3))
-  }
-  // Suspended supply lines between the lights and the radio masts.
-  for(const [x,y,z,u,v,w] of [[-17.5,5.5,18,-17,5.5,1],[-17,5.5,1,-10,8,-4],
-    [3,5.5,18,15,8,12],[15,8,12,26,5.5,2],[26,5.5,2,15,5.5,-26],[15,5.5,-26,9,9,-19]]) {
-    let last=[x,y,z]
-    for(let i=1;i<=10;i++) {
-      const f=i/10,point=[x+(u-x)*f,y+(v-y)*f-5*f*(1-f),z+(w-z)*f]
-      beam(black,...last,...point,.032)
-      last=point
+  const runway=second?airbase(scene,b,glass,cement,rng):null
+  if(!second) {
+    const {x,z}=level.relay
+    box(black,x,1.55,z+.43,1.24,.83,.16)
+    sign(scene,'CCTV  /  LINK',x,1.62,z+.34,1.12,.48,'#16424b','#70ffdd').rotation.y=Math.PI
+    for(let i=-1;i<=1;i++) glass.box(0xff9b36,x+.26*i,1.29,z+.34,.15,.06,.03)
+    box(steel,7,3.68,-3,10.7,.28,8.7)
+    ice.box(0xffffff,7,3.88,-3,10.76,.14,8.76)
+    box(black,7,3.08,1,2.1,1,.3)
+    sign(scene,'04',4,1.94,1.18,1.9,1.45,'#495966')
+    sign(scene,'OPERATIONS',7,3.15,1.17,2.04,.51)
+    sign(scene,'ARCHIVE',7,1.32,-5.94,.88,.51,'#16424b','#70ffdd')
+    for (const [x,z,text] of [[-11,11.8,'CCTV'],[-11,-14.7,'RDR']]) {
+      box(black,x,1.17,z,1.32,2,.62)
+      box(white,x,1.2,z+.32,1.16,1.74,.1)
+      sign(scene,text,x,1.61,z+.39,1,.52)
+      for(let j=0;j<4;j++) box(j===3?paint:steel,x-.36+j*.24,1.08,z+.4,.15,.29,.1)
+      box(black,x,.72,z+.4,.91,.13,.08)
+    }
+    sign(scene,'SECURITY',-11.3,2.98,11.7,2.35,.61,'#af4028')
+    sign(scene,'07',15,2.1,15.19,1.71,1.62)
+    box(steel,-11,4.65,-18,1.86,4,1.86)
+    for(const [x,y,z,h] of [[9,4.6,-19,18],[-10,4,-4,9],[15,4.55,12,6]]) {
+      tower(b,x,y,z,h)
+      lights.push(glow(scene,x,y+h+1.6,z,0xff3316,3))
+    }
+    // Suspended supply lines between the lights and the radio masts.
+    for(const [x,y,z,u,v,w] of [[-17.5,5.5,18,-17,5.5,1],[-17,5.5,1,-10,8,-4],
+      [3,5.5,18,15,8,12],[15,8,12,26,5.5,2],[26,5.5,2,15,5.5,-26],[15,5.5,-26,9,9,-19]]) {
+      let last=[x,y,z]
+      for(let i=1;i<=10;i++) {
+        const f=i/10,point=[x+(u-x)*f,y+(v-y)*f-5*f*(1-f),z+(w-z)*f]
+        beam(black,...last,...point,.032)
+        last=point
+      }
     }
   }
-  for(const [x,z] of [[-17.5,18],[3,18],[26,2],[-26,-15],[15,-26],[6,1],[-17,1]]) {
+  for(const [x,z] of second?[[-23,20],[4,20],[19,20],[-25,-1],[25,-10],[-18,-29],[19,-29]]:[[-17.5,18],[3,18],[26,2],[-26,-15],[15,-26],[6,1],[-17,1]]) {
     beam(steel,x,0,z,x,5.6,z,.085)
     box(steel,x,5.58,z,.84,.25,.48)
     box(0xffdc8c,x,5.5,z,.76,.16,.51)
     glow(scene,x,5.43,z+.28,0xffac52,3.4)
   }
-  for(const z of [-36,-32]) for(const x of [20,24]) {
+  const exit=objectives[3]
+  for(const z of [exit.z-2,exit.z+2]) for(const x of [exit.x-2,exit.x+2]) {
     box(steel,x,.42,z,.16,.84,.16)
     glow(scene,x,.89,z,0x29ffaf,2)
   }
@@ -432,5 +563,5 @@ export async function scenery(scene) {
   cement.finish(concrete)
   metal.finish(siding,2.6)
   b.finish()
-  return {sky,lights,rooms,dish:radar(scene)}
+  return {sky,lights,rooms,runway,dish:second?null:radar(scene)}
 }

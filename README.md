@@ -22,7 +22,7 @@ On a computer, move with WASD and aim with the mouse. Left click fires. Right cl
 
 ## Run locally
 
-Use Node.js 24 or later. Run `npm ci`, `npm test` and `npm run build`. Serve the output with `python3 -m http.server 8080 --directory dist` and open `http://localhost:8080/`. The service worker caches a complete build. Close all game tabs to activate a pending update.
+Use Node.js 24 or later. Run `npm ci`, `npm test` and `npm run build`. Serve the output with `python3 -m http.server 8080 --directory dist` and open `http://localhost:8080/`. The service worker caches a complete build. The game checks for updates when it opens, returns to the foreground, reconnects or stays open for a minute. Select "Check for updates" on the main menu to check manually. The game reloads at the main menu after an update, so you can finish a mission first.
 
 GitHub Actions publishes the contents of `dist` to GitHub Pages on pushes to main. The build bundles Three.js and the Latin subset of Anton. Their licenses ship with the game.
 

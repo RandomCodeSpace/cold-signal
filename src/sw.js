@@ -2,7 +2,11 @@ const prefix='cold-signal:'+self.registration.scope
 const name=prefix+version
 const urls=files.map(file=>new URL(file,self.registration.scope).href)
 self.addEventListener('install',event=>{
-  event.waitUntil(caches.open(name).then(cache=>cache.addAll(urls.map(url=>new Request(url,{cache:'reload'})))))
+  event.waitUntil((async()=>{
+    const cache=await caches.open(name)
+    await cache.addAll(urls.map(url=>new Request(url,{cache:'reload'})))
+    await self.skipWaiting()
+  })())
 })
 self.addEventListener('activate',event=>{
   event.waitUntil((async()=>{

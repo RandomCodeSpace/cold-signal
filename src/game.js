@@ -5,7 +5,7 @@ import { audio, play } from './audio.js'
 
 const $=id=>document.getElementById(id)
 let key
-let s,view,active=false,loading=false,checkpoint,sound=true,touch=navigator.maxTouchPoints>0
+let s,view,active=false,loading=false,updatePending=false,checkpoint,sound=true,touch=navigator.maxTouchPoints>0
 let frameId,nextMap=0,last=0,message=0,hurt=0,attacker,hit=0,steps=0
 const input={x:0,z:0,scope:false,fire:false,use:false},keys=new Set()
 const fingers=new Map(), stick={x:0,z:0}
@@ -68,6 +68,14 @@ function choose(id) {
   home()
 }
 function home() {
+  if(updatePending) {
+    const url=new URL(location.href)
+    if(level.id===2) url.searchParams.set('mission','2')
+    else url.searchParams.delete('mission')
+    history.replaceState(null,'',url)
+    location.reload()
+    return
+  }
   $('menu').hidden=$('sound').hidden=false
   $('panel').hidden=true
   $('deploy').firstChild.textContent=checkpoint?'Continue':'Deploy'
@@ -401,7 +409,57 @@ function frame(now) {
 }
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{
-    $('status').textContent='Offline ready'
+  const workers=navigator.serviceWorker,button=$('update'),status=$('status')
+  let controlled=!!workers.controller
+  workers.addEventListener('controllerchange',()=>{
+    // The first install claims the current page too. Only reload a replaced build.
+    if(controlled) {
+      updatePending=true
+      if(!loading && !$('menu').hidden && $('panel').hidden) home()
+    }
+    controlled=true
+  })
+  workers.register('./sw.js',{updateViaCache:'none'}).then(()=>workers.ready).then(reg=>{
+    const offline='Offline. Reconnect to check.'
+    status.textContent='Offline ready'
+    button.hidden=false
+    function installing() {
+      const worker=reg.installing
+      if(!worker) return
+      status.textContent='Updating…'
+      button.disabled=true
+      worker.addEventListener('statechange',()=>{
+        if(worker.state==='redundant' && !updatePending) {
+          status.textContent='Update failed. Try again.'
+          button.disabled=false
+        }
+      })
+    }
+    async function check(manual=false) {
+      if(button.disabled || document.hidden || updatePending) return
+      if(!navigator.onLine) {
+        if(manual) status.textContent=offline
+        return
+      }
+      button.disabled=true
+      if(manual) status.textContent='Checking…'
+      try {
+        await reg.update()
+        if(manual && !reg.installing && !reg.waiting && !updatePending) status.textContent='Up to date'
+      } catch {
+        if(manual) status.textContent='Check failed. Try again.'
+      } finally {
+        button.disabled=!!reg.installing || !!reg.waiting || updatePending
+      }
+    }
+    reg.addEventListener('updatefound',installing)
+    button.onclick=()=>check(true)
+    const refresh=()=>check(status.textContent===offline)
+    document.addEventListener('visibilitychange',refresh)
+    window.addEventListener('online',refresh)
+    window.addEventListener('pageshow',e=>{if(e.persisted) refresh()})
+    setInterval(refresh,60000)
+    if(reg.installing) installing()
+    else if(controlled) refresh()
   }).catch(()=>{$('status').textContent='Offline play unavailable'})
 }

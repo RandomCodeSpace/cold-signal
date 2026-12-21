@@ -1,118 +1,135 @@
 import * as T from 'three'
-import { batch, group, glow } from './scenery.js'
-import { ground, trace } from './mission.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { ground, trace, clamp } from './mission.js'
 
-const fabric=0x586775, folds=0x404e5a, armor=0x222c33, belt=0x13191e
-const trim=0x353e41, visor=0xe59237, patch=0xe54621
-const ball=new T.SphereGeometry(1,14,10)
 const yAxis=new T.Vector3(0,1,0)
+const joints=['hip','chest','head','arms','thigh','shin','foot']
+const kits=['patrol','scout','heavy']
+const distant=new Set([
+  'hip_jacket','hip_belt','chest_parka','chest_bib','chest_pack','chest_collar',
+  'head_mask','head_helmet','head_lenses','head_scoutHood','head_heavyCap',
+  'arms_sleeves','arms_bands','arms_sleeveends','arms_gloves','arms_receiver',
+  'arms_guard','arms_barrel','arms_scoutTube','arms_heavyPads',
+  'thigh_trousers','shin_gaiter','shin_knee','shin_boot','foot_boot'
+])
 
-// Rounded cross sections follow the local height and taper of each layer.
-function tailor(parent) {
-  const b=batch(parent)
-  function profile(color,x,z,depth,...rings) {
-    const geo=new T.LatheGeometry(rings.map(([y,r])=>new T.Vector2(r,y)),14)
-    b.shape(geo,color,x,0,z,1,1,depth)
+// Each Sculta part is rigidly bound to a joint. All kits share the vertex buffers.
+// The exported guard faces +Z. Rotate into the same -Z forward frame as the patrols.
+export function guardGeometry(root) {
+  root.rotation.y=Math.PI
+  root.updateMatrixWorld(true)
+  const parts=[]
+  const indices=kits.map(()=>({near:[],far:[]}))
+  let first=0
+  root.traverse(part=>{
+    if(!part.isMesh) return
+    const [body,detail]=part.name.split('_')
+    const joint=joints.indexOf(body)
+    const geo=part.geometry.clone().applyMatrix4(part.matrixWorld)
+    const pos=geo.attributes.position,n=pos.count
+    const skin=new Uint8Array(n*4),weight=new Uint8Array(n*4)
+    const colors=new Float32Array(n*3),uv=new Float32Array(n*2)
+    const cloth=part.material.name==='Ripstop'
+    const color=part.material.color
+    for(let i=0;i<n;i++) {
+      const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i)
+      skin[4*i]=joint+(joint>=4 && x>0?3:0)
+      weight[4*i]=255
+      color.toArray(colors,3*i)
+      // The top half of the atlas holds camouflage. Metal and leather sample white.
+      uv[2*i]=.5+x+.57*z
+      uv[2*i+1]=cloth?.51+y*.256:.25
+      if(part.material.name==='Glass') {
+        // Reflect a strip of sky across the curved goggles and scope.
+        const goggles=detail==='lenses'
+        const v=goggles?(y-1.655-Math.abs(x)*.066)/.065:(y-1.563)/.081
+        uv[2*i+1]=(goggles?.11:.36)+clamp(v,-.5,.5)*.19
+        colors.set([1,1,1],3*i)
+      }
+    }
+    geo.setAttribute('color',new T.BufferAttribute(colors,3))
+    geo.setAttribute('uv',new T.BufferAttribute(uv,2))
+    geo.setAttribute('skinIndex',new T.BufferAttribute(skin,4))
+    geo.setAttribute('skinWeight',new T.BufferAttribute(weight,4,true))
+    parts.push(geo)
+    for(const [i,kit] of kits.entries()) {
+      if(detail.startsWith('scout') && kit!=='scout') continue
+      if(detail.startsWith('heavy') && kit!=='heavy') continue
+      const list=distant.has(part.name)?indices[i].far:indices[i].near
+      for(const index of geo.index.array) list.push(first+index)
+    }
+    first+=n
+  })
+  const shared=mergeGeometries(parts)
+  function geometry(order,count) {
+    const geo=new T.BufferGeometry()
+    Object.assign(geo.attributes,shared.attributes)
+    geo.setIndex(order)
+    geo.setDrawRange(0,count)
+    return geo
   }
-  function pad(color,x,y,z,w,h,d) {
-    b.shape(ball,color,x,y,z,w,h,d)
-  }
-  function sleeve(color,a,c,width) {
-    const start=new T.Vector3(...a),end=new T.Vector3(...c)
-    const axis=end.sub(start),mid=start.addScaledVector(axis,.5)
-    b.shape(ball,color,mid.x,mid.y,mid.z,width,axis.length()*.64,width,
-      new T.Quaternion().setFromUnitVectors(yAxis,axis.normalize()))
-  }
-  return {...b,pad,profile,sleeve}
-}
-function upperBody(parent) {
-  const torso=group(parent,0,.91,0)
-  const {box,beam,pad,profile,sleeve,finish}=tailor(torso)
-  profile(fabric,0,0,.75,[-.12,.13],[-.04,.205],[.07,.18],[.11,.196],[.14,.17],[.38,.216],[.5,.248],[.57,.21],[.63,.085])
-  profile(armor,0,-.015,.82,[.12,.185],[.15,.212],[.44,.234],[.53,.19])
-  profile(belt,0,0,.84,[-.01,.21],[.06,.206])
-  box(trim,0,.025,-.18,.099,.06,.029)
-  for(let i=-2;i<=2;i++) {
-    const z=-.19+i*i*.012
-    box(trim,i*.079,.244,z,.069,.146,.066)
-    box(armor,i*.079,.28,z-.012,.072,.05,.068)
-    box(belt,i*.079,.259,z-.049,.024,.063,.013)
-  }
-  for(let j=0;j<3;j++) box(belt,0,.363+j*.045,-.201,.25,.021,.024)
-  for(const side of [-1,1]) {
-    sleeve(armor,[.16*side,.41,-.144],[.145*side,.582,-.009],.048)
-    pad(trim,.163*side,.019,.05,.071,.101,.083)
-  }
-  // Pack, rolled hood, radio and shoulder microphone.
-  pad(armor,0,.344,.202,.202,.243,.115)
-  pad(folds,0,.33,.262,.166,.164,.064)
-  for(const x of [-.099,.099]) box(belt,x,.348,.313,.025,.253,.022)
-  pad(folds,0,.565,.116,.201,.085,.132)
-  box(belt,-.17,.419,.181,.081,.212,.081)
-  beam(armor,-.193,.48,.185,-.24,.81,.219,.007)
-  pad(belt,.111,.474,-.18,.048,.061,.024)
-  profile(folds,0,-.044,.97,[.534,.134],[.59,.15],[.617,.127],[.657,.146],[.688,.128])
-  // Balaclava, amber ballistic lenses and helmet with ear protection.
-  pad(belt,0,.72,-.061,.124,.164,.139)
-  pad(armor,0,.66,-.131,.092,.076,.085)
-  pad(0x101820,0,.749,-.171,.137,.067,.065)
-  for(const side of [-1,1]) {
-    pad(visor,side*.055,.751,-.206,.061,.038,.033)
-    pad(0xffd397,side*.05,.766,-.231,.036,.007,.007)
-    pad(armor,side*.131,.722,-.035,.037,.074,.066)
-    pad(folds,side*.149,.732,-.04,.028,.054,.05)
-  }
-  profile(fabric,0,-.043,1.17,[.768,.152],[.822,.15],[.874,.127],[.904,.086],[.915,.001])
-  profile(armor,0,-.043,1.2,[.772,.156],[.791,.156])
-  box(armor,0,.835,-.216,.074,.065,.026)
-  box(trim,0,.842,-.235,.046,.042,.021)
-  finish().castShadow=false
-  // Bent elbows and gloved hands grip the rifle in a shouldered stance.
-  for(const side of [-1,1]) {
-    const shoulder=[side*.221,.489,-.02]
-    const elbow=side===1?[.306,.277,-.265]:[-.198,.299,-.304]
-    const grip=side===1?[.08,.4,-.326]:[.074,.464,-.614]
-    sleeve(fabric,shoulder,elbow,.093)
-    pad(folds,...elbow,.086,.076,.073)
-    sleeve(fabric,elbow,grip,.073)
-    const stripe=f=>shoulder.map((v,i)=>v+(elbow[i]-v)*f)
-    beam(patch,...stripe(.27),...stripe(.5),.105)
-    pad(belt,...grip,.063,.063,.074)
-  }
-  box(belt,.077,.514,-.371,.078,.106,.58)
-  box(trim,.077,.536,-.541,.091,.062,.33)
-  for(let i=0;i<8;i++) box(belt,.077,.558,-.46-i*.03,.096,.032,.012)
-  box(belt,.077,.407,-.444,.062,.178,.097)
-  beam(belt,.077,.52,-.67,.077,.52,-.944,.021)
-  beam(armor,.077,.52,-.902,.077,.52,-.998,.032)
-  beam(belt,.077,.608,-.226,.077,.608,-.478,.042)
-  beam(trim,.077,.608,-.441,.077,.608,-.502,.053)
-  const arms=finish()
-  arms.castShadow=false
-  arms.geometry.translate(0,-.489,.02)
-  arms.position.set(0,.489,-.02)
-  torso.name='torso'
-  arms.name='arms'
+  return indices.map(({near,far})=>{
+    const order=new T.Uint16BufferAttribute([...far,...near],1)
+    return {near:geometry(order,order.count),far:geometry(order,far.length)}
+  })
 }
 
-function leg(parent,side) {
-  const thigh=group(parent,.119*side,.906,0),shin=group(thigh,0,-.408,0)
-  const t=tailor(thigh)
-  t.profile(fabric,0,0,1.12,[-.44,.073],[-.38,.088],[-.33,.099],[-.318,.09],[-.181,.111],[-.06,.124],[.02,.098])
-  t.pad(folds,.089*side,-.196,.025,.054,.13,.092)
-  t.box(trim,.134*side,-.152,.025,.019,.047,.146)
-  t.finish().castShadow=false
-  const b=tailor(shin)
-  b.profile(folds,0,0,1.14,[-.36,.064],[-.27,.086],[-.246,.076],[-.193,.09],[-.088,.085],[0,.078])
-  b.pad(armor,0,-.012,-.071,.084,.11,.051)
-  b.pad(trim,0,-.01,-.105,.061,.078,.024)
-  b.profile(belt,0,0,1.1,[-.451,.072],[-.34,.08],[-.268,.076])
-  b.pad(armor,0,-.413,-.062,.085,.073,.157)
-  b.pad(belt,0,-.466,-.063,.087,.034,.158)
-  b.finish().castShadow=false
-  thigh.name='thigh'+side
-  shin.name='shin'+side
+export function guardKit(root,cloth) {
+  const canvas=document.createElement('canvas')
+  canvas.width=512
+  canvas.height=1024
+  const context=canvas.getContext('2d')
+  context.fillStyle='#fff'
+  context.fillRect(0,0,512,1024)
+  context.drawImage(cloth.image,0,0,512,512)
+  for(const [v,sky,edge,shade] of [[.11,'#fff6d8','#ffad43','#5e2109'],[.36,'#bde9ff','#367282','#081219']]) {
+    const y=(1-v)*1024
+    const lens=context.createLinearGradient(0,y-100,0,y+100)
+    lens.addColorStop(0,sky)
+    lens.addColorStop(.43,edge)
+    lens.addColorStop(.53,shade)
+    lens.addColorStop(1,edge)
+    context.fillStyle=lens
+    context.fillRect(0,y-100,512,200)
+  }
+  const map=new T.CanvasTexture(canvas)
+  map.colorSpace=T.SRGBColorSpace
+  map.wrapS=T.MirroredRepeatWrapping
+  return guardGeometry(root).map((geometry,i)=>({
+    ...geometry,
+    material:new T.MeshPhongMaterial({
+      map,vertexColors:true,color:[0xeff6ff,0xd9ecff,0xe8dac3][i],
+      specular:0x161818,shininess:16
+    }),
+    muzzle:i===1?-1.19:-1.05
+  }))
 }
+
+function rig(body) {
+  const bones=[]
+  function bone(parent,x,y,z) {
+    const b=new T.Bone()
+    b.position.set(x,y,z)
+    parent.add(b)
+    bones.push(b)
+    return b
+  }
+  const hip=bone(body,0,.905,0)
+  const chest=bone(hip,0,.055,0)
+  const head=bone(chest,0,.558,-.04)
+  const arms=bone(chest,0,.464,-.011)
+  const legs=[-1,1].map(side=>{
+    const thigh=bone(hip,.108*side,0,0)
+    const shin=bone(thigh,0,-.412,0)
+    const foot=bone(shin,0,-.401,0)
+    return {thigh,shin,foot,side}
+  })
+  body.bind(new T.Skeleton(bones))
+  // Include the rifle, stride and lean without reskinning every vertex to cull.
+  body.boundingSphere=new T.Sphere(new T.Vector3(0,.94,0),1.55)
+  return {chest,head,arms,legs}
+}
+
 // Test the space for the shoulders and feet. A wall can deflect a fall sideways.
 function fallDirection(g) {
   const direction=Math.atan2(g.strike?.dx??0,g.strike?.dz??1)
@@ -126,46 +143,72 @@ function fallDirection(g) {
   return new T.Vector3(Math.sin(best),0,Math.cos(best))
 }
 
-// Clones share the mesh data. Each patrol keeps its own pose and animation.
-let model
-export function soldier(scene) {
-  if(!model) {
-    model=new T.Group()
-    upperBody(model)
-    for(const side of [-1,1]) leg(model,side)
-  }
-  const body=model.clone()
-  scene.add(body)
-  const torso=body.getObjectByName('torso'),arms=body.getObjectByName('arms')
-  const legs=[-1,1].map(side=>({thigh:body.getObjectByName('thigh'+side),shin:body.getObjectByName('shin'+side)}))
-  const flash=glow(torso,.077,.52,-1.02,0xffbb55,1.7)
+// Solve knee flexion from the current ankle target. Keep the sole level in stance.
+function stride(leg,vertical,forward,across,lift) {
+  const {thigh,shin,foot}=leg
+  const a=.412,b=.401
+  const drop=vertical-lift
+  const knee=Math.acos(clamp((drop*drop+forward*forward+across*across-a*a-b*b)/(2*a*b),-1,1))
+  const flex=Math.atan2(b*Math.sin(knee),a+b*Math.cos(knee))
+  thigh.rotation.set(flex+Math.atan2(forward,Math.hypot(drop,across)),0,Math.atan2(across,drop),'ZXY')
+  shin.rotation.x=-knee
+  foot.quaternion.multiplyQuaternions(thigh.quaternion,shin.quaternion).invert()
+  foot.rotateX(-lift*1.7)
+}
+
+export function soldier(scene,kits,i,glow) {
+  const kit=kits[i%5===1?1:i%5===2?2:0]
+  const body=new T.SkinnedMesh(kit.near,kit.material)
+  const {chest,head,arms,legs}=rig(body)
+  const flash=glow(arms,.092,.036,kit.muzzle+.011,0xffbb55,1.7)
   const shadow=new T.Mesh(new T.CircleGeometry(.4,16),new T.MeshBasicMaterial({color:0x1d3545,opacity:.34,transparent:true}))
   shadow.rotation.x=-Math.PI/2
-  scene.add(shadow)
-  let gait=0,fallen,dir
+  scene.add(body,shadow)
   const axis=new T.Vector3(),hip=new T.Vector3(),tilt=new T.Quaternion()
-  return (g,y,t,i)=>{
-    const d=Math.hypot(body.position.x-g.x,body.position.z-g.z)
-    const moving=d>.0001 && d<1 && g.hp
-    if(moving) gait+=d*5.8
+  let gait=i,fallen,dir,last,lastGuard,pace=0,forward=0,across=0,aim=0,raised=0
+
+  return (g,y,t,player,scoped)=>{
+    const dx=g.x-body.position.x,dz=g.z-body.position.z,d=Math.hypot(dx,dz)
+    const dt=last===undefined?0:t-last
+    last=t
+    const fresh=lastGuard!==g || dt<=0 || d>1
+    lastGuard=g
+    const moving=!fresh && d>.0001 && g.hp
+    const blend=fresh?1:1-Math.exp(-dt*14)
+    const ready=g.suspicion>.15 || g.search
+    const sin=Math.sin(g.yaw),cos=Math.cos(g.yaw)
+    const reach=g.search?.34:.273
+    if(moving) {
+      gait+=d*Math.PI/(2*reach)
+      forward=(dx*sin-dz*cos)/d
+      across=(dx*cos+dz*sin)/d
+    }
+    pace+=((moving?1:0)-pace)*blend
+    raised+=((ready?1:0)-raised)*blend
+    aim+=((ready?(g.aim||0):-.37)-aim)*blend
     const age=t-(g.strike?.time??-1)
     const fired=t-(g.lastShot??-1)
-    const stride=moving?Math.sin(gait):.26
-    const ready=g.suspicion>.15 || g.search
     const low=g.strike?.height<.85
     const flinch=age<.42?Math.sin(age*9)*Math.exp(-age*6):0
     const recoil=fired<.3?Math.sin(fired*13)*Math.exp(-fired*10):0
     const bend=g.hp?(low?.65:.15)*flinch:Math.min(1,age*4)
-    torso.rotation.set((ready?g.aim||0:-.19)+Math.sin(t*2.6+i)*.014+recoil*.23,0,0)
-    arms.rotation.x=-flinch*.26
+    const sway=pace*Math.sin(gait)
+    const breathe=Math.sin(t*2.6+i)*.012
+    const scan=ready?0:Math.sin(t*1.65+i*2.2)*.32
+    const height=.89-sway*sway*(g.search?.071:.045)-.17*bend
+    body.geometry=scoped || (g.x-player.x)**2+(g.z-player.z)**2<24**2?kit.near:kit.far
     body.rotation.set(0,-g.yaw,0)
-    hip.set(g.x,y+.9+(moving?.024*Math.cos(gait*2):0),g.z)
+    hip.set(g.x,y+height,g.z)
+    chest.rotation.set(-.062+breathe-.046*pace-.07*raised,sway*(ready?.026:.087),-.032*sway)
+    head.position.set(.027*raised,.558-.026*raised,-.04-.017*raised)
+    head.rotation.set(aim*.55+.15-.173*raised,scan,-.102*raised+.025*Math.sin(i+t))
+    arms.position.set(0,.464+.025*raised,-.011+.048*recoil)
+    arms.rotation.set(aim-chest.rotation.x+recoil*.21-flinch*.38+.027*sway,scan*.24,.031*sway)
     if(g.hp) {
-      hip.y-=bend*.18
       if(g.strike) {
         axis.set(g.strike.dz,0,-g.strike.dx).normalize().applyAxisAngle(yAxis,g.yaw)
         tilt.setFromAxisAngle(axis,flinch*(low?.17:.44))
-        torso.quaternion.premultiply(tilt)
+        chest.quaternion.premultiply(tilt)
       }
     } else {
       if(fallen!==g) {fallen=g;dir=fallDirection(g)}
@@ -180,16 +223,27 @@ export function soldier(scene) {
       hip.y=floor+.225+.675*(1-lean)+bounce
       axis.set(dir.z,0,-dir.x)
       body.quaternion.premultiply(tilt.setFromAxisAngle(axis,lean*(Math.PI/2-slope)-bounce))
-      torso.rotation.x=-.09-.32*Math.sin(time*Math.PI)
-      arms.rotation.x=-.93*lean+bounce
+      chest.rotation.x=-.09-.32*Math.sin(time*Math.PI)
+      head.rotation.set(-.19*lean,.29*lean,0)
+      arms.rotation.set(-1.37*lean+bounce,.49*lean,-.23*lean)
     }
-    body.position.copy(hip).addScaledVector(axis.copy(yAxis).applyQuaternion(body.quaternion),-.906)
-    legs.forEach(({thigh,shin},j)=>{
-      const direction=j?1:-1
-      thigh.rotation.z=(.077+bend*.14)*direction
-      thigh.rotation.x=.211+stride*.417*direction+bend*.37
-      shin.rotation.x=-.35-bend*.61-(moving?Math.max(0,Math.cos(gait)*direction)*.62:0)
-    })
+    body.position.copy(hip).addScaledVector(axis.copy(yAxis).applyQuaternion(body.quaternion),-.905)
+    for(const leg of legs) {
+      const side=leg.side
+      // During stance the ankle travels back by the exact distance the hip advances.
+      const swing=side*reach*pace*Math.asin(Math.sin(gait))*2/Math.PI
+      const front=swing*forward+side*(1-pace)*.09
+      const offset=swing*across*.36+side*(.049+.065*bend)
+      const lift=pace*Math.max(0,side*Math.cos(gait))*.093
+      const x=front*sin+(.108*side+offset)*cos
+      const z=-front*cos+(.108*side+offset)*sin
+      const slope=clamp(ground(g.x+x,g.z+z)-y,-.12,.12)
+      if(g.hp) stride(leg,height-.092-slope,front,offset,lift)
+      else {
+        const down=sin*dir.x+cos*dir.z
+        stride(leg,.798-.08*bend*(1+side),front*(1-bend)-.13*down*bend,offset,0)
+      }
+    }
     shadow.position.set(hip.x,ground(hip.x,hip.z)+.05,hip.z)
     shadow.scale.x=g.hp?1:1.85
     shadow.rotation.z=g.hp?0:-Math.atan2(dir.z,dir.x)

@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { batch, group, glow, scenery } from './scenery.js'
 import { level, target, ground, eye, objectives, clamp, sight, cabins } from './mission.js'
 
-import { soldier } from './guard.js'
+import { soldier, guardKit } from './guard.js'
 
 // One short-lived burst per shot. Debris reflects off the surface towards the
 // shooter and falls under gravity. Snow scatters upwards instead.
@@ -88,9 +88,9 @@ export async function createView(state) {
   const light=new T.DirectionalLight(0xfff4de,2.6)
   light.position.set(-2,4,-2)
   fore.add(light,new T.HemisphereLight(0xe7f4ff,0xa7c5e0,1.7))
-  const [world,model,cloth]=await Promise.all([
+  const [world,model,cloth,guardModel]=await Promise.all([
     scenery(scene),new GLTFLoader().loadAsync('./assets/rifle.glb'),
-    new T.TextureLoader().loadAsync('./assets/ripstop.webp')
+    new T.TextureLoader().loadAsync('./assets/ripstop.webp'),new GLTFLoader().loadAsync('./assets/guard.glb')
   ])
   cloth.colorSpace=T.SRGBColorSpace
   cloth.wrapS=cloth.wrapT=T.MirroredRepeatWrapping
@@ -116,7 +116,8 @@ export async function createView(state) {
   shell.finish().castShadow=false
   glow(grenade,0,.18,0,0xff3923,.7)
   const blast=glow(scene,0,0,0,0xff9a2c,9)
-  const guards=state.guards.map(()=>soldier(scene))
+  const kits=guardKit(guardModel.scene,cloth)
+  const guards=state.guards.map((_,i)=>soldier(scene,kits,i,glow))
   const cameras=state.cameras.map(()=>{
     const body=group(scene), b=batch(body)
     b.box(0x16232c,0,0,-.13,.44,.33,.78)
@@ -195,7 +196,7 @@ export async function createView(state) {
     })
     guards.forEach((animate,i)=>{
       const g=s.guards[i]
-      animate(g,ground(g.x,g.z),t,i)
+      animate(g,ground(g.x,g.z),t,p,input.scope)
     })
     for (let i=0;i<flakes.length;i+=3) {
       flakes[i]+=dt*1.5

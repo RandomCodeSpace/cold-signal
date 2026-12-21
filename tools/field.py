@@ -1,4 +1,4 @@
-"""Blender scenery for the two Cold Signal chapters. +Y maps to north in game."""
+"""Blender scenery and equipment. +Y maps to north in game."""
 from pathlib import Path
 import sys
 
@@ -44,14 +44,27 @@ for side in sides:
 box((0,0,576),(1485,1485,93),chalk,30)
 prop("Crate")
 
-# Tilted magazine, sidearm, first aid kit and fragmentation grenades on the shelf.
-box((-876,0,221),(570,401,449),red,49)
-for x in (-1067,-685):
-    box((x,0,233),(41,416,469),iron,8)
-    box((x,-210,318),(60,26,57),silver,6)
-box((-875,-207,221),(273,19,80),chalk)
-box((-875,-207,221),(80,19,273),chalk)
-box((-875,0,464),(217,73,74),rubber,9)
+def medkit(x):
+    box((x,0,221),(570,401,449),red,49)
+    for side in sides:
+        box((x+191*side,0,233),(41,416,469),iron,8)
+        box((x+191*side,-210,318),(60,26,57),silver,6)
+        box((x,207*side,221),(273,19,80),chalk)
+        box((x,207*side,221),(80,19,273),chalk)
+    box((x,0,464),(217,73,74),rubber,9)
+
+
+def grenade(x):
+    turn((x,0,10),Z,[(0,66),(36,93),(138,105),(209,88),(239,51,iron),(284,48)],olive,12)
+    for z in (66,113,159):
+        cylinder((x,0,z),Z,7,104,rubber)
+    box((x,0,301),(142,68,38),steel)
+    rod((x+62,0,301),(x+99,0,84),13,iron)
+    cylinder((x,0,238),Z,19,64,amber)
+
+
+# Equipment on the supply room shelf.
+medkit(-876)
 box((73,0,284),(601,162,170),iron,11)
 box((198,0,147),(127,96,274),rubber,9)
 box((-115,0,155),(89,85,246),ink,6)
@@ -63,14 +76,55 @@ for i in range(9):
 cylinder((-134,0,430),X,238,52,rubber)
 box((-57,0,393),(97,69,56),steel)
 for x in (870,1112):
-    turn((x,0,10),Z,[(0,66),(36,93),(138,105),(209,88),(239,51,iron),(284,48)],olive,12)
-    for z in (66,113,159):
-        cylinder((x,0,z),Z,7,104,rubber)
-    box((x,0,301),(142,68,38),steel)
-    rod((x+62,0,301),(x+99,0,84),13,iron)
-    cylinder((x,0,238),Z,19,64,amber)
+    grenade(x)
 box((0,-510,-200),(2420,30,70),"56dfbf")
 prop("Supplies")
+
+medkit(0)
+prop("medkit")
+grenade(0)
+prop("grenade")
+box((0,0,118),(480,270,230),olive,12)
+box((0,0,241),(495,278,48),green,9)
+for side in sides:
+    box((side*219,0,144),(30,284,248),iron,4)
+    box((0,side*137,125),(240,6,42),amber)
+for x in range(-140,141,40):
+    cylinder((x,-64,275),Y,128,16,amber)
+    cylinder((x,67,275),Y,13,11,orange)
+prop("ammo")
+
+# Weapons lie on their sides. The first-person models include the player's hands.
+for name in ("K9","M12","SR4"):
+    length = {"K9":405,"M12":515,"SR4":565}[name]
+    stock = olive if name=="SR4" else rubber
+    plate([(-length,-68),(-length,53),(-156,43),(-156,-8)],6,76,stock,7,(X,Y,Z))
+    box((-length,0,41),(23,136,86),ink,4)
+    box((-61,9,41),(310,98,83),iron,9)
+    box((-62,61,41),(321,12,65),ink)
+    plate([(-158,-20),(-113,-32),(-148,-146),(-201,-142)],12,70,rubber,5,(X,Y,Z))
+    cylinder((72,28,41),X,length-72,18,ink)
+    box((184,8,41),(213,72,74),stock,7)
+    if name=="M12":
+        cylinder((84,-12,41),X,344,15,steel)
+        for x in range(102,282,20):
+            box((x,-8,41),(11,74,84),ink)
+        for x in range(-93,55,36):
+            cylinder((x,-26,87),Y,69,15,red)
+            cylinder((x,35,87),Y,10,16,amber)
+    else:
+        box((32,-83,41),(84,154,53),ink,6)
+        box((32,-135,41),(86,19,56),orange)
+        box((-98,84,41),(74,61,47),steel,5)
+        if name=="SR4":
+            cylinder((-210,121,41),X,289,31,rubber)
+            cylinder((44,121,41),X,93,49,ink)
+            cylinder((411,28,41),X,158,34,iron)
+        else:
+            box((-99,109,41),(90,23,56),ink)
+            for x in range(107,274,22):
+                box((x,4,41),(9,86,78),iron)
+    prop(name)
 
 # The tail, glass and engine fairings follow the shape of the fuselage.
 glass = "233c49"

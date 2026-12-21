@@ -40,6 +40,15 @@ Kestrel starts with the suppressed SR4 rifle and a quiet V9 pistol. The recorder
 
 The map marks patrols in red, scouts in yellow and armoured guards in purple. Scouts see and hear farther. Armoured guards advance under fire and shoot in pairs. Break contact to recover up to 60 health. Use a medkit to recover another 60.
 
+Green diamonds mark equipment on the ground and on fallen guards. Move within 2.4 metres and tap **Collect** or press **E**. A new weapon replaces the one in your hands. You keep your other weapons. If you already have the weapon, you get a spare magazine. An ammo box gives you ammunition for the weapon in your hands.
+
+| Guard | Weapon and ammunition | Other equipment |
+| --- | --- | --- |
+| Patrol | K9 with 30 rounds | None |
+| Patrol | V9 with 10 rounds | One medkit |
+| Scout | SR4 with 12 rounds | None |
+| Armoured guard | M12 with 6 shells | One grenade |
+
 ## Install and play
 
 Open the game online and wait for "Offline ready". On iPhone, use Safari's Share menu and choose Add to Home Screen. On Android, choose Install app or Add to Home screen in the browser menu. The game saves a checkpoint on this device after each of the first four objectives. Keep the same browser or installed app to continue.

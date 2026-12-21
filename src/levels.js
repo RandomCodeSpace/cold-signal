@@ -8,6 +8,7 @@ import { fortress } from './fortress.js'
 export const kestrel={
   name:'Kestrel Pass', id:1,
   spawn:{x:3,z:176,yaw:-.08,pitch:-.01}, east:31, south:184,
+  pickups:[[.95,170.6,'medkit'],[4,157,'M12'],[-4,136,'ammo'],[1.1,93,'grenade'],[-4,65,'medkit'],[8,24,'ammo'],[14,-8,'medkit']],
   time:'16:40', title:'The last call',
   story:'At 16:12 a pilot called Mara broke radio silence. She said her own squadron had orders to bomb the valley. Then her signal died. Find the recorder she left by the river and get inside Kestrel. We need the flight plan.',
   briefing:'The orange lamps mark the recorder. Cross the bridge or take the frozen river below. Cut the cameras at Security or the truck relay to the east. Enter Operations through the south door. Sabotage the radar before extraction.',
@@ -73,6 +74,7 @@ export const kestrel={
 export const blackwing={
   name:'Blackwing', id:2,
   spawn:{x:75,z:7,yaw:-Math.PI/2,pitch:-.09}, east:82, south:23,
+  pickups:[[72.3,7.85,'medkit'],[62,4,'SR4'],[44,-4,'ammo'],[30,8,'grenade'],[-19,-3,'medkit'],[19,13,'ammo']],
   time:'22:15', title:'No clearance',
   story:'The flight plan names Blackwing as the launch site. Mara slipped you onto the last supply truck. The driver has stopped for inspection. Get out, intercept the dispatch and stop the strike before her squadron takes off.',
   briefing:'Leave the truck by the ramp. The dispatch terminal is north of the cargo lane. Two gaps in the west fence lead to the airfield. Cut runway power at the west tower. Copy the flight codes inside Hangar 02 and go down the blue ramp to the bunker. Wipe the server and escape northwest.',

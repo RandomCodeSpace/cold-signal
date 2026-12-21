@@ -237,6 +237,58 @@ function radar(scene) {
   return pivot
 }
 
+function pickupView(scene,field) {
+  const labels={},items=group(scene)
+  let shown
+  function label(name) {
+    if(!labels[name]) {
+      const map=texture(256,ctx=>{
+        ctx.fillStyle='#09211fee'
+        ctx.fillRect(0,0,256,66)
+        ctx.fillStyle='#76ffda'
+        ctx.fillRect(0,0,7,66)
+        ctx.font='bold 43px monospace'
+        ctx.textAlign='center'
+        ctx.fillText(name.toUpperCase(),128,48)
+        ctx.beginPath()
+        ctx.moveTo(109,66)
+        ctx.lineTo(147,66)
+        ctx.lineTo(128,85)
+        ctx.fill()
+      },88)
+      labels[name]=new T.SpriteMaterial({map,depthWrite:false,fog:false})
+    }
+    return new T.Sprite(labels[name])
+  }
+  return ({pickups,player},scope)=>{
+    // The list changes only on a kill, a pickup or a checkpoint restore.
+    if(shown!==pickups) {
+      shown=pickups
+      items.clear()
+      for(const {x,z,item,dropped} of pickups) {
+        const node=group(items,x,ground(x,z)+.045,z)
+        node.add(label(item))
+        // Fallen guards already have a weapon in their hands.
+        if(!dropped) {
+          const model=field[item].clone()
+          if(item==='medkit') model.rotation.y=-level.spawn.yaw
+          node.add(model)
+        }
+      }
+    }
+    for(const node of items.children) {
+      const d=Math.hypot(player.x-node.position.x,player.z-node.position.z)
+      node.visible=d<30
+      const tag=node.children[0]
+      tag.visible=!scope && d>1.4 && d<15
+      if(!tag.visible) continue
+      const w=Math.min(2.5,d*.2)
+      tag.scale.set(w,w*88/256,1)
+      tag.position.y=.72+w*.17
+    }
+  }
+}
+
 function supplyRoom(scene,{x,z,w,d,h,door,cache},b,metal,glass,supplies) {
   const teal=0x52ffd7
   b.box(steel,x,.025,z,w,.05,d)
@@ -714,5 +766,5 @@ export async function scenery(scene) {
   cement.finish(concrete)
   metal.finish(siding,2.6)
   b.finish()
-  return {sky,lights,rooms,runway,aircraft,animate,wear,dish:first?radar(scene):null}
+  return {sky,lights,rooms,runway,aircraft,animate,wear,pickups:pickupView(scene,field),dish:first?radar(scene):null}
 }

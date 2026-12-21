@@ -5,7 +5,7 @@ import { Scene } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { campaign } from '../src/levels.js'
 import { installModels } from '../src/models.js'
-import { blocked, eye, ground, interaction, level, mission, restore, selectMission, tick, trace } from '../src/mission.js'
+import { blocked, collect, eye, ground, guns, interaction, level, mission, nearbyPickup, restore, selectMission, tick, trace } from '../src/mission.js'
 
 async function loadModel(path) {
   const data=await readFile(new URL('../'+path,import.meta.url))
@@ -14,7 +14,7 @@ async function loadModel(path) {
 
 test('field and weapon parts can be placed and animated independently',async()=>{
   for(const [file,names] of [
-    ['field',['Kite','Rotor','Fan','Hauler','Crate','Supplies']],
+    ['field',['Kite','Rotor','Fan','Hauler','Crate','Supplies','medkit','ammo','grenade','K9','SR4','M12']],
     ['loadout',['K9','V9','M12','Support','Slide','Pump']]
   ]) {
     const {scene}=await loadModel('assets/'+file+'.glb')
@@ -117,6 +117,33 @@ test('every chapter starts behind cover with its own loadout',async()=>{
       assert.ok(p.x<69)
       assert.equal(ground(p.x,p.z),0)
     }
+  }
+})
+
+test('each chapter has accessible equipment and all four types of guard ammunition',async()=>{
+  for(const {level} of campaign) {
+    const s=await deploy(level.id),p=s.player
+    const items=s.pickups.map(o=>o.item)
+    for(const name of ['medkit','grenade','ammo']) assert.ok(items.includes(name))
+    assert.ok(items.some(id=>guns[id] && !p.guns[id]))
+    for(const pickup of s.pickups) {
+      const {x,z,item}=pickup
+      assert.ok(!blocked(x,z),level.name+' '+item)
+      Object.assign(p,{x,z})
+      assert.equal(nearbyPickup(s),pickup,level.name+' '+item)
+      const {meds,grenades,weapon}=p,reserve=p.guns[weapon].reserve
+      assert.ok(collect(s))
+      if(item==='medkit') assert.equal(p.meds,meds+1)
+      else if(item==='grenade') assert.equal(p.grenades,grenades+1)
+      else if(item==='ammo') assert.equal(p.guns[weapon].reserve,reserve+guns[weapon].size)
+      else assert.equal(p.weapon,item)
+    }
+    assert.deepEqual(restore(s).pickups,[])
+    // Saves made before pickups use the same gear as newly defeated patrols.
+    delete s.pickups
+    const drops=restore(s).pickups.filter(o=>o.dropped)
+    assert.deepEqual(new Set(drops.map(o=>o.item)),new Set(Object.keys(guns)))
+    assert.equal(drops.length,s.guards.filter(g=>!g.reserve).length)
   }
 })
 

@@ -86,6 +86,7 @@ solid('cradle',2,44,5.2,11,4.5)
 export const harbour={
   name:'Silent Harbour', id:3,
   spawn:{x:41,z:45,yaw:-Math.PI/2,pitch:.05}, east:44, south:66,
+  pickups:[[36.6,46.45,'medkit'],[15,42,'K9'],[17,17,'ammo'],[-8,-10,'grenade'],[5,-28.4,'medkit'],[-22,25,'ammo']],
   time:'01:40', title:'Below the waterline',
   story:'The strike order reached Blackwing in the cargo papers of a freighter. A fishing boat has dropped you beneath the docks at Port Ansel. Board the Corvane and find out who signed for the shipment.',
   briefing:'Climb the slip to the net shed and find Mara\'s radio. The cameras run from the customs house. Go through the building or round the west end of the fence. Board the Corvane by the main gangway or the bow ladder past the container yard. The manifest is in the chart room under the bridge. Then use the lighthouse to signal the village and leave by the coast road.',

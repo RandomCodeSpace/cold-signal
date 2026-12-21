@@ -173,6 +173,7 @@ export async function createView(state) {
     world.sky.position.y+=5
     world.aircraft?.(t)
     world.animate?.(s,t,dt)
+    world.pickups(s,input.scope)
     if(world.runway) world.runway.visible=s.stage<2
     if (world.dish && s.stage<4) world.dish.rotation.y=Math.PI+.76*Math.cos(t*.36)
     world.lights.forEach(l=>l.visible=s.stage<(world.runway?2:4) && t%1.6<1)

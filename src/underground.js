@@ -569,6 +569,7 @@ function drawMap(c) {
 export const underground={
   name:'Underground', id:6,
   spawn:{x:-27,z:55.5,yaw:Math.PI/2,pitch:0}, east, south,
+  pickups:[[-22.5,54.4,'medkit'],[3.5,49,'ammo'],[17,36,'SR4'],[-17,35,'grenade'],[11,11,'medkit'],[3,-23.5,'ammo']],
   time:'19:48', title:'Borrowed voices',
   story:'The vent shaft drops below the reach of any radio, so Mara cannot follow you down. The convoy fed a laboratory that should not exist. It builds orders in voices that belong to other people. Find the session that told Blackwing to bomb her valley and prove that nobody ever spoke it.',
   briefing:'Follow the duct to the cavern and take the ramp down. Tap the intercom in the north bay to hear what the lab plans. The cameras run from the power hall at the end of the west tunnel. Past the white corridor, copy the forged session at the master console of the voice lab. Reach the rail dock through the archive or the west cable gallery. Read the manifest in the dispatch office, then board the freight train before it leaves for the fortress.',

@@ -68,6 +68,7 @@ for(const [x,z] of [[36,56],[37,59.5],[45,64]]) solid('bale',x,z,1.6,1.6,1.4)
 export const village={
   name:'The Informant', id:4,
   spawn:{x:-24.5,z:50.2,yaw:.1,pitch:.06}, east:48, south:70,
+  pickups:[[-25.3,46,'medkit'],[-8,41,'M12'],[16,29.8,'ammo'],[12,-12,'grenade'],[24,-22,'medkit'],[39,32,'ammo']],
   time:'06:20', title:'Orsa at first light',
   story:'Mara recognised the name on the manifest. Aurel Dane, the village clockmaker, has been passing her information for years. He missed his dawn call. Leave the safe house and bring him back.',
   briefing:'Take the call on the safe house radio. The village cameras run through the telephone exchange on the square. The arrest log is in the town hall on the upper terrace. Climb by the main ramp, the west stair or the orchard track across the stream. The helicopter lands in the meadow past the ford.',

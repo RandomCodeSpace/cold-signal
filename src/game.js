@@ -1,5 +1,5 @@
 import { campaign } from './levels.js'
-import { target, level, chapter, selectMission, mission, tick, reload, objectives, angle, bearing, distance, interaction, clamp, restore, stance, guns, nextGun, swap, heal, throwGrenade } from './mission.js'
+import { target, level, chapter, selectMission, mission, tick, reload, objectives, angle, bearing, distance, interaction, nearbyPickup, pickupName, collect, clamp, restore, stance, guns, nextGun, swap, heal, throwGrenade } from './mission.js'
 import { drawMap } from './map.js'
 import { createView } from './view.js'
 import { audio, play } from './audio.js'
@@ -152,8 +152,9 @@ function guide() {
   panel('Field guide',
     '<p>'+level.briefing+'</p>'+
     '<p><b>Stay low.</b> Crouch or go prone to move silently. Break sight behind solid cover until the search ends. Chain link offers no protection.</p>'+
-    '<p><b>Supplies.</b> Open a marked door and loot the case inside. The V9 pistol is quiet. The SR4 rifle has a long scope. The K9 fires automatically and the M12 fires seven pellets per shell. Rest restores health up to 60. Medkits restore 60 more. Step away from thrown grenades.</p>'+
-    '<p><b>Enemies.</b> Scouts with bedrolls hear you farther away and aim long shots. Armoured guards close in and fire pairs. Aim for the head.</p>'+
+    '<p><b>Collect gear.</b> Green diamonds mark items and weapons on fallen guards. Move close and '+(touch?'tap Collect':'press E')+'. New guns equip immediately. A second gun of the same type gives you ammo. Green crosses mark supply rooms. Open the door and loot the case inside.</p>'+
+    '<p><b>Equipment.</b> The V9 pistol is quiet. The SR4 rifle has a long scope. The K9 fires automatically and the M12 fires seven pellets per shell. Rest restores health up to 60. Medkits restore 60 more. Step away from thrown grenades.</p>'+
+    '<p><b>Enemies.</b> Patrols carry a K9 or a V9 with a medkit. Scouts with bedrolls carry an SR4. They hear you farther away and aim long shots. Armoured guards carry an M12 and a grenade. They close in and fire pairs. Aim for the head.</p>'+
     (touch?'<p>Tap the map to plan. Use the lying figure to crawl. Move with the left stick. Drag to look. Tap the sight to zoom, hold the bullet to fire and drag it to aim. Tap ammo to reload. Hold the action button to interact. Use the bottom buttons to switch weapons, heal or throw a grenade.</p>':
       '<p><b>WASD</b> move · <b>Mouse</b> look · <b>Left click</b> fire · <b>Right click</b> scope · <b>C</b> crouch · <b>Z</b> prone · <b>M</b> map · <b>F</b> swap · <b>H</b> medkit · <b>G</b> grenade · <b>R</b> reload · Hold <b>E</b> to interact · <b>Esc</b> pause</p>'),
     'Back',back,true)
@@ -262,12 +263,21 @@ function signal(kind,data) {
     snapshot.guards.forEach((g,i)=>{if(g.hp) snapshot.guards[i]=fresh.guards[i]})
     save(snapshot)
     if(s.stage===1) {
-      notify(level.transmission+'  /  '+chapter.reward+' acquired')
+      notify(level.transmission+'  /  '+chapter.reward+' + medkit')
       message=6
     } else notify(level.messages[s.stage-1]+' / Checkpoint')
   }
   if(kind==='win') result(true)
   if(kind==='dead') input.scope=false
+}
+
+function takePickup() {
+  const message=collect(s)
+  if(!message) return false
+  input.scope=false
+  play('loot')
+  notify(message)
+  return true
 }
 
 function toggle(name) {
@@ -320,6 +330,7 @@ document.addEventListener('keydown',e=>{
   if(!$('tactical').hidden && (e.code==='KeyM'||e.code==='Escape')) return $('closeMap').click()
   if(!active || !s.player.hp) return
   if(e.code==='KeyM') return showMap()
+  if(e.code==='KeyE' && takePickup()) return
   keys.add(e.code)
   if(e.code==='Escape'||e.code==='KeyP') pause()
   else toggle({KeyC:'crouch',KeyZ:'prone',KeyR:'ammo',KeyQ:'scope',KeyF:'swap',KeyH:'heal',KeyG:'frag'}[e.code])
@@ -348,6 +359,7 @@ $('hud').addEventListener('pointerdown',e=>{
   if(button==='pause'||button==='map') return
   e.preventDefault()
   let action=button || (e.target.closest('#stick')?'stick':'look')
+  if(action==='use' && takePickup()) return
   if(e.pointerType==='mouse' && action==='look') {
     if(e.button===2) action='scope'
     else { lock();action='fire' }
@@ -388,11 +400,15 @@ function updateHUD(p,marker,dt) {
   $('marker').style.top=(side?(touch?35:50):clamp(50-marker.y*50,23,73))+'%'
   $('marker').lastChild.textContent=Math.ceil(d)+' m'
   const use=interaction(s)
+  const pickup=nearbyPickup(s,use)
   $('marker').hidden=!!use && use.id===undefined
-  $('use').hidden=!use
+  $('use').hidden=!use && !pickup
+  $('use').classList.toggle('pickup',!!pickup)
   if(use) {
     $('use').textContent=(touch?'Hold':'Hold E')+' / '+use.action
     $('use').style.setProperty('--held',s.hold/use.seconds*100+'%')
+  } else if(pickup) {
+    $('use').textContent=(touch?'':'E / ')+'Collect '+pickupName(p,pickup)
   }
   if(s.time>=nextMap) {
     drawMap($('mini'),s)

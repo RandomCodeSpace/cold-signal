@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mission, objectives, reload, sight, tick, bearing, ground, eye, distance, trace, cabins, interaction, restore, stance, swap, heal, throwGrenade } from '../src/mission.js'
+import { mission, objectives, reload, sight, tick, bearing, ground, eye, distance, trace, cabins, interaction, collect, pickupName, nearbyPickup, restore, stance, swap, heal, throwGrenade } from '../src/mission.js'
 
 function advance(s,frames,input={},signal=()=>{}) {
   for(let i=0;i<frames;i++) tick(s,{x:0,z:0,...input},1/30,signal)
@@ -52,6 +52,51 @@ test('the ridge sightline permits a headshot and a reload transfers only missing
   advance(s,48)
   assert.equal(p.guns.SR4.ammo,12)
   assert.equal(p.guns.SR4.reserve,23)
+})
+
+test('each guard drops one load of the correct ammunition and can only be looted once',()=>{
+  for(const [i,id,size,extra] of [[0,'K9',30],[1,'SR4',12],[2,'M12',6,'grenade'],[3,'V9',10,'medkit']]) {
+    const s=mission(),p=s.player,g=s.guards[i]
+    s.guards.forEach(other=>{if(other!==g) other.hp=0})
+    Object.assign(p,{x:0,z:86,yaw:0,pitch:0})
+    Object.assign(g,{x:0,z:81})
+    advance(s,1,{fire:true})
+    assert.equal(g.hp,0)
+    assert.equal(collect(s),undefined)
+    p.z=83
+    const drop=nearbyPickup(s)
+    assert.equal(drop.item,id)
+    assert.equal(drop.extra,extra)
+    const had=p.guns[id]
+    const label=id+(had?' ammo':'')+(extra?' + '+extra:'')
+    assert.equal(pickupName(p,drop),label)
+    const reserve=had?.reserve,ammo=had?.ammo
+    assert.ok(collect(s))
+    if(had) assert.deepEqual(p.guns[id],{ammo,reserve:reserve+size})
+    else {
+      assert.equal(p.weapon,id)
+      assert.deepEqual(p.guns[id],{ammo:size,reserve:0})
+    }
+    assert.equal(p.grenades,extra==='grenade'?1:0)
+    assert.equal(p.meds,extra==='medkit'?1:0)
+    assert.equal(collect(restore(JSON.parse(JSON.stringify(s)))),undefined)
+  }
+})
+
+test('closed walls and fences block pickups and objectives keep their hold action',()=>{
+  const s=mission()
+  for(const [x,z,dx,dz] of [[2,-3,1,0],[-10,18,0,1]]) {
+    Object.assign(s.player,{x:x-dx,z:z-dz})
+    s.pickups=[{x:x+dx,z:z+dz,item:'medkit'}]
+    assert.equal(collect(s),undefined)
+  }
+  const {x,z}=objectives[0]
+  Object.assign(s.player,{x,z})
+  s.pickups=[{x,z,item:'medkit'}]
+  assert.equal(collect(s),undefined)
+  advance(s,36,{use:true})
+  assert.equal(s.stage,1)
+  assert.ok(collect(s))
 })
 
 test('guards hear footsteps behind them but ignore crouched movement',()=>{
@@ -252,6 +297,7 @@ test('grenades bounce off the roof and the blast respects walls',()=>{
   assert.equal(g.hp,0)
   assert.equal(p.grenades,0)
   assert.equal(s.kills,1)
+  assert.equal(s.pickups.at(-1).item,'K9')
 })
 
 test('a six-guard checkpoint retains progress and adds the new patrols and inventory',()=>{

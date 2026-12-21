@@ -10,6 +10,7 @@ const rails=[-1,1].map(side=>['sill',side*4.55,42,.17,160,.16])
 export const freight={
   name:'Dead Freight',id:7,west:-4.5,east:5,south:122,skipTerrain:true,
   spawn:{x:0,z:121,yaw:0,pitch:.09},time:'20:12',title:'No scheduled stops',
+  pickups:[[-1,116,'medkit'],[-2.7,110,'SR4'],[2.6,87,'ammo'],[-1.5,53,'grenade'],[.5,39,'medkit'],[2,3,'ammo']],
   story:'You catch the last ladder as the train clears the mine. The master tape is in the yellow courier coach. Once you take it, get to the locomotive before the train reaches the fortress scanner.',
   briefing:'Climb the rear ramp. Follow the white numbers down the train. The outside walkways bypass the sealed cargo. Cut the camera feed in car 06. Enter the yellow coach through the south door. Once you have the tape, you have 75 seconds to uncouple the escort and reach the engine.',
   radio:'CAR 08',transmission:'Mara • You have one tunnel left. Look for the yellow doors.',

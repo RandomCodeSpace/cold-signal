@@ -4,7 +4,13 @@ import { campaign, kestrel, blackwing } from './levels.js'
 // One mission is active. Rendering, navigation and ballistics share its geometry.
 export let chapter, level, objectives, cameras, blocks, cabins, rocks, covers
 let solids, grid, width
-export const roleIndex=i=>i%5===1?1:i%5===2?2:0
+// The same patrol order sets the guard's appearance, behaviour and carried gear.
+const guardGear=[
+  {role:0,item:'K9'}, {role:1,item:'SR4'}, {role:2,item:'M12',extra:'grenade'},
+  {role:0,item:'V9',extra:'medkit'}, {role:0,item:'K9'}
+]
+const gearFor=i=>guardGear[i%guardGear.length]
+export const roleIndex=i=>gearFor(i).role
 export const guns={
   SR4:{name:'Suppressed rifle',size:12,reload:1.55,interval:.235,range:170,noise:14,kick:1,zoom:.27,sound:'fire'},
   V9:{name:'Quiet pistol',size:10,reload:1.1,interval:.18,range:35,noise:6,kick:.62,zoom:.68,sound:'pistol'},
@@ -141,8 +147,7 @@ export function blocked(x,z,r=.36,open=[]) {
 }
 
 // Return distance to the first solid along a unit ray. Chain link passes light and rounds.
-export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact,open=[]) {
-  const r = walk ? .37 : 0
+export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact,open=[],r=walk ? .37 : 0) {
   const ix = 1/(dx || 1e-9), iz = 1/(dz || 1e-9), iy = 1/(dy || 1e-9)
   for (const b of walk?blocks:solids) {
     if (b.kind==='door' && open.includes(b.door)) continue
@@ -221,6 +226,7 @@ export function mission(stage=0) {
     guards:level.routes.map((route,i)=>({x:route[0][0],z:route[0][1],yaw:level===kestrel && i<6?(i%2?0:Math.PI/2):Math.atan2(route[1][0]-route[0][0],route[0][1]-route[1][1]),
       hp:i>=posted?0:roleIndex(i)===2?4:2,reserve:i>=posted,index:1,suspicion:0,search:0,fire:0,plan:0})),
     cameras:cameras.map(c=>({...c,broken:false,suspicion:0})),
+    pickups:level.pickups.map(([x,z,item])=>({x,z,item})),
     open:[],looted:[],time:0,stage,alarm:0,alarms:0,shots:0,kills:0,hold:0,quiet:0
   }
 }
@@ -240,6 +246,11 @@ export function restore(saved) {
     delete p.auto
     delete p.ammo
     delete p.reserve
+  }
+  if(!copy.pickups) {
+    copy.guards?.forEach((g,i)=>{
+      if(g.hp===0 && !g.reserve) fresh.pickups.push(guardDrop(g,i))
+    })
   }
   return {...fresh,...copy,player:{...fresh.player,...copy.player,hp:100},
     guards:fresh.guards.map((g,i)=>copy.guards?.[i]??g)}
@@ -274,6 +285,56 @@ export function interaction(s) {
   }
   return best
 }
+
+// Keep the hold action available at an objective, door or supply case.
+export function nearbyPickup(s,use=interaction(s)) {
+  const p=s.player
+  if(use || !p.hp) return null
+  let nearest=null,range=2.4
+  for(const pickup of s.pickups) {
+    const d=distance(p,pickup)
+    if(d>range) continue
+    const {x,z}=pickup,y=ground(x,z)
+    if(Math.abs(y-ground(p.x,p.z))>1.25 || !visible(p,eye(p),pickup,y+.25,s.open)) continue
+    // A fence can pass bullets but must still block a pickup.
+    if(trace(p.x,0,p.z,x-p.x,0,z-p.z,1,true,null,s.open,0)<1) continue
+    nearest=pickup
+    range=d
+  }
+  return nearest
+}
+
+export function pickupName(p,{item,extra}) {
+  const name=item==='ammo'?p.weapon+' ammo':p.guns[item]?item+' ammo':item
+  return name+(extra?' + '+extra:'')
+}
+
+export function collect(s) {
+  const pickup=nearbyPickup(s)
+  if(!pickup) return
+  s.pickups=s.pickups.filter(other=>other!==pickup)
+  const {item,extra}=pickup,p=s.player
+  if(extra==='grenade') p.grenades++
+  if(extra==='medkit') p.meds++
+  if(item==='medkit') {
+    p.meds++
+    return 'Medkit +1'
+  }
+  if(item==='grenade') {
+    p.grenades++
+    return 'Grenade +1'
+  }
+  const id=item==='ammo'?p.weapon:item
+  const size=guns[id].size,bonus=extra?' + '+extra:''
+  if(p.guns[id]) {
+    p.guns[id].reserve+=size
+    return id+' ammo +'+size+bonus
+  }
+  p.guns[id]={ammo:size,reserve:0}
+  swap(p,id)
+  return id+' equipped / '+size+' rounds'+bonus
+}
+
 function interact(s,input,dt,signal) {
   const channel=objectives[s.stage]
   if(s.broadcast!=null) {
@@ -401,6 +462,16 @@ export function throwGrenade(s) {
   s.frag={x:p.x,y:eye(p),z:p.z,vx:Math.sin(yaw)*speed,vy:14*Math.sin(elevation),vz:-Math.cos(yaw)*speed,fuse:1.9}
 }
 
+function guardDrop(g,i) {
+  const {item,extra}=gearFor(i)
+  return {x:g.x,z:g.z,item,extra,dropped:true}
+}
+function downGuard(s,g) {
+  g.hp=0
+  s.kills++
+  s.pickups=s.pickups.concat(guardDrop(g,s.guards.indexOf(g)))
+}
+
 function grenade(s,dt,signal) {
   const f=s.frag
   f.vy-=9.81*dt
@@ -430,9 +501,8 @@ function grenade(s,dt,signal) {
     if(!g.hp) continue
     const d=Math.max(.01,distance(f,g))
     if(Math.hypot(d,ground(g.x,g.z)+1-f.y)<6 && visible(f,f.y,g,ground(g.x,g.z)+1,s.open)) {
-      g.hp=0
+      downGuard(s,g)
       g.strike={time:s.time,dx:(g.x-f.x)/d,dz:(g.z-f.z)/d,height:1}
-      s.kills++
       signal('down')
     } else if(d<32) investigate(g,f,7)
   }
@@ -486,7 +556,7 @@ function round(s,signal,yaw,pitch,gun) {
       impact.material='gear'
       target.strike={time:s.time,dx,dz,height}
       target.hp=height>1.5?0:target.hp-1
-      if (!target.hp) s.kills++
+      if (!target.hp) downGuard(s,target)
       else {
         investigate(target,p,6)
         target.suspicion=.85

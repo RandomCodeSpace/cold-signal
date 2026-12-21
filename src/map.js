@@ -59,6 +59,22 @@ export function drawMap(canvas,s,full=false) {
     c.arc(a.x,a.z,22,a.yaw-Math.PI/2-.52,a.yaw-Math.PI/2+.52)
     c.fill()
   }
+  c.save()
+  c.fillStyle='#67f4ce'
+  c.strokeStyle='#092726'
+  c.lineWidth=.36*unit
+  for(const {x,z} of s.pickups) {
+    const r=full?1.24*unit:1.95
+    c.beginPath()
+    c.moveTo(x,z-r)
+    c.lineTo(x+r,z)
+    c.lineTo(x,z+r)
+    c.lineTo(x-r,z)
+    c.closePath()
+    c.fill()
+    c.stroke()
+  }
+  c.restore()
   function dot(x,z,r,color) {
     c.fillStyle=color
     c.beginPath()

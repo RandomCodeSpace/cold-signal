@@ -9,6 +9,7 @@ const stations=[[-11,8,'JAMMER'],[39,-8,'KEYS'],[10,-24,'ON AIR']]
 export const fortress={
   name:'Last Transmission',id:8,east:63,south:99,time:'04:51',title:'All frequencies',
   spawn:{x:-18,z:94,yaw:.37,pitch:.07,meds:1,grenades:1},
+  pickups:[[-17.9,89.5,'medkit'],[-5,76,'ammo'],[3.8,50,'M12'],[37,24,'grenade'],[42,-2,'medkit'],[12,-25,'ammo']],
   story:'A blizzard covers the last approach. Mara can patch the tape into every cockpit if you reach the fortress transmitter. A relief column is coming up the east road. Send the recording before they reach the mast.',
   briefing:'Pick up the field radio at the wreck. Enter through either gate. Silence the jammer behind the west gate, then take the key at the east armoury. Start the broadcast at the red mast. Stay inside the gold circle for 18 seconds. Step away to pause it. Escape northwest.',
   radio:'LAST CALL',transmission:'Mara • Stay on this frequency. I will hold the line.',

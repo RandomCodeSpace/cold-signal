@@ -31,12 +31,13 @@ function hold(s,x,z) {
 
 test('the Kestrel truck protects the player and provides a second camera cutoff',async()=>{
   const s=await deploy(1)
+  assert.deepEqual(hold(s,-6,119),['checkpoint'])
   assert.ok(trace(23.4,1.6,-10,0,0,1,10)<3)
   assert.equal(trace(23.4,3.6,-10,0,0,1,10),10)
   Object.assign(s.player,{x:23.4,z:-9.6})
   assert.equal(interaction(s).action,'Disconnect relay')
   assert.deepEqual(hold(s,23.4,-9.6),['checkpoint'])
-  assert.equal(s.stage,1)
+  assert.equal(s.stage,2)
   assert.deepEqual(hold(s,-11,12.5),[])
 })
 
@@ -50,7 +51,7 @@ test('Blackwing has two hangar exits, solid aircraft and a walkable ramp under t
       assert.ok(trace(x-9,1.6,z,1,0,0,3,walk)<3)
     }
   }
-  Object.assign(s.player,{x:21,z:11})
+  Object.assign(s.player,{x:21,z:11,yaw:0})
   for(let i=0;i<77;i++) tick(s,{x:0,z:1},1/30,()=>{})
   assert.ok(s.player.z<0)
   assert.equal(ground(21,s.player.z),-3)
@@ -60,10 +61,10 @@ test('Blackwing has two hangar exits, solid aircraft and a walkable ramp under t
 
 test('Blackwing saves the full escape window, fails on timeout and allows extraction on retry',async()=>{
   const s=await deploy(2)
-  for(const [x,z] of [[-12,17.6],[-21,-14.4],[21,-3.6]]) {
+  for(const [x,z] of [[48,-11],[-12,17.6],[-21,-14.4],[21,-3.6]]) {
     assert.deepEqual(hold(s,x,z),['checkpoint'])
   }
-  assert.equal(s.stage,3)
+  assert.equal(s.stage,4)
   assert.ok(s.deadline-s.time>89.9)
   const saved=structuredClone(s)
   const events=[]
@@ -74,4 +75,41 @@ test('Blackwing saves the full escape window, fails on timeout and allows extrac
   const retry=restore(saved)
   assert.ok(retry.deadline-retry.time>89.9)
   assert.deepEqual(hold(retry,-21,-34),['win'])
+})
+
+test('both approaches start behind cover and the truck ramp leads onto the apron',async()=>{
+  for(const id of [1,2]) {
+    const s=await deploy(id),p=s.player
+    s.guards=mission().guards
+    s.cameras=mission().cameras
+    for(let i=0;i<300;i++) tick(s,{x:0,z:0},1/30,()=>{})
+    assert.equal(s.alarms,0)
+    assert.equal(p.hp,100)
+    assert.ok(!blocked(p.x,p.z))
+    if(id===1) {
+      assert.ok(p.z>150)
+      assert.ok(ground(0,103)-ground(10,103)>2)
+      assert.ok(!blocked(0,103) && !blocked(10,103))
+    } else {
+      assert.equal(p.weapon,'V9')
+      assert.equal(ground(p.x,p.z),1)
+      for(let i=0;i<45;i++) tick(s,{x:0,z:1},1/30,()=>{})
+      assert.ok(p.x<69)
+      assert.equal(ground(p.x,p.z),0)
+    }
+  }
+})
+
+test('existing Blackwing checkpoints retain ammo, unlocks and the escape timer',()=>{
+  selectMission(2)
+  const legacy={stage:3,time:42,deadline:132,open:[1],looted:[1],guards:[],
+    player:{x:21,z:-4,ammo:5,reserve:17,auto:true,other:{ammo:4,reserve:8}}}
+  const s=restore(legacy)
+  assert.equal(s.stage,4)
+  assert.equal(s.player.weapon,'K9')
+  assert.deepEqual(s.player.guns.K9,{ammo:5,reserve:17})
+  assert.deepEqual(s.player.guns.SR4,legacy.player.other)
+  assert.deepEqual(s.looted,[1])
+  assert.equal(s.deadline-s.time,90)
+  assert.equal(restore(s).stage,4)
 })

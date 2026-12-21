@@ -3,15 +3,30 @@ import { kestrel, blackwing } from './levels.js'
 
 // One mission is active. Rendering, navigation and ballistics share its geometry.
 export let level, objectives, cameras, blocks, cabins, rocks, covers
-let solids, grid
+let solids, grid, width
+export const roleIndex=i=>i%5===1?1:i%5===2?2:0
+export const guns={
+  SR4:{name:'Suppressed rifle',size:12,reload:1.55,interval:.235,range:170,noise:14,kick:1,zoom:.27,sound:'fire'},
+  V9:{name:'Quiet pistol',size:10,reload:1.1,interval:.18,range:35,noise:6,kick:.62,zoom:.68,sound:'pistol'},
+  K9:{name:'Automatic',size:30,reload:1.85,interval:.095,range:92,noise:41,kick:.7,zoom:.56,sound:'burst'},
+  M12:{name:'Shotgun',size:6,reload:2.2,interval:.76,range:26,noise:52,kick:2.2,zoom:.72,sound:'shotgun'}
+}
 export const clamp = (n, min, max) => Math.max(min, Math.min(n, max))
 export const angle = n => Math.atan2(Math.sin(n), Math.cos(n))
 export const bearing = (a, b) => Math.atan2(b.x - a.x, a.z - b.z)
 export const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
 export function ground(x, z) {
   if(level===blackwing) {
+    if(x>69 && x<79 && Math.abs(z-7)<1.6) return clamp((x-69)/3,0,1)
     if(x>=16 && x<=26 && z>=-6 && z<=2) return -3
     if(x>=19 && x<=23 && z>2 && z<10) return (z-10)*.375
+    return Math.max(0,x-82,-31-x,z-24,-38-z)*.3
+  }
+  if(z>45) {
+    const t=clamp((77-z)/32,0,1)
+    const bank=clamp((Math.abs(z-103)-5)/6,0,1)
+    const valley=Math.abs(x)<2.6?0:3*(bank-1)
+    return valley+8*t*t*(3-2*t)+Math.max(0,z-122)*.18+Math.max(0,Math.abs(x)-24)*.54
   }
   const t = clamp((z - 22) / 23, 0, 1)
   return 8 * t * t * (3 - 2 * t) + Math.max(0, Math.abs(x) - 31) * .31
@@ -70,8 +85,23 @@ export function selectMission(id) {
   blocks=[]
   for(const fence of level.fences) block('fence',...fence,2.7)
   cabins=level.cabins.map(supplyRoom)
-  if(level===blackwing) airfield()
-  else operations()
+  const start=objectives[0]
+  block('radio',start.x,start.z-1.05,1.7,.8,.95)
+  if(level===blackwing) {
+    airfield()
+    for(const cargo of level.containers) block('container',...cargo)
+    for(const side of [-1,1]) block('trailer',74.5,7+side*1.53,5.1,.16,3.7)
+    block('cab',78.5,7,3,3.2,3.75)
+  } else {
+    operations()
+    for(const side of [-1,1]) block('rail',side*2.55,103,.18,23,1.12)
+    // Keep the central trail and the river bed open.
+    for(let i=0;i<115;i++) {
+      const x=(i%2?1:-1)*(5+24*((i*47)%113)/113),z=51+(i*71)%133
+      if(Math.abs(z-103)<13 || Math.hypot(x+6,z-119)<5 || level.routes.slice(16).some(route=>route.some(([u,v])=>Math.hypot(x-u,z-v)<2))) continue
+      block('pine',x,z,.54,.54,10)
+    }
+  }
   for(const wall of level.barriers) block('barrier',...wall,1.23)
   for(const [x,z,h] of level.crates) block('crate',x,z,1.5,1.5,h)
   for(const rock of level.rocks) block('rock',...rock)
@@ -86,10 +116,14 @@ export function selectMission(id) {
     solids.push({...bounds(x,z,w+.45,d+.45),bottom:h-.12,y:0,h:h+.27})
     solids.push({...bounds(door.x,door.z,1.8,.28),bottom:2.45,y:0,h})
   }
-  if(level===blackwing) solids.push({...bounds(21,-2,10.4,8.4),bottom:-.54,y:0,h:.6})
+  if(level===blackwing) {
+    solids.push({...bounds(21,-2,10.4,8.4),bottom:-.54,y:0,h:.6})
+    solids.push({...bounds(74.5,7,5,3.2),bottom:3.65,y:0,h:3.82})
+  }
   else solids.push({...bounds(7,-3,10.7,8.7),bottom:3.54,y:0,h:3.95})
-  grid=Array.from({length:63*88},(_,i)=> {
-    const x=i%63-31,z=Math.floor(i/63)-38
+  width=level.east+32
+  grid=Array.from({length:width*(level.south+39)},(_,i)=> {
+    const x=i%width-31,z=Math.floor(i/width)-38
     const door=cabins.findIndex(c=>Math.abs(x-c.door.x)<1.28 && Math.abs(z-c.door.z)<.51)
     return {x,z,door,wall:blocked(x,z,.38,[door])}
   })
@@ -98,7 +132,7 @@ export function selectMission(id) {
 selectMission(1)
 
 export function blocked(x,z,r=.36,open=[]) {
-  return Math.abs(x)>31 || z < -38 || z > 49 ||
+  return x < -31 || x>level.east || z < -38 || z > level.south ||
     blocks.some(b=>!(b.kind==='door' && open.includes(b.door)) && x>b.left-r && x<b.right+r && z>b.near-r && z<b.far+r)
 }
 
@@ -128,7 +162,7 @@ export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact,open=[]) {
     }
   }
   if(!walk) limit=traceCover(covers,x,y,z,dx,dy,dz,limit,impact)
-  if (!walk && (impact || (level===blackwing && (y<0 || y+dy*limit<0)) || z>22 || z+dz*limit>22)) {
+  if (!walk && (impact || (level===blackwing && (x>69 || x+dx*limit>69 || y<0 || y+dy*limit<0)) || z>22 || z+dz*limit>22)) {
     const step=.5/Math.max(1,Math.hypot(dx,dy,dz))
     const below=t=>y+dy*t<ground(x+dx*t,z+dz*t)
     for(let i=0;i<limit;i+=step) {
@@ -151,7 +185,7 @@ export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact,open=[]) {
 function visible(a,y,b,by,open) {
   return trace(a.x,y,a.z,b.x-a.x,by-y,b.z-a.z,1,false,null,open)===1
 }
-const cell = (x,z) => (Math.round(z)+38)*63+Math.round(x)+31
+const cell = (x,z) => (Math.round(z)+38)*width+Math.round(x)+31
 // A shared grid allows guards to reach the last reported position around buildings.
 function nextStep(g,goal,open) {
   if (trace(g.x,0,g.z,goal.x-g.x,0,goal.z-g.z,1,true,null,open)===1) return goal
@@ -162,7 +196,7 @@ function nextStep(g,goal,open) {
     const n=queue[i]
     if (distance(grid[n],goal)<distance(grid[best],goal)) best=n
     if (distance(grid[best],goal)<.8) break
-    for (const j of [n-63,n+63,n-1,n+1]) {
+    for (const j of [n-width,n+width,n-1,n+1]) {
       if (via[j]!==-1 || grid[j].wall || Math.abs(grid[j].x-grid[n].x)>1) continue
       if (grid[j].door>=0 && !open.includes(grid[j].door)) continue
       via[j]=n
@@ -175,9 +209,13 @@ function nextStep(g,goal,open) {
 
 export function mission() {
   return {
-    player:{x:0,z:45,yaw:0,pitch:-.16,hp:100,crouch:false,prone:false,meds:0,grenades:0,auto:false,ammo:12,reserve:72,reload:0,cool:0},
+    story:true,
+    player:{...level.spawn,hp:100,crouch:false,prone:false,meds:0,grenades:0,reload:0,cool:0,
+      weapon:level===kestrel?'SR4':'V9',guns:level===kestrel?
+        {SR4:{ammo:12,reserve:24},V9:{ammo:10,reserve:20}}:
+        {V9:{ammo:10,reserve:20},K9:{ammo:30,reserve:30}}},
     guards:level.routes.map((route,i)=>({x:route[0][0],z:route[0][1],yaw:level===kestrel && i<6?(i%2?0:Math.PI/2):Math.atan2(route[1][0]-route[0][0],route[0][1]-route[1][1]),
-      hp:2,index:1,suspicion:0,search:0,fire:0,plan:0})),
+      hp:roleIndex(i)===2?4:2,index:1,suspicion:0,search:0,fire:0,plan:0})),
     cameras:cameras.map(c=>({...c,broken:false,suspicion:0})),
     open:[],looted:[],time:0,stage:0,alarm:0,alarms:0,shots:0,kills:0,hold:0,quiet:0
   }
@@ -187,8 +225,20 @@ export function restore(saved) {
   if(!saved) return fresh
   const copy=structuredClone(saved)
   // Checkpoints made before the camp expansion have six patrols and no inventory.
+  if(!copy.story) {
+    // Older saves already passed the new approach and stored one spare gun.
+    copy.stage=(copy.stage||0)+1
+    const p=copy.player
+    p.weapon=p.auto?'K9':'SR4'
+    p.guns={V9:{ammo:10,reserve:20},[p.weapon]:{ammo:p.ammo??12,reserve:p.reserve??24}}
+    if(p.other) p.guns[p.auto?'SR4':'K9']=p.other
+    delete p.other
+    delete p.auto
+    delete p.ammo
+    delete p.reserve
+  }
   return {...fresh,...copy,player:{...fresh.player,...copy.player,hp:100},
-    guards:fresh.guards.map((g,i)=>copy.guards[i]??g)}
+    guards:fresh.guards.map((g,i)=>copy.guards?.[i]??g)}
 }
 export function eye(p) { return ground(p.x,p.z)+(p.prone?.4:p.crouch?.94:1.65) }
 export function stance(p,name) {
@@ -198,12 +248,12 @@ export function stance(p,name) {
 }
 export function target(s) {
   const o=objectives[s.stage]
-  if(!s.stage && level.relay && distance(s.player,level.relay)<distance(s.player,o)) return level.relay
+  if(s.stage===1 && level.relay && distance(s.player,level.relay)<distance(s.player,o)) return level.relay
   return o
 }
 export function canUse(s) {
   const p=s.player,o=target(s)
-  return o && distance(p,o)<(s.stage===3?3.5:2.25) && visible(p,eye(p),o,ground(o.x,o.z)+1.2,s.open)
+  return o && distance(p,o)<(s.stage===4?3.5:2.25) && visible(p,eye(p),o,ground(o.x,o.z)+1.2,s.open)
 }
 export function interaction(s) {
   const p=s.player,o=target(s)
@@ -230,9 +280,14 @@ function interact(s,input,dt,signal) {
   const p=s.player
   if(use.id===undefined) {
     s.stage++
-    if(level===blackwing && s.stage===3) s.deadline=s.time+90
-    if(s.stage===1) (p.auto?p.other:p).reserve+=24
-    signal(s.stage===4?'win':'checkpoint')
+    if(level===blackwing && s.stage===4) s.deadline=s.time+90
+    if(s.stage===1) {
+      const found=level===kestrel?'K9':'M12'
+      p.guns[found]??={ammo:guns[found].size,reserve:0}
+      p.guns[found].reserve+=guns[found].size
+      p.meds++
+    }
+    signal(s.stage===5?'win':'checkpoint')
   } else if(!s.open.includes(use.id)) {
     s.open.push(use.id)
     signal('door')
@@ -240,20 +295,19 @@ function interact(s,input,dt,signal) {
     s.looted.push(use.id)
     p.meds++
     p.grenades++
-    const first=!p.other
-    if(first) {
-      p.other={ammo:30,reserve:60}
-      swap(p)
-    } else (p.auto?p:p.other).reserve+=60
-    signal('loot',first)
+    const found=Object.keys(guns).find(id=>!p.guns[id])
+    if(found) p.guns[found]={ammo:guns[found].size,reserve:0}
+    for(const [id,mag] of Object.entries(p.guns)) mag.reserve+=guns[id].size
+    signal('loot',found)
   }
 }
-export function swap(p) {
-  if(!p.other) return
-  const {ammo,reserve}=p
-  Object.assign(p,p.other)
-  p.other={ammo,reserve}
-  p.auto=!p.auto
+export function nextGun(p) {
+  const ids=Object.keys(p.guns)
+  return ids[(ids.indexOf(p.weapon)+1)%ids.length]
+}
+export function swap(p,id=nextGun(p)) {
+  if(!p.guns[id] || p.weapon===id) return
+  p.weapon=id
   p.reload=0
   p.cool=.24
   delete p.lastShot
@@ -265,8 +319,9 @@ export function heal(p) {
   return true
 }
 export function reload(p,signal) {
-  if (!p.reload && p.ammo<(p.auto?30:12) && p.reserve) {
-    p.reload=1.55
+  const mag=p.guns[p.weapon],gun=guns[p.weapon]
+  if (!p.reload && mag.ammo<gun.size && mag.reserve) {
+    p.reload=gun.reload
     signal('reload')
   }
 }
@@ -282,7 +337,7 @@ function alarm(s,signal) {
     signal('alarm')
   }
   if (s.alarm<7.5) {
-    for (const g of s.guards) if (g.hp && distance(g,s.player)<19) investigate(g,s.player,8)
+    for (const g of s.guards) if (g.hp && distance(g,s.player)<26) investigate(g,s.player,8)
   }
   s.alarm=8
 }
@@ -364,20 +419,30 @@ function grenade(s,dt,signal) {
 function shoot(s,signal,scope) {
   const p=s.player
   if (p.cool || p.reload) return
-  if (!p.ammo) return reload(p,signal)
-  p.ammo--
-  p.cool=p.auto?.095:.235
+  const mag=p.guns[p.weapon],gun=guns[p.weapon]
+  if (!mag.ammo) return reload(p,signal)
+  mag.ammo--
+  p.cool=gun.interval
   s.shots++
   const {pitch,yaw}=sight(p)
-  const y=eye(p), dx=Math.sin(yaw)*Math.cos(pitch), dz=-Math.cos(yaw)*Math.cos(pitch), dy=Math.sin(pitch)
-  const strength=(p.prone?.42:p.crouch?.68:1)*(scope?.74:1)*(p.auto?.7:1)
+  const strength=(p.prone?.42:p.crouch?.68:1)*(scope?.74:1)*gun.kick
   impulse(p,1.24*strength,.32*Math.sin(s.shots*2)*strength,-.24*strength)
   p.lastShot=s.time
-  signal(p.auto?'burst':'fire')
+  signal(gun.sound)
+  round(s,signal,yaw,pitch,gun)
+  if(p.weapon==='M12') {
+    for(let i=0;i<6;i++) {
+      const a=i*Math.PI/3+s.shots
+      round(s,signal,yaw+.041*Math.cos(a),pitch+.041*Math.sin(a),gun)
+    }
+  }
+}
+function round(s,signal,yaw,pitch,gun) {
+  const p=s.player,y=eye(p),dx=Math.sin(yaw)*Math.cos(pitch),dz=-Math.cos(yaw)*Math.cos(pitch),dy=Math.sin(pitch)
   const impact={dx,dy,dz}
-  let range=trace(p.x,y,p.z,dx,dy,dz,110,false,impact,s.open), target, height
+  let range=trace(p.x,y,p.z,dx,dy,dz,gun.range,false,impact,s.open),target,height
   for (const c of [...s.guards,...s.cameras]) {
-    if (c.hp===0 || c.broken || (c.broken===false && s.stage)) continue
+    if (c.hp===0 || c.broken || (c.broken===false && s.stage>=2)) continue
     const x=c.x-p.x,z=c.z-p.z, t=(x*dx+z*dz)/(dx*dx+dz*dz)
     const h=y+dy*t-ground(c.x,c.z)
     const radius=c.hp?(h>1.5?.225:h<.85?.25:.35):.44
@@ -406,7 +471,7 @@ function shoot(s,signal,scope) {
   for (const g of s.guards) {
     if(!g.hp) continue
     const nearby=Math.hypot(g.x-p.x-dx*range,g.z-p.z-dz*range)<6
-    if(nearby || distance(g,p)<(p.auto?37:14)) {
+    if(nearby || distance(g,p)<gun.noise) {
       investigate(g,p,7)
       g.suspicion=Math.max(g.suspicion,nearby?.68:.36)
     }
@@ -426,23 +491,27 @@ function patrol(s,g,i,dt,noise,signal) {
   if(g.strike && s.time-g.strike.time<.25) return
   const p=s.player,d=distance(g,p)
   const uphill=Math.max(0,ground(p.x,p.z)-ground(g.x,g.z))
-  const range=g.search?48:Math.max(6,(p.prone?11:p.crouch?18:29)-uphill*1.2)
-  const seen=detect(s,g,ground(g.x,g.z)+1.6,g.search?1.45:.93,range,dt,signal)
+  const scout=roleIndex(i)===1,heavy=roleIndex(i)===2
+  const range=g.search?(scout?72:52):Math.max(6,(p.prone?11:p.crouch?18:31)*(scout?1.55:1)-uphill*1.2)
+  const seen=detect(s,g,ground(g.x,g.z)+1.6,g.search?1.45:scout?1.18:.93,range,dt,signal)
   g.aim=seen?Math.atan2(eye(p)-ground(g.x,g.z)-1.46,d):0
   g.fire=Math.max(0,g.fire-dt)
   if (seen && g.suspicion>=1) {
     g.yaw=bearing(g,p)
     investigate(g,p,8)
     if (!g.fire) {
-      g.fire=1.34+(i%5)*.09
+      if(heavy) g.burst=!g.burst
+      g.fire=scout?2.15:heavy?(g.burst?.21:1.55):1.12+(i%5)*.065
       g.lastShot=s.time
       const side=Math.sin(bearing(p,g)-p.yaw)
       const force=d<10?1:.72
       impulse(p,-1.26*force,-side*force,side*1.8*force)
-      p.hp=Math.max(0,p.hp-(d<10?15:9))
+      p.hp=Math.max(0,p.hp-(scout?25:heavy?(d<15?14:8):d<10?17:11))
       s.quiet=0
       signal('damage',g)
-    } else if(d>4 && g.fire>.42) {
+    } else if(heavy && d>5) {
+      moveActor(g,Math.sin(g.yaw)*dt*2.4,-Math.cos(g.yaw)*dt*2.4,s.open)
+    } else if(!scout && d>4 && g.fire>.42) {
       // Sidestep between shots without moving through cover.
       const side=Math.sin(s.time*1.7+i)*dt*1.55
       moveActor(g,Math.cos(g.yaw)*side,Math.sin(g.yaw)*side,s.open)
@@ -453,7 +522,7 @@ function patrol(s,g,i,dt,noise,signal) {
     g.yaw=bearing(g,p)
     return
   }
-  if (noise>d && !s.alarm) investigate(g,p,4)
+  if (noise*(scout?1.7:1)>d && !s.alarm) investigate(g,p,4)
   g.search=Math.max(0,g.search-dt)
   if(!g.search && g.wait>0) {
     g.wait-=dt
@@ -476,7 +545,7 @@ function patrol(s,g,i,dt,noise,signal) {
     g.step=nextStep(g,goal,s.open)
     g.plan=.45
   }
-  const dir=bearing(g,g.step), move=dt*(g.search?3.05:1.1+(i%4)*.13)
+  const dir=bearing(g,g.step), move=dt*(g.search?(scout?3.8:3.05):1.1+(i%4)*.13)
   g.yaw+=clamp(angle(dir-g.yaw),-dt*4,dt*4)
   if (Math.abs(angle(dir-g.yaw))<.7) moveActor(g,Math.sin(dir)*move,-Math.cos(dir)*move,s.open)
 }
@@ -485,7 +554,7 @@ function moveActor(p,dx,dz,open) {
   if (!blocked(p.x,p.z+dz,.36,open)) p.z+=dz
 }
 export function tick(s,input,dt,signal) {
-  if (!s.player.hp || s.stage===4) return
+  if (!s.player.hp || s.stage===5) return
   s.time+=dt
   if(s.deadline && s.time>=s.deadline) {
     s.player.hp=0
@@ -494,14 +563,14 @@ export function tick(s,input,dt,signal) {
   s.quiet+=dt
   s.alarm=Math.max(0,s.alarm-dt)
   const p=s.player
-  if (s.quiet>7) p.hp=Math.min(100,p.hp+dt*5)
+  if (s.quiet>9 && p.hp<60) p.hp=Math.min(60,p.hp+dt*4)
   p.cool=Math.max(0,p.cool-dt)
   if (p.reload) {
     p.reload=Math.max(0,p.reload-dt)
     if (!p.reload) {
-      const n=Math.min((p.auto?30:12)-p.ammo,p.reserve)
-      p.ammo+=n
-      p.reserve-=n
+      const mag=p.guns[p.weapon],n=Math.min(guns[p.weapon].size-mag.ammo,mag.reserve)
+      mag.ammo+=n
+      mag.reserve-=n
     }
   }
   if(s.frag) grenade(s,dt,signal)
@@ -512,7 +581,7 @@ export function tick(s,input,dt,signal) {
   const sin=Math.sin(p.yaw), cos=Math.cos(p.yaw)
   moveActor(p,(cos*input.x+sin*input.z)*speed,(sin*input.x-cos*input.z)*speed,s.open)
   const noise=p.prone || p.crouch || input.scope?0:Math.hypot(input.x,input.z)*7
-  if (!s.stage) s.cameras.forEach((c,i)=>{
+  if (s.stage<2) s.cameras.forEach((c,i)=>{
     c.yaw=cameras[i].yaw+Math.sin(s.time*.74+i)*.86
     if (!c.broken) detect(s,c,3.6,.52,22,dt*1.35,signal)
   })

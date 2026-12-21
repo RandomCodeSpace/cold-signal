@@ -1,19 +1,28 @@
-import { target, level, blocks, cabins, objectives } from './mission.js'
+import { target, level, blocks, cabins, objectives, roleIndex } from './mission.js'
 
 // Both maps are north-up. Canvas units below are metres in the mission's XZ plane.
 export function drawMap(canvas,s,full=false) {
   const c=canvas.getContext('2d'),p=s.player
-  const scale=canvas.height/(full?96:52)
-  const x=full?0:p.x,z=full?5:p.z
-  c.setTransform(scale,0,0,scale,canvas.width/2-x*scale,canvas.height/2-z*scale)
+  const w=level.east+31,h=level.south+38
+  const scale=full?Math.min(canvas.height/(h+14),canvas.width/(w+14)):canvas.height/52
+  const unit=full?canvas.height/scale/(level.hangars.length?77:104):1
+  const x=full?(level.east-31)/2:p.x,z=full?(level.south-38)/2:p.z
+  c.setTransform(1,0,0,1,0,0)
   c.fillStyle='#0f202a'
-  c.fillRect(x-55,z-55,110,110)
+  c.fillRect(0,0,canvas.width,canvas.height)
+  c.setTransform(scale,0,0,scale,canvas.width/2-x*scale,canvas.height/2-z*scale)
   c.fillStyle='#1c3340'
-  c.fillRect(-31,-38,62,87)
+  c.fillRect(-31,-38,w,h)
   c.fillStyle='#829fac22'
-  for(let i=-40;i<=50;i+=10) {
-    c.fillRect(i,-45,.13,100)
-    c.fillRect(-42,i,84,.13)
+  for(let i=-40;i<=Math.max(w,h);i+=10) {
+    c.fillRect(i,-38,.13,h)
+    c.fillRect(-31,i,w,.13)
+  }
+  if(!level.hangars.length) {
+    c.fillStyle='#3f788a'
+    c.fillRect(-31,98,w,10)
+    c.fillStyle='#966e4d'
+    c.fillRect(-2.6,91.5,5.2,23)
   }
   if(level.hangars.length) {
     c.fillStyle='#101d29'
@@ -27,7 +36,8 @@ export function drawMap(canvas,s,full=false) {
   for(const b of blocks) {
     c.fillStyle=b.kind==='fence'?'#adc0bf':['wall','hangar','bunker','building'].includes(b.kind)?'#a3b5be':'#506672'
     if(b.kind==='door'||b.kind==='cache') continue
-    const w=Math.max(b.w,.65),d=Math.max(b.d,.65)
+    if(b.kind==='pine') c.fillStyle='#397467'
+    const w=Math.max(b.w,.88),d=Math.max(b.d,.88)
     c.fillRect(b.x-w/2,b.z-d/2,w,d)
   }
   for(const room of cabins) {
@@ -40,7 +50,7 @@ export function drawMap(canvas,s,full=false) {
     c.fillRect(room.x-1.7,room.z-.47,3.4,.94)
     c.fillRect(room.x-.47,room.z-1.7,.94,3.4)
   }
-  if(!s.stage) for(const a of s.cameras) if(!a.broken) {
+  if(s.stage<2) for(const a of s.cameras) if(!a.broken) {
     c.fillStyle='#ffab4338'
     c.beginPath()
     c.moveTo(a.x,a.z)
@@ -53,21 +63,22 @@ export function drawMap(canvas,s,full=false) {
     c.arc(x,z,r,0,Math.PI*2)
     c.fill()
   }
-  for(const g of s.guards) if(g.hp) {
-    c.strokeStyle='#ff7054'
+  const colors=['#ff6747','#ffe071','#db98ff']
+  for(const [i,g] of s.guards.entries()) if(g.hp) {
+    c.strokeStyle=colors[roleIndex(i)]
     c.lineWidth=.52
     c.beginPath()
     c.moveTo(g.x,g.z)
     c.lineTo(g.x+2.45*Math.sin(g.yaw),g.z-2.45*Math.cos(g.yaw))
     c.stroke()
-    dot(g.x,g.z,full?.84:1.24,'#ff6747')
+    dot(g.x,g.z,full?.78*unit:1.24,colors[roleIndex(i)])
   }
   function pin(o,i) {
     const ratio=full?1:Math.min(1,21/Math.hypot(o.x-x,o.z-z))
     const u=x+(o.x-x)*ratio,v=z+(o.z-z)*ratio
-    dot(u,v,full?2.2:1.85,i===s.stage?'#ffdb85':i<s.stage?'#518678':'#839ca6')
+    dot(u,v,full?2.2*unit:1.85,i===s.stage?'#ffdb85':i<s.stage?'#518678':'#839ca6')
     if(full) {
-      c.font='bold 3.4px monospace'
+      c.font='bold '+3.4*unit+'px monospace'
       c.textAlign='center'
       c.textBaseline='middle'
       c.fillStyle='#0b1a24'
@@ -76,10 +87,11 @@ export function drawMap(canvas,s,full=false) {
   }
   if(full) {
     objectives.forEach(pin)
-    if(level.relay) pin(level.relay,0)
+    if(level.relay) pin(level.relay,1)
   } else pin(target(s),s.stage)
   c.translate(p.x,p.z)
   c.rotate(p.yaw)
+  c.scale(unit,unit)
   c.fillStyle='#94dbff29'
   c.beginPath()
   c.moveTo(0,0)

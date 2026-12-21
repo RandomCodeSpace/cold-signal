@@ -1,4 +1,4 @@
-import { target, level, selectMission, mission, tick, reload, objectives, angle, bearing, distance, interaction, clamp, restore, stance, swap, heal, throwGrenade } from './mission.js'
+import { target, level, selectMission, mission, tick, reload, objectives, angle, bearing, distance, interaction, clamp, restore, stance, guns, nextGun, swap, heal, throwGrenade } from './mission.js'
 import { drawMap } from './map.js'
 import { createView } from './view.js'
 import { audio, play } from './audio.js'
@@ -63,8 +63,12 @@ function choose(id) {
   $('kestrel').setAttribute('aria-pressed',id===1)
   $('blackwing').setAttribute('aria-pressed',id===2)
   $('location').textContent=level.name
-  document.querySelector('#chart canvas').setAttribute('aria-label',level.name+' map')
-  for(const tag of document.querySelectorAll('.mission')) tag.textContent='Mission 0'+id+' / '+level.name
+  $('chapters').firstChild.textContent='0'+id+' / '+level.name
+  const chart=document.querySelector('#chart canvas')
+  chart.width=id===1?620:1344
+  $('chart').classList.toggle('wide',id===2)
+  chart.setAttribute('aria-label',level.name+' map')
+  for(const tag of document.querySelectorAll('.mission')) tag.textContent='Chapter 0'+id+' / '+level.name
   home()
 }
 function home() {
@@ -76,13 +80,20 @@ function home() {
     location.reload()
     return
   }
+  $('menu').inert=false
   $('menu').hidden=$('sound').hidden=false
   $('panel').hidden=true
-  $('deploy').firstChild.textContent=checkpoint?'Continue':'Deploy'
+  $('missions').hidden=true
+  $('chapters').hidden=false
+  $('chapters').setAttribute('aria-expanded','false')
+  $('deploy').firstChild.textContent=checkpoint || level.id===2?'Continue story':'Start story'
   $('new').hidden=!checkpoint
 }
 function panel(title,details,label,action,guide=false) {
+  $('menu').inert=true
+  $('panel').classList.remove('intro')
   $('panel').hidden=false
+  $('exit').onclick=home
   $('sound').hidden=guide
   $('panel').scrollTop=0
   document.querySelector('#panel h2').textContent=title
@@ -118,23 +129,32 @@ function pause() {
 }
 function result(won) {
   stop()
-  if(won) save(null)
+  if(won) {
+    save(null)
+    remember(level.id===1?2:1)
+  }
   const time=Math.floor(s.time/60)+':'+String(Math.floor(s.time%60)).padStart(2,'0')
   const rank=s.alarms?'Compromised':s.kills?'Undetected':'Ghost'
   const next=won && level.id===1
   const expired=s.deadline && s.time>=s.deadline
-  panel(won?'Extracted':expired?'Lockdown':'Mission failed',
+  const ending=next?'The file names six bombers at Blackwing. A message comes through on the stolen radio. "Freight truck seven. Get in before they seal it."':
+    'The last bomber turns back. On the radio, Mara holds the line open so you can hear the church bells in the valley. It is midnight. The village is still there.'
+  panel(next?'Flight plan':won?'Signal clear':expired?'Lockdown':'Chapter failed',
+    (won?'<p>'+ending+'</p>':'')+
     '<b>'+(won?rank:expired?'Extraction window closed':'Agent down')+'</b> &nbsp; / &nbsp; '+time+
-    '<p>'+s.stage+' of 4 objectives &nbsp; · &nbsp; '+s.alarms+' alarms &nbsp; · &nbsp; '+s.kills+' kills</p>',
-    next?'Mission 02 / Blackwing':won?'Play again':checkpoint?'Retry checkpoint':'Retry mission',
-    ()=>next?choose(2):start(checkpoint))
+    '<p>'+s.stage+' of 5 objectives &nbsp; · &nbsp; '+s.alarms+' alarms &nbsp; · &nbsp; '+s.kills+' kills</p>',
+    next?'Continue to Blackwing':won?'Back to title':checkpoint?'Retry checkpoint':'Retry chapter',
+    ()=>{if(won) {choose(next?2:1);if(next && !updatePending) briefing()} else start(checkpoint)})
+  if(next) $('exit').onclick=()=>choose(2)
+  else if(won) $('exit').hidden=true
 }
 function guide() {
-  const back=$('panel').hidden?home:$('resume').textContent==='Resume'?pause:()=>result(s.stage===4)
+  const back=$('panel').hidden?home:$('resume').textContent==='Resume'?pause:()=>result(s.stage===5)
   panel('Field guide',
     '<p>'+level.briefing+'</p>'+
-    '<p><b>Stay low.</b> Use the west fence gap. Crouch or go prone to move silently. Break sight behind solid cover until the search ends. Chain link offers no protection.</p>'+
-    '<p><b>Supplies.</b> Open a marked door and loot the case inside. The K9 fires faster and alerts more guards. Medkits restore 60 health. Step away from thrown grenades.</p>'+
+    '<p><b>Stay low.</b> Crouch or go prone to move silently. Break sight behind solid cover until the search ends. Chain link offers no protection.</p>'+
+    '<p><b>Supplies.</b> Open a marked door and loot the case inside. The V9 pistol is quiet. The SR4 rifle has a long scope. The K9 fires automatically and the M12 fires seven pellets per shell. Rest restores health up to 60. Medkits restore 60 more. Step away from thrown grenades.</p>'+
+    '<p><b>Enemies.</b> Scouts with bedrolls hear you farther away and aim long shots. Armoured guards close in and fire pairs. Aim for the head.</p>'+
     (touch?'<p>Tap the map to plan. Use the lying figure to crawl. Move with the left stick. Drag to look. Tap the sight to zoom, hold the bullet to fire and drag it to aim. Tap ammo to reload. Hold the action button to interact. Use the bottom buttons to switch weapons, heal or throw a grenade.</p>':
       '<p><b>WASD</b> move · <b>Mouse</b> look · <b>Left click</b> fire · <b>Right click</b> scope · <b>C</b> crouch · <b>Z</b> prone · <b>M</b> map · <b>F</b> swap · <b>H</b> medkit · <b>G</b> grenade · <b>R</b> reload · Hold <b>E</b> to interact · <b>Esc</b> pause</p>'),
     'Back',back,true)
@@ -142,12 +162,34 @@ function guide() {
 document.querySelectorAll('.guide').forEach(b=>b.onclick=guide)
 $('kestrel').onclick=()=>choose(1)
 $('blackwing').onclick=()=>choose(2)
-$('exit').onclick=home
+$('chapters').onclick=()=>{
+  $('chapters').hidden=true
+  $('chapters').setAttribute('aria-expanded','true')
+  $('missions').hidden=false
+}
 $('pause').onclick=pause
-$('deploy').onclick=()=>start(checkpoint)
-$('new').onclick=()=>panel('Restart','Replace the '+level.name+' checkpoint and start at the ridge?','Start over',()=>start(null),true)
+function remember(id) {
+  try { localStorage.setItem('cold-signal:chapter',id) } catch {}
+  const url=new URL(location.href)
+  if(url.searchParams.has('mission') && Number(url.searchParams.get('mission'))!==id) {
+    url.searchParams.delete('mission')
+    history.replaceState(null,'',url)
+  }
+}
+function briefing() {
+  panel(level.title,'<b>'+level.time+' / '+level.name.toUpperCase()+'</b><p>'+level.story+'</p>',
+    checkpoint?'Resume checkpoint':'Begin chapter',()=>start(checkpoint),true)
+  $('panel').classList.add('intro')
+  $('exit').hidden=false
+}
+$('deploy').onclick=()=>checkpoint?start(checkpoint):briefing()
+$('new').onclick=()=>panel('Restart','Replace the '+level.name+' checkpoint and start the chapter again?','Start over',()=>start(null),true)
 $('new').addEventListener('click',()=>{$('exit').hidden=false})
-choose(new URLSearchParams(location.search).get('mission')==='2'?2:1)
+let chapter=new URLSearchParams(location.search).get('mission')
+try {
+  chapter??=localStorage.getItem('cold-signal:chapter') || (!localStorage.getItem('cold-signal:checkpoint:1') && localStorage.getItem('cold-signal:checkpoint:2')?'2':'1')
+} catch {}
+choose(chapter==='2'?2:1)
 
 function lock() {
   if(!touch && !document.pointerLockElement) $('hud').requestPointerLock?.()?.catch(()=>{})
@@ -156,12 +198,16 @@ async function start(saved) {
   if(loading) return
   loading=true
   $('deploy').firstChild.textContent='Loading'
-  $('missions').inert=true
+  $('panel').hidden=true
+  $('menu').hidden=false
+  $('menu').inert=true
   try {
     audio(sound)
     s=restore(saved)
     view??=await createView(s)
     if(!saved && checkpoint) save(null)
+    remember(level.id)
+    if(!saved && level.id===1 && sound) play('departure')
     delete s.player.recoil
     delete s.player.lastShot
     hurt=hit=message=steps=0
@@ -170,7 +216,7 @@ async function start(saved) {
     console.error(error)
     home()
     $('status').textContent='Load failed. Check WebGL 2 and reconnect to retry.'
-  } finally { loading=false; $('missions').inert=false }
+  } finally { loading=false; $('menu').inert=false }
 }
 function resume() {
   $('panel').hidden=$('menu').hidden=$('sound').hidden=true
@@ -193,7 +239,7 @@ function signal(kind,data) {
   if(kind==='door') notify('Door open / Supplies inside')
   if(kind==='loot') {
     input.scope=false
-    notify((data?'K9 equipped':'K9 ammo')+' + medkit + grenade')
+    notify((data?data+' acquired / ':'')+'Ammo + medkit + grenade')
   }
   if(kind==='blast') view.impact({...data,dx:0,dy:0,dz:0,material:'metal'})
   if(kind==='hit' || kind==='down') {
@@ -209,7 +255,10 @@ function signal(kind,data) {
     const fresh=mission()
     snapshot.guards.forEach((g,i)=>{if(g.hp) snapshot.guards[i]=fresh.guards[i]})
     save(snapshot)
-    notify(level.messages[s.stage-1]+' / Checkpoint')
+    if(s.stage===1) {
+      notify(level.transmission+'  /  '+(level.id===1?'K9':'M12')+' acquired')
+      message=6
+    } else notify(level.messages[s.stage-1]+' / Checkpoint')
   }
   if(kind==='win') result(true)
   if(kind==='dead') input.scope=false
@@ -218,10 +267,10 @@ function signal(kind,data) {
 function toggle(name) {
   if(name==='scope') input.scope=!input.scope
   if(name==='crouch'||name==='prone') stance(s.player,name)
-  if(name==='swap' && s.player.other) {
+  if(name==='swap') {
     swap(s.player)
     input.scope=false
-    notify(s.player.auto?'K9 / Automatic':'SR4 / Suppressed')
+    notify(s.player.weapon+' / '+guns[s.player.weapon].name)
   }
   if(name==='heal') {
     if(heal(s.player)) {play('heal');notify('Medkit used')}
@@ -239,7 +288,7 @@ function gameDelta(dx,dy) {
 }
 function aim(dx,dy,mouse=false) {
   const [x,y]=gameDelta(dx,dy)
-  const rate=(input.scope?.28:1)*(mouse?.0023:3/Math.max(440,innerWidth,innerHeight))
+  const rate=(input.scope?guns[s.player.weapon].zoom:1)*(mouse?.0023:3/Math.max(440,innerWidth,innerHeight))
   s.player.yaw=angle(s.player.yaw+x*rate)
   s.player.pitch=clamp(s.player.pitch-y*rate,-1.25,1.24)
 }
@@ -343,29 +392,28 @@ function updateHUD(p,marker,dt) {
     drawMap($('mini'),s)
     nextMap=s.time+.12
   }
-  $('stage').textContent='0'+(s.stage+1)+' / 04'
+  $('stage').textContent='0'+(s.stage+1)+' / 05'
   $('task').textContent=o.name+(s.deadline?'  '+Math.max(0,Math.ceil(s.deadline-s.time))+'s':'')
   const heading=(Math.round(p.yaw*180/Math.PI)+360)%360
   $('compass').textContent=['N','NE','E','SE','S','SW','W','NW','N'][Math.round(heading/45)]+'  '+String(heading).padStart(3,'0')+'°'
   $('optic').hidden=!input.scope
+  $('optic').classList.toggle('reflex',p.weapon!=='SR4')
   $('scope').classList.toggle('active',input.scope)
   $('crouch').classList.toggle('active',p.crouch)
   $('prone').classList.toggle('active',p.prone)
-  $('belt').hidden=!p.other
-  if(p.other) {
-    $('swap').lastChild.textContent=p.auto?'SR4':'K9'
-    $('heal').lastChild.textContent=p.meds
-    $('frag').lastChild.textContent=p.grenades
-    $('heal').disabled=!p.meds
-    $('frag').disabled=!p.grenades || !!s.frag
-  }
+  const mag=p.guns[p.weapon]
+  $('swap').lastChild.textContent=nextGun(p)
+  $('heal').lastChild.textContent=p.meds
+  $('frag').lastChild.textContent=p.grenades
+  $('heal').disabled=!p.meds
+  $('frag').disabled=!p.grenades || !!s.frag
   $('health').children[1].textContent=Math.ceil(p.hp)
   $('health').lastChild.textContent=p.prone?'Prone':p.crouch?'Low':''
   $('health').style.setProperty('--hp',p.hp+'%')
-  $('ammo').firstChild.textContent=touch?(p.auto?'K9':'SR4'):(p.auto?'K9 / AUTO':'SR4 / SUPPRESSED')
-  $('ammo').children[1].textContent=p.reload?'•••':String(p.ammo).padStart(2,'0')
-  $('ammo').lastChild.textContent='/ '+p.reserve
-  const threats=s.guards.filter(g=>g.hp).concat(s.stage?[]:s.cameras.filter(c=>!c.broken))
+  $('ammo').firstChild.textContent=touch?p.weapon:p.weapon+' / '+guns[p.weapon].name
+  $('ammo').children[1].textContent=p.reload?'•••':String(mag.ammo).padStart(2,'0')
+  $('ammo').lastChild.textContent='/ '+mag.reserve
+  const threats=s.guards.filter(g=>g.hp).concat(s.stage>=2?[]:s.cameras.filter(c=>!c.broken))
   const suspicion=Math.max(0,...threats.map(g=>g.suspicion))
   $('warning').classList.toggle('danger',s.alarm>0)
   $('warning').textContent=s.alarm>7?'Alarm':s.alarm?'Searching  '+Math.ceil(s.alarm)+'s':
@@ -377,7 +425,7 @@ function updateHUD(p,marker,dt) {
   $('shade').style.setProperty('--blood','rgba(210,30,0,'+Math.max(hurt,p.hp<30?.29:0)+')')
   $('bearing').style.display=hurt>0?'block':'none'
   if(hurt>0) $('bearing').style.transform='translate(-50%,-50%) rotate('+(bearing(p,attacker)-p.yaw)+'rad)'
-  if(message<=0) $('notice').textContent=p.reload?'Reloading':!p.reserve&&!p.ammo?'Out of ammo':''
+  if(message<=0) $('notice').textContent=p.reload?'Reloading':!mag.reserve&&!mag.ammo?'Out of ammo':''
 }
 function frame(now) {
   if(!active) return

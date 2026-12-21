@@ -17,7 +17,7 @@ test('an uninterrupted hold at each terminal is required, then extraction ends t
     advance(s,16,{use:true},k=>events.push(k))
     assert.equal(s.stage,i+1)
   }
-  assert.deepEqual(events,['checkpoint','checkpoint','checkpoint','win'])
+  assert.deepEqual(events,['checkpoint','checkpoint','checkpoint','checkpoint','win'])
   const time=s.time
   advance(s,60)
   assert.equal(s.time,time)
@@ -37,20 +37,21 @@ test('the west gap allows entry and the fence stops movement but passes shots',(
   assert.ok(trace(-10,1,15,0,0,-1,5)<5)
 })
 
-test('the opening sightline permits a headshot and a reload transfers only missing rounds',()=>{
+test('the ridge sightline permits a headshot and a reload transfers only missing rounds',()=>{
   const s=mission(),p=s.player,g=s.guards[0]
+  Object.assign(p,{x:0,z:45})
   p.yaw=bearing(p,g)
   p.pitch=Math.atan2(ground(g.x,g.z)+1.65-eye(p),distance(p,g))
   advance(s,1,{fire:true})
   assert.equal(g.hp,0)
   assert.equal(s.kills,1)
-  assert.equal(p.ammo,11)
+  assert.equal(p.guns.SR4.ammo,11)
   advance(s,1,{fire:true})
   assert.equal(s.shots,1)
   reload(p,()=>{})
   advance(s,48)
-  assert.equal(p.ammo,12)
-  assert.equal(p.reserve,71)
+  assert.equal(p.guns.SR4.ammo,12)
+  assert.equal(p.guns.SR4.reserve,23)
 })
 
 test('guards hear footsteps behind them but ignore crouched movement',()=>{
@@ -106,10 +107,10 @@ test('side hits deflect aim away from the shooter and recovery restores it',()=>
     const s=mission(),p=s.player
     s.cameras=[]
     s.guards.length=1
-    Object.assign(p,{x:0,z:15})
+    Object.assign(p,{x:0,z:15,yaw:0})
     Object.assign(s.guards[0],{x:side*4,z:15,yaw:-side*Math.PI/2,suspicion:1})
     advance(s,20)
-    assert.equal(p.hp,85)
+    assert.equal(p.hp,83)
     assert.ok(sight(p).yaw*side<0)
     assert.ok(sight(p).roll*side>0)
     s.guards=[]
@@ -148,7 +149,8 @@ test('a scoped shot clears the edge of the ridge rock but not its center',()=>{
 
 test('a wounded guard returns fire at a visible shooter on the ridge',()=>{
   const s=mission(),p=s.player,g=s.guards[0]
-  assert.equal(s.guards.length,16)
+  assert.equal(s.guards.length,22)
+  Object.assign(p,{x:0,z:45})
   s.guards.length=1
   s.cameras=[]
   p.yaw=bearing(p,g)
@@ -203,19 +205,24 @@ test('each supply door blocks movement and shots until opened, then its case can
     assert.equal(interaction(s),null)
     assert.equal(p.meds,id+1)
     assert.equal(p.grenades,id+1)
-    assert.equal(p.reserve,60*(id+1))
+    assert.equal(p.guns.K9.reserve,30*(id+1))
   }
   const saved=restore(JSON.parse(JSON.stringify(s)))
   assert.deepEqual(saved.looted,s.looted)
   assert.deepEqual(saved.open,s.open)
-  assert.deepEqual(saved.player.other,{ammo:12,reserve:72})
-  assert.equal(p.auto,true)
+  assert.deepEqual(saved.player.guns,p.guns)
+  assert.deepEqual(saved.player.guns.SR4,{ammo:12,reserve:72})
+  swap(p,'K9')
+  advance(s,8)
   advance(s,10,{fire:true})
-  assert.equal(p.ammo,26)
+  assert.equal(p.guns.K9.ammo,26)
   swap(p)
-  assert.equal(p.ammo,12)
+  assert.equal(p.weapon,'M12')
   swap(p)
-  assert.equal(p.ammo,26)
+  assert.equal(p.weapon,'SR4')
+  assert.equal(p.guns.SR4.ammo,12)
+  swap(p,'K9')
+  assert.equal(p.guns.K9.ammo,26)
   assert.equal(heal(p),false)
   p.hp=61
   assert.equal(heal(p),true)
@@ -252,10 +259,54 @@ test('a six-guard checkpoint retains progress and adds the new patrols and inven
   s.guards[0].hp=0
   const saved={player:{ammo:7},stage:2,guards:s.guards.slice(0,6)}
   const next=restore(saved)
-  assert.equal(next.guards.length,16)
+  assert.equal(next.guards.length,22)
   assert.equal(next.guards[0].hp,0)
-  assert.equal(next.stage,2)
-  assert.equal(next.player.ammo,7)
+  assert.equal(next.stage,3)
+  assert.equal(next.player.guns.SR4.ammo,7)
   assert.equal(next.player.meds,0)
   assert.deepEqual(next.open,[])
+})
+
+test('a shotgun shell fires a spread and a weapon change cancels its reload',()=>{
+  const s=mission(),p=s.player
+  s.guards=[]
+  s.cameras=[]
+  p.guns.M12={ammo:6,reserve:2}
+  swap(p,'M12')
+  p.pitch=-.6
+  advance(s,8)
+  const hits=[]
+  advance(s,1,{fire:true},(kind,impact)=>{if(kind==='impact') hits.push(impact)})
+  assert.equal(hits.length,7)
+  assert.ok(new Set(hits.map(h=>h.dx)).size>3)
+  assert.equal(s.shots,1)
+  reload(p,()=>{})
+  advance(s,20)
+  swap(p,'V9')
+  advance(s,60)
+  assert.deepEqual(p.guns.M12,{ammo:5,reserve:2})
+  assert.deepEqual(p.guns.V9,{ammo:10,reserve:20})
+  swap(p,'M12')
+  reload(p,()=>{})
+  advance(s,68)
+  assert.deepEqual(p.guns.M12,{ammo:6,reserve:1})
+})
+
+test('scouts hear more distant footsteps and heavy guards fire twice per burst',()=>{
+  for(const i of [0,1,2]) {
+    const s=mission(),g=s.guards[i],p=s.player
+    for(const other of s.guards) if(other!==g) other.hp=0
+    s.cameras=[]
+    Object.assign(g,{x:-6,z:15,yaw:Math.PI/2,wait:2})
+    Object.assign(p,{x:-16,z:15,yaw:0})
+    advance(s,1,{x:1})
+    assert.equal(g.search>0,i===1)
+    assert.equal(g.hp,i===2?4:2)
+    Object.assign(p,{x:-2,z:15})
+    g.suspicion=1
+    const shots=[]
+    advance(s,44,{},kind=>{if(kind==='damage') shots.push(s.time)})
+    assert.equal(shots.length,i===2?2:1)
+    if(i===1) assert.equal(p.hp,75)
+  }
 })

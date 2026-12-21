@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Cold Signal",
   "short_name": "Cold Signal",
-  "description": "Infiltrate the Kestrel Pass communications station in a single-player tactical shooter.",
+  "description": "Follow a pilot's last transmission through Kestrel Pass and Blackwing Airbase in a two-chapter stealth shooter.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

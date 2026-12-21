@@ -1,7 +1,8 @@
 import * as T from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { batch, group, glow, scenery } from './scenery.js'
-import { level, target, ground, eye, objectives, clamp, sight, cabins } from './mission.js'
+import { level, target, ground, eye, objectives, clamp, sight, cabins, guns } from './mission.js'
 
 import { soldier, guardKit } from './guard.js'
 
@@ -76,6 +77,55 @@ function compactGun(parent) {
   return root
 }
 
+function sidearm(parent,shotgun=false) {
+  const root=group(parent),b=batch(root)
+  const steel=0x51585a,black=0x131921,glove=0x252729
+  const z=shotgun?-.235:-.42
+  b.box(black,0,-.082,z,.066,.156,.097)
+  const slide=new RoundedBoxGeometry(.073,.076,.251,2,.009)
+  b.shape(slide,steel,0,.008,z-.08,1,1,1)
+  b.box(black,0,.006,z+.045,.052,.053,.004)
+  b.box(0x30332e,0,.006,z+.047,.045,.044,.002)
+  b.beam(steel,0,.006,z+.047,0,.006,z+.05,.009)
+  for(let i=0;i<8;i++) b.box(black,0,.014,z+.027-i*.009,.075,.051,.005)
+  for(const side of [-1,1]) {
+    b.box(black,.019*side,.053,z+.035,.018,.021,.024)
+    b.box(0xffebbd,.019*side,.057,z+.048,.008,.008,.002)
+  }
+  if(shotgun) {
+    b.box(0x754230,0,-.048,-.165,.077,.097,.26)
+    b.beam(black,0,.014,-.396,0,.014,-.966,.029)
+    b.beam(steel,0,-.043,-.386,0,-.043,-.927,.022)
+    for(let i=0;i<15;i++) b.beam(i%2?black:steel,0,-.042,-.46-i*.016,0,-.042,-.476-i*.016,.046)
+    for(let i=0;i<5;i++) {
+      const a=-.246-i*.034
+      b.beam(0xa22e19,-.05,-.023,a,-.05,.03,a,.015)
+      b.beam(0xe5a744,-.05,.023,a,-.05,.036,a,.015)
+    }
+    b.box(black,0,.051,-.925,.013,.032,.026)
+    b.box(0xff4d27,0,.067,-.925,.009,.007,.014)
+  } else {
+    b.box(black,0,-.04,z-.086,.055,.034,.21)
+    b.box(black,0,.044,z-.108,.048,.005,.069)
+    b.box(0x70624e,0,.048,z-.108,.032,.006,.065)
+    b.box(black,0,.046,z+.018,.067,.008,.018)
+    b.box(black,-.034,-.023,z+.011,.016,.028,.056)
+    for(let i=0;i<6;i++) b.box(steel,-.043,-.023,z+.029-i*.007,.003,.025,.003)
+    b.beam(black,0,.012,z-.18,0,.012,z-.367,.027)
+    b.box(0xff5229,0,.056,z-.17,.011,.018,.013)
+  }
+  const grip=shotgun?-.57:z
+  b.beam(0x405264,-.23,-.24,-.08,-.069,-.114,grip,.065)
+  b.beam(glove,-.08,-.115,grip+.04,-.037,-.089,grip-.05,.061)
+  for(let i=0;i<4;i++) b.beam(glove,-.058,-.09,grip-.065+.025*i,-.036,-.04,grip-.065+.025*i,.016)
+  b.beam(0x364455,.16,-.24,-.07,.048,-.114,z,.077)
+  b.stone(glove,.021,-.104,z,.067,.064,.091)
+  b.beam(glove,-.046,-.084,z+.06,.047,-.094,z+.017,.03)
+  b.beam(0x3d4241,-.041,-.081,z+.067,.012,-.063,z-.009,.017)
+  b.finish()
+  return root
+}
+
 export async function createView(state) {
   const renderer=new T.WebGLRenderer({antialias:true,alpha:false})
   renderer.shadowMap.enabled=true
@@ -109,7 +159,7 @@ export async function createView(state) {
   })
   const gun=group(fore)
   gun.add(model.scene)
-  const automatic=compactGun(gun)
+  const weapons={SR4:model.scene,K9:compactGun(gun),V9:sidearm(gun),M12:sidearm(gun,true)}
   const grenade=group(scene),shell=batch(grenade)
   shell.stone(0x475b33,0,0,0,.105,.13,.105)
   shell.box(0x1c2527,0,.12,0,.11,.065,.082)
@@ -125,7 +175,7 @@ export async function createView(state) {
     b.finish().castShadow=false
     return {body,lamp:glow(body,0,0,-.56,0xff290d,1.12)}
   })
-  const exit=objectives[3]
+  const exit=objectives.at(-1)
   const smoke=Array.from({length:9},()=>glow(scene,exit.x,1,exit.z,0x37efa8,3))
   const chips=debris(scene)
   const flash=glow(gun,0,0,-1.04,0xffb568,.22)
@@ -158,7 +208,7 @@ export async function createView(state) {
     camera.position.set(p.x,eye(p)-drop,p.z)
     camera.rotation.set(aim.pitch-.22*fall,-aim.yaw,aim.roll-.77*fall,'YXZ')
     const fov=clamp(95/camera.aspect,53,69)
-    camera.fov=input.scope?fov*.27:fov
+    camera.fov=input.scope?fov*guns[p.weapon].zoom:fov
     camera.updateProjectionMatrix()
     world.rooms.forEach(({shutter,stock},id)=>{
       const open=s.open.includes(id),x=cabins[id].door.x
@@ -180,9 +230,10 @@ export async function createView(state) {
     }
     world.sky.position.copy(camera.position)
     world.sky.position.y+=5
-    if(world.runway) world.runway.visible=s.stage===0
-    if (world.dish && s.stage<3) world.dish.rotation.y=Math.PI+.76*Math.cos(t*.36)
-    world.lights.forEach(l=>l.visible=s.stage<(world.runway?1:3) && t%1.6<1)
+    world.aircraft?.(t)
+    if(world.runway) world.runway.visible=s.stage<2
+    if (world.dish && s.stage<4) world.dish.rotation.y=Math.PI+.76*Math.cos(t*.36)
+    world.lights.forEach(l=>l.visible=s.stage<(world.runway?2:4) && t%1.6<1)
     smoke.forEach((m,i)=>{
       const f=(t*.42+i/9)%1
       m.position.set(exit.x+f*2, .2+f*5,exit.z+Math.sin(i+t)*.45)
@@ -191,7 +242,7 @@ export async function createView(state) {
     cameras.forEach(({body,lamp},i)=>{
       const c=s.cameras[i]
       body.position.set(c.x,3.6,c.z)
-      lamp.visible=!s.stage&&!c.broken
+      lamp.visible=s.stage<2&&!c.broken
       body.rotation.set(lamp.visible?-.24:-1.1,-c.yaw,0,'YXZ')
     })
     guards.forEach((animate,i)=>{
@@ -208,7 +259,7 @@ export async function createView(state) {
       }
       // Keep flakes outside the near plane and out of the covered rooms.
       const x=flakes[i],z=flakes[i+2]
-      if((x-p.x)**2+(z-p.z)**2<1 || ground(x,z)<-2.9 ||
+      if((x-p.x)**2+(z-p.z)**2<1 || ground(x,z)<-2.9 || (world.runway && x>=72 && x<80 && Math.abs(z-7)<1.7) ||
         level.hangars.some(([hx,hz])=>Math.abs(hx-x)<8 && Math.abs(hz-z)<8) ||
         cabins.some(c=>Math.abs(x-c.x)<c.w/2 && Math.abs(z-c.z)<c.d/2)) {
         flakes[i+1]=eye(p)+17
@@ -219,14 +270,17 @@ export async function createView(state) {
     renderer.clear()
     renderer.render(scene,camera)
     if(!input.scope) {
-      automatic.visible=p.auto
-      model.scene.visible=!p.auto
-      flash.position.z=p.auto?-.76:-1.04
-      const reload=Math.sin(p.reload/1.55*Math.PI)
+      for(const id in weapons) weapons[id].visible=id===p.weapon
+      flash.position.z={SR4:-1.04,K9:-.76,V9:-.79,M12:-.97}[p.weapon]
+      const reload=Math.sin(p.reload/guns[p.weapon].reload*Math.PI)
       const age=t-(p.lastShot??-1)
       const kick=age<.235 ? 32*age*Math.exp(1-32*age) : 0
       gun.position.set(Math.sin(walk)*.009*pace,Math.sin(t*1.74)*.002+Math.cos(2*walk)*.005*pace-.08*reload-.46*fall,kick*.05)
-      gun.rotation.set(kick*.052-reload*.36-aim.pitch*.06,reload*.26,-reload*.55-aim.roll*.7+(p.prone?.115:0))
+      if(p.weapon==='V9') {
+        gun.position.y+=.041
+        gun.position.x+=.021
+      }
+      gun.rotation.set(kick*.052-reload*.36-aim.pitch*.06,reload*.26,-reload*.55-aim.roll*.7+(p.prone?.115:0)+(p.weapon==='V9'?.11:0))
       flash.visible=age<.055
       casing.visible=age<.21
       if(casing.visible) {

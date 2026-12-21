@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { ground, trace, clamp } from './mission.js'
+import { ground, trace, clamp, roleIndex } from './mission.js'
 
 const yAxis=new T.Vector3(0,1,0)
 const joints=['hip','chest','head','arms','thigh','shin','foot']
@@ -157,7 +157,7 @@ function stride(leg,vertical,forward,across,lift) {
 }
 
 export function soldier(scene,kits,i,glow) {
-  const kit=kits[i%5===1?1:i%5===2?2:0]
+  const kit=kits[roleIndex(i)]
   const body=new T.SkinnedMesh(kit.near,kit.material)
   const {chest,head,arms,legs}=rig(body)
   const flash=glow(arms,.092,.036,kit.muzzle+.011,0xffbb55,1.7)

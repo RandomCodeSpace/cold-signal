@@ -16,13 +16,16 @@ test('the three kits share vertex data and keep all joints in the distance mesh'
     assert.equal(far.index,near.index)
     assert.ok(far.drawRange.count<near.drawRange.count/2)
     for(const geometry of [near,far]) {
-      const bones=new Set()
+      const bones=new Set(),blends=new Set()
       const {skinIndex,skinWeight}=geometry.attributes
       for(const index of geometry.index.array.subarray(0,geometry.drawRange.count)) {
         bones.add(skinIndex.getX(index))
-        assert.equal(skinWeight.getX(index),1)
+        const joint=skinIndex.getX(index),parent=skinIndex.getY(index)
+        assert.ok(Math.abs(skinWeight.getX(index)+skinWeight.getY(index)-1)<1e-6)
+        if(skinWeight.getY(index)>0) blends.add(joint+'-'+parent)
       }
       assert.deepEqual(bones,new Set([0,1,2,3,4,5,6,7,8,9]))
+      assert.deepEqual(blends,new Set(['3-1','4-0','7-0','5-4','8-7']))
     }
   }
 })

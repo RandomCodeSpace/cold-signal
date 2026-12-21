@@ -1,7 +1,6 @@
 import * as T from 'three'
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { batch, group, glow, scenery } from './scenery.js'
+import { batch, group, glow, scenery, project } from './scenery.js'
 import { level, target, ground, eye, objectives, clamp, sight, cabins, guns } from './mission.js'
 
 import { soldier, guardKit } from './guard.js'
@@ -51,81 +50,6 @@ function debris(scene) {
   return {impact,animate}
 }
 
-function compactGun(parent) {
-  const root=group(parent),b=batch(root)
-  const steel=0x414b52,black=0x101820,trim=0xbe8135
-  b.box(black,0,-.017,-.24,.084,.123,.34)
-  b.box(steel,0,.024,-.36,.086,.072,.44)
-  b.box(black,0,-.017,-.49,.08,.066,.22)
-  b.beam(steel,0,.01,-.53,0,.01,-.72,.019)
-  b.beam(black,0,.01,-.68,0,.01,-.75,.027)
-  b.box(steel,0,-.14,-.38,.048,.22,.081)
-  for(let i=0;i<26;i++) b.box(black,0,.067,-.126-i*.017,.065,.012,.01)
-  for(const side of [-1,1]) {
-    for(let i=0;i<7;i++) b.box(black,.043*side,.028,-.4-i*.026,.006,.031,.018)
-    b.box(black,.038*side,.117,-.34,.012,.097,.049)
-    b.box(trim,.04*side,.015,-.218,.012,.06,.012)
-    b.box(steel,.019*side,.092,-.566,.009,.056,.012)
-  }
-  b.box(black,0,.166,-.34,.088,.015,.049)
-  b.box(0xff532e,0,.091,-.565,.006,.037,.009)
-  b.beam(0x414e58,-.24,-.25,-.18,-.073,-.081,-.477,.071)
-  b.beam(black,-.09,-.1,-.445,-.072,-.072,-.486,.065)
-  b.stone(black,-.041,-.055,-.5,.066,.056,.088)
-  for(let i=0;i<4;i++) b.beam(0x283039,-.067,-.05,-.466-i*.024,-.051,.006,-.466-i*.024,.016)
-  b.finish()
-  return root
-}
-
-function sidearm(parent,shotgun=false) {
-  const root=group(parent),b=batch(root)
-  const steel=0x51585a,black=0x131921,glove=0x252729
-  const z=shotgun?-.235:-.42
-  b.box(black,0,-.082,z,.066,.156,.097)
-  const slide=new RoundedBoxGeometry(.073,.076,.251,2,.009)
-  b.shape(slide,steel,0,.008,z-.08,1,1,1)
-  b.box(black,0,.006,z+.045,.052,.053,.004)
-  b.box(0x30332e,0,.006,z+.047,.045,.044,.002)
-  b.beam(steel,0,.006,z+.047,0,.006,z+.05,.009)
-  for(let i=0;i<8;i++) b.box(black,0,.014,z+.027-i*.009,.075,.051,.005)
-  for(const side of [-1,1]) {
-    b.box(black,.019*side,.053,z+.035,.018,.021,.024)
-    b.box(0xffebbd,.019*side,.057,z+.048,.008,.008,.002)
-  }
-  if(shotgun) {
-    b.box(0x754230,0,-.048,-.165,.077,.097,.26)
-    b.beam(black,0,.014,-.396,0,.014,-.966,.029)
-    b.beam(steel,0,-.043,-.386,0,-.043,-.927,.022)
-    for(let i=0;i<15;i++) b.beam(i%2?black:steel,0,-.042,-.46-i*.016,0,-.042,-.476-i*.016,.046)
-    for(let i=0;i<5;i++) {
-      const a=-.246-i*.034
-      b.beam(0xa22e19,-.05,-.023,a,-.05,.03,a,.015)
-      b.beam(0xe5a744,-.05,.023,a,-.05,.036,a,.015)
-    }
-    b.box(black,0,.051,-.925,.013,.032,.026)
-    b.box(0xff4d27,0,.067,-.925,.009,.007,.014)
-  } else {
-    b.box(black,0,-.04,z-.086,.055,.034,.21)
-    b.box(black,0,.044,z-.108,.048,.005,.069)
-    b.box(0x70624e,0,.048,z-.108,.032,.006,.065)
-    b.box(black,0,.046,z+.018,.067,.008,.018)
-    b.box(black,-.034,-.023,z+.011,.016,.028,.056)
-    for(let i=0;i<6;i++) b.box(steel,-.043,-.023,z+.029-i*.007,.003,.025,.003)
-    b.beam(black,0,.012,z-.18,0,.012,z-.367,.027)
-    b.box(0xff5229,0,.056,z-.17,.011,.018,.013)
-  }
-  const grip=shotgun?-.57:z
-  b.beam(0x405264,-.23,-.24,-.08,-.069,-.114,grip,.065)
-  b.beam(glove,-.08,-.115,grip+.04,-.037,-.089,grip-.05,.061)
-  for(let i=0;i<4;i++) b.beam(glove,-.058,-.09,grip-.065+.025*i,-.036,-.04,grip-.065+.025*i,.016)
-  b.beam(0x364455,.16,-.24,-.07,.048,-.114,z,.077)
-  b.stone(glove,.021,-.104,z,.067,.064,.091)
-  b.beam(glove,-.046,-.084,z+.06,.047,-.094,z+.017,.03)
-  b.beam(0x3d4241,-.041,-.081,z+.067,.012,-.063,z-.009,.017)
-  b.finish()
-  return root
-}
-
 export async function createView(state) {
   const renderer=new T.WebGLRenderer({antialias:true,alpha:false})
   renderer.shadowMap.enabled=true
@@ -138,9 +62,10 @@ export async function createView(state) {
   const light=new T.DirectionalLight(0xfff4de,2.6)
   light.position.set(-2,4,-2)
   fore.add(light,new T.HemisphereLight(0xe7f4ff,0xa7c5e0,1.7))
-  const [world,model,cloth,guardModel]=await Promise.all([
+  const [world,model,cloth,guardModel,loadout]=await Promise.all([
     scenery(scene),new GLTFLoader().loadAsync('./assets/rifle.glb'),
-    new T.TextureLoader().loadAsync('./assets/ripstop.webp'),new GLTFLoader().loadAsync('./assets/guard.glb')
+    new T.TextureLoader().loadAsync('./assets/ripstop.webp'),new GLTFLoader().loadAsync('./assets/guard.glb'),
+    new GLTFLoader().loadAsync('./assets/loadout.glb')
   ])
   cloth.colorSpace=T.SRGBColorSpace
   cloth.wrapS=cloth.wrapT=T.MirroredRepeatWrapping
@@ -157,9 +82,16 @@ export async function createView(state) {
     part.material.map=cloth
     part.material.color.multiplyScalar(4)
   })
+  for(const part of loadout.scene.children) {
+    project(part.geometry,.35)
+    part.material.map=world.wear
+    part.material.color.setScalar(1.89)
+    part.material.roughness=.64
+  }
   const gun=group(fore)
-  gun.add(model.scene)
-  const weapons={SR4:model.scene,K9:compactGun(gun),V9:sidearm(gun),M12:sidearm(gun,true)}
+  gun.add(model.scene,loadout.scene)
+  const {K9,V9,M12,Support,Slide,Pump}=Object.fromEntries(loadout.scene.children.map(part=>[part.name,part]))
+  const weapons={SR4:model.scene,K9,V9,M12}
   const grenade=group(scene),shell=batch(grenade)
   shell.stone(0x475b33,0,0,0,.105,.13,.105)
   shell.box(0x1c2527,0,.12,0,.11,.065,.082)
@@ -274,6 +206,12 @@ export async function createView(state) {
       flash.position.z={SR4:-1.04,K9:-.76,V9:-.79,M12:-.97}[p.weapon]
       const reload=Math.sin(p.reload/guns[p.weapon].reload*Math.PI)
       const age=t-(p.lastShot??-1)
+      Slide.visible=V9.visible
+      Slide.position.z=.038*Math.sin(Math.min(1,age/.12)*Math.PI)
+      Pump.visible=M12.visible
+      Pump.position.z=.105*Math.sin(clamp((age-.18)/.4,0,1)*Math.PI)
+      Support.visible=M12.visible || K9.visible
+      Support.position.set(0,M12.visible?-.04:0,M12.visible?Pump.position.z:0)
       const kick=age<.235 ? 32*age*Math.exp(1-32*age) : 0
       gun.position.set(Math.sin(walk)*.009*pace,Math.sin(t*1.74)*.002+Math.cos(2*walk)*.005*pace-.08*reload-.46*fall,kick*.05)
       if(p.weapon==='V9') {
@@ -282,10 +220,11 @@ export async function createView(state) {
       }
       gun.rotation.set(kick*.052-reload*.36-aim.pitch*.06,reload*.26,-reload*.55-aim.roll*.7+(p.prone?.115:0)+(p.weapon==='V9'?.11:0))
       flash.visible=age<.055
-      casing.visible=age<.21
+      const ejection=age-(M12.visible?.28:0)
+      casing.visible=ejection>=0 && ejection<.21
       if(casing.visible) {
-        casing.position.set(.04+1.85*age,.026+1.14*age-4.905*age*age,-.4+.35*age)
-        casing.rotation.set(age*26,age*31,age*18)
+        casing.position.set(.04+1.85*ejection,.026+1.14*ejection-4.905*ejection*ejection,-.4+.35*ejection)
+        casing.rotation.set(ejection*26,ejection*31,ejection*18)
       }
       renderer.clearDepth()
       renderer.render(fore,eyeCam)

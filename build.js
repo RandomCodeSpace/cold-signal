@@ -6,7 +6,7 @@ await mkdir('dist/assets',{recursive:true})
 await build({entryPoints:['src/game.js'],bundle:true,format:'esm',target:'es2022',minify:true,outfile:'dist/game.js'})
 const files=['index.html','style.css','manifest.webmanifest',
   'assets/icon-192.png','assets/icon-512.png','assets/grit.png',
-  'assets/cover.webp','assets/ridge.webp','assets/rifle.glb','assets/guard.glb',
+  'assets/cover.webp','assets/ridge.webp','assets/rifle.glb','assets/guard.glb','assets/loadout.glb','assets/field.glb',
   'assets/hauler.glb','assets/watchtower.glb','assets/interceptor.glb','assets/hangar.glb',
   'assets/spruce.webp','assets/snow.webp','assets/granite.webp','assets/concrete.webp','assets/siding.webp','assets/ripstop.webp']
 for (const file of files) await copyFile(file,'dist/'+file)

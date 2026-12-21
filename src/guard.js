@@ -5,57 +5,58 @@ import { ground, trace, clamp, roleIndex } from './mission.js'
 const yAxis=new T.Vector3(0,1,0)
 const joints=['hip','chest','head','arms','thigh','shin','foot']
 const kits=['patrol','scout','heavy']
-const distant=new Set([
-  'hip_jacket','hip_belt','chest_parka','chest_bib','chest_pack','chest_collar',
-  'head_mask','head_helmet','head_lenses','head_scoutHood','head_heavyCap',
-  'arms_sleeves','arms_bands','arms_sleeveends','arms_gloves','arms_receiver',
-  'arms_guard','arms_barrel','arms_scoutTube','arms_heavyPads',
-  'thigh_trousers','shin_gaiter','shin_knee','shin_boot','foot_boot'
-])
-
-// Each Sculta part is rigidly bound to a joint. All kits share the vertex buffers.
-// The exported guard faces +Z. Rotate into the same -Z forward frame as the patrols.
+// Blender exports bind-pose parts tagged by joint, role, detail and finish.
+// The three kits share one set of vertex buffers and independent index ranges.
 export function guardGeometry(root) {
-  root.rotation.y=Math.PI
   root.updateMatrixWorld(true)
   const parts=[]
   const indices=kits.map(()=>({near:[],far:[]}))
   let first=0
   root.traverse(part=>{
     if(!part.isMesh) return
-    const [body,detail]=part.name.split('_')
+    const [body,role,lod,surface]=part.name.split('_')
     const joint=joints.indexOf(body)
     const geo=part.geometry.clone().applyMatrix4(part.matrixWorld)
     const pos=geo.attributes.position,n=pos.count
     const skin=new Uint8Array(n*4),weight=new Uint8Array(n*4)
-    const colors=new Float32Array(n*3),uv=new Float32Array(n*2)
-    const cloth=part.material.name==='Ripstop'
-    const color=part.material.color
+    const colors=geo.attributes.color,uv=new Float32Array(n*2)
+    const cloth=surface.startsWith('fabric')
+    const glass=surface.startsWith('lens')
     for(let i=0;i<n;i++) {
       const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i)
       skin[4*i]=joint+(joint>=4 && x>0?3:0)
-      weight[4*i]=255
-      color.toArray(colors,3*i)
+      // The jacket and trousers flex into adjacent bones. Keep the weapon rigid.
+      let parent=0,blend=0
+      if(cloth && body==='arms') {
+        parent=1
+        blend=.75*(1-T.MathUtils.smoothstep(-z,.02,.18))
+      } else if(cloth && body==='thigh') blend=T.MathUtils.smoothstep(y,.78,.935)
+      else if(cloth && body==='shin') {
+        parent=skin[4*i]-1
+        blend=.65*T.MathUtils.smoothstep(y,.4,.51)
+      }
+      skin[4*i+1]=parent
+      weight[4*i+1]=Math.round(blend*255)
+      weight[4*i]=255-weight[4*i+1]
       // The top half of the atlas holds camouflage. Metal and leather sample white.
-      uv[2*i]=.5+x+.57*z
+      uv[2*i]=.5+x*1.3+.82*z
       uv[2*i+1]=cloth?.51+y*.256:.25
-      if(part.material.name==='Glass') {
-        // Reflect a strip of sky across the curved goggles and scope.
-        const goggles=detail==='lenses'
-        const v=goggles?(y-1.655-Math.abs(x)*.066)/.065:(y-1.563)/.081
+      if(!cloth && !glass && body!=='head') uv[2*i+1]=.45+y*.024
+      const goggles=body==='head'
+      if(glass && (goggles?colors.getX(i)>.55:colors.getZ(i)>.25)) {
+        const center=goggles?(role==='scout'?1.726:1.653)+Math.abs(x)*.085:1.563
+        const v=(y-center)/(goggles?.062:.092)
         uv[2*i+1]=(goggles?.11:.36)+clamp(v,-.5,.5)*.19
-        colors.set([1,1,1],3*i)
+        colors.setXYZ(i,1,1,1)
       }
     }
-    geo.setAttribute('color',new T.BufferAttribute(colors,3))
     geo.setAttribute('uv',new T.BufferAttribute(uv,2))
     geo.setAttribute('skinIndex',new T.BufferAttribute(skin,4))
     geo.setAttribute('skinWeight',new T.BufferAttribute(weight,4,true))
     parts.push(geo)
     for(const [i,kit] of kits.entries()) {
-      if(detail.startsWith('scout') && kit!=='scout') continue
-      if(detail.startsWith('heavy') && kit!=='heavy') continue
-      const list=distant.has(part.name)?indices[i].far:indices[i].near
+      if(role!=='all' && role!==kit) continue
+      const list=lod==='base'?indices[i].far:indices[i].near
       for(const index of geo.index.array) list.push(first+index)
     }
     first+=n
@@ -82,6 +83,10 @@ export function guardKit(root,cloth) {
   context.fillStyle='#fff'
   context.fillRect(0,0,512,1024)
   context.drawImage(cloth.image,0,0,512,512)
+  // A second band of faded weave softens the flat webbing and armour plates.
+  context.globalAlpha=.36
+  context.drawImage(cloth.image,0,511,512,56)
+  context.globalAlpha=1
   for(const [v,sky,edge,shade] of [[.11,'#fff6d8','#ffad43','#5e2109'],[.36,'#bde9ff','#367282','#081219']]) {
     const y=(1-v)*1024
     const lens=context.createLinearGradient(0,y-100,0,y+100)
@@ -90,7 +95,7 @@ export function guardKit(root,cloth) {
     lens.addColorStop(.53,shade)
     lens.addColorStop(1,edge)
     context.fillStyle=lens
-    context.fillRect(0,y-100,512,200)
+    context.fillRect(0,y-88,512,176)
   }
   const map=new T.CanvasTexture(canvas)
   map.colorSpace=T.SRGBColorSpace
@@ -98,7 +103,7 @@ export function guardKit(root,cloth) {
   return guardGeometry(root).map((geometry,i)=>({
     ...geometry,
     material:new T.MeshPhongMaterial({
-      map,vertexColors:true,color:[0xeff6ff,0xd9ecff,0xe8dac3][i],
+      map,vertexColors:true,color:new T.Color([0xeff6ff,0xe8f7ff,0xe8dac3][i]).multiplyScalar(1.27),
       specular:0x161818,shininess:16
     }),
     muzzle:i===1?-1.19:-1.05

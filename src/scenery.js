@@ -87,7 +87,7 @@ export function glow(parent,x,y,z,color,size) {
 }
 
 // Project in world metres so adjacent wall sections share the same texture scale.
-function project(geo,metres) {
+export function project(geo,metres) {
   const {position:p,normal:n}=geo.attributes
   const uv=new T.BufferAttribute(new Float32Array(p.count*2),2)
   for(let i=0;i<p.count;i++) {
@@ -227,7 +227,7 @@ function radar(scene) {
   return pivot
 }
 
-function supplyRoom(scene,{x,z,w,d,h,door,cache},b,metal,glass) {
+function supplyRoom(scene,{x,z,w,d,h,door,cache},b,metal,glass,supplies) {
   const teal=0x52ffd7
   b.box(steel,x,.025,z,w,.05,d)
   b.box(black,door.x,(h+2.45)/2,door.z,1.86,h-2.45,.28)
@@ -250,32 +250,12 @@ function supplyRoom(scene,{x,z,w,d,h,door,cache},b,metal,glass) {
   glass.box(0xffe6bd,x,h-.16,z,2.7,.1,.36)
   sign(scene,'FIELD SUPPLIES',x,2.19,z-d/2+.15,2.53,.48)
   const stock=group(scene,x,.9,cache.z)
-  const kit=batch(stock)
-  kit.box(0xbb452b,-.86,.22,0,.58,.44,.35)
-  kit.box(black,-.86,.47,0,.23,.08,.07)
-  for(const a of [-1.08,-.64]) kit.box(steel,a,.22,0,.04,.46,.36)
-  kit.box(0xffffff,-.86,.22,.18,.26,.08,.02)
-  kit.box(0xffffff,-.86,.22,.18,.08,.26,.02)
-  kit.box(0x61707b,.04,.32,0,.82,.16,.14)
-  kit.box(black,-.4,.29,0,.17,.22,.13)
-  kit.box(black,-.14,.15,0,.11,.28,.12)
-  kit.box(steel,.12,.14,0,.13,.28,.1)
-  kit.box(black,-.02,.455,0,.14,.12,.09)
-  for(let i=0;i<6;i++) kit.box(black,.19+i*.04,.32,.071,.018,.07,.01)
-  kit.beam(black,.4,.34,0,.76,.34,0,.04)
-  for(const a of [.88,1.12]) {
-    kit.stone(0x526339,a,.15,0,.12,.16,.12)
-    kit.box(0xd6ae59,a,.22,0,.2,.03,.2)
-    kit.box(steel,a,.3,0,.12,.07,.1)
-    kit.box(black,a+.04,.35,0,.16,.024,.045)
-  }
-  kit.box(teal,0,-.2,.51,2.42,.07,.03)
-  kit.finish().castShadow=false
+  stock.add(supplies.clone())
   glow(stock,0,-.2,.54,teal,.72).material.opacity=.45
   return {shutter,stock}
 }
 
-function river(scene,b,glass) {
+function river(scene,b,glass,{Kite,Rotor,Fan}) {
   // The deck and ice below share the same heights as movement and ballistics.
   for(let i=0;i<60;i++) b.box(i%3?0x725947:0x524437,0,-.035,91.2+i*.4,5.4,.22,.39)
   for(const side of [-1,1]) {
@@ -297,43 +277,21 @@ function river(scene,b,glass) {
     }
   }
   // A departing utility helicopter marks the drop site.
-  const heli=group(scene),body=batch(heli),rotor=group(heli,0,1.48,0),blades=batch(rotor)
-  const hull=0x37423e,window=0x15232e
-  const shell=new T.SphereGeometry(1,24,16)
-  body.shape(shell,hull,0,0,-.2,1.48,1.25,3.24)
-  body.shape(shell,window,0,.12,-1.98,1.24,.98,1.62)
-  body.beam(black,0,.99,-2.7,0,.02,-3.66,.054)
-  body.beam(hull,0,-.27,-3.47,0,-.92,-2.2,.24)
-  body.box(hull,0,.86,.28,1.57,.63,2.45)
-  body.beam(hull,0,.1,.8,0,.62,7,.32)
-  body.beam(hull,0,.62,6.9,0,2.25,7.3,.19)
-  body.box(hull,0,.82,5.94,2.6,.1,.52)
-  body.beam(black,0,1,0,0,1.54,0,.12)
-  for(const side of [-1,1]) {
-    body.beam(black,side,-1.21,1.94,side,-1.21,-2.32,.083)
-    for(const z of [-1,1]) body.beam(black,.8*side,-.45,z,side,-1.21,z,.075)
-    for(const z of [-.87,.29,1.45]) body.box(window,side*1.19,.22,z,.14,.73,.91)
-    body.box(paint,side*1.459,-.15,-.25,.06,.16,1.35)
-    body.beam(black,side*.85,-1.21,-2.23,side*.85,-.97,-2.65,.084)
-    body.beam(steel,side*.58,1,1,side*.58,1.14,1.85,.19)
-    glow(heli,side*1.24,.5,.7,side>0?0x20ffc0:0xff3810,.82)
-    blades.box(black,3.58*side,0,0,7,.055,.28)
-    blades.box(black,0,0,3.58*side,.28,.055,7)
-  }
-  const tail=group(heli,.25,1.42,7),fan=batch(tail)
-  fan.box(black,0,0,0,.05,2.2,.13)
-  fan.box(black,0,0,0,.05,.13,2.2)
-  for(const kit of [body,blades,fan]) kit.finish().castShadow=false
+  const heli=group(scene)
+  heli.add(Kite,Rotor,Fan)
+  Rotor.position.y=1.67
+  Fan.position.set(.21,1.42,7)
+  for(const side of [-1,1]) glow(heli,side*1.32,.5,.7,side>0?0x20ffc0:0xff3810,.82)
   return t=>{
     heli.visible=t<15
     heli.position.set(-1-t*2.9,14.15+Math.min(t,7)*1.8,157-t*4.5-.39*t*t)
     heli.rotation.set(-.08,.94-.08*Math.min(7,t),.08*Math.cos(t))
-    rotor.rotation.y=t*33
-    tail.rotation.x=t*49
+    Rotor.rotation.y=t*33
+    Fan.rotation.x=t*49
   }
 }
 
-function freight(scene,b,glass,metal) {
+function freight(scene,b,glass,metal,truck) {
   const colors=[0xd94d29,0x416788,0x82989c,0xc99551]
   for(const [i,[x,z,w,d,h]] of level.containers.entries()) {
     for(let layer=0;layer<h/2.8;layer++) {
@@ -351,25 +309,18 @@ function freight(scene,b,glass,metal) {
     }
   }
   // Service truck with an open tailgate and a ramp into the cargo lane.
-  b.box(black,74.5,.48,7,5,.96,3.05)
-  b.box(steel,74.5,3.74,7,5.1,.16,3.24)
-  b.box(0x545f54,78.5,1.85,7,3,3.7,3.2)
-  b.box(black,79,2.73,7,2,1,3.26)
+  truck.position.set(74.5,0,7)
+  truck.castShadow=truck.receiveShadow=true
+  scene.add(truck)
   for(let i=0;i<23;i++) {
     const x=69.05+i*.133
     b.box(steel,x,ground(x,7)-.05,7,.14,.16,2.93)
   }
   for(const side of [-1,1]) {
-    const z=7+1.53*side
-    metal.box(0x908776,74.5,2.26,z,5,2.7,.16)
-    for(const x of [72,73.25,74.5,75.75,77]) {
-      b.box(black,x,2.3,z,.1,2.74,.28)
-      b.box(steel,x,3.6,7,.15,.12,3.1)
-    }
-    for(const x of [73,74.4,79]) b.beam(black,x,.55,z-.24,x,.55,z+.24,.55)
-    for(const x of [72.15,74,76]) {
-      glass.box(0xff6334,x,3.33,z-side*.14,.46,.09,.07)
-      glow(scene,x,3.33,z-side*.24,0xff3821,1.46)
+    const z=7+1.26*side
+    for(const x of [72.22,74,75.97]) {
+      glass.box(0xff6334,x,3.305,z,.42,.073,.025)
+      glow(scene,x,3.305,z-side*.08,0xff3821,1.46)
     }
     for(let x=32;x<69;x+=2.5) b.box(0xffc865,x,.045,7+side*2.3,1.8,.04,.15)
   }
@@ -491,7 +442,10 @@ function airbase(scene,b,glass,cement,rng) {
 export async function scenery(scene) {
   const second=level===blackwing
   const models=new GLTFLoader()
-  await installModels(scene,path=>models.loadAsync(path))
+  const [props]=await Promise.all([
+    models.loadAsync('./assets/field.glb'),installModels(scene,path=>models.loadAsync(path))
+  ])
+  const field=Object.fromEntries(props.scene.children.map(part=>[part.name,part]))
   let seed=second?4517:1238
   const rng=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
   const loader=new T.TextureLoader()
@@ -505,6 +459,21 @@ export async function scenery(scene) {
       }
       return map
     }))
+  const wear=texture(512,ctx=>{
+    ctx.fillStyle='#fff'
+    ctx.fillRect(0,0,512,512)
+    ctx.globalAlpha=.36
+    ctx.drawImage(concrete.image,0,0,512,512)
+    ctx.globalAlpha=.15
+    ctx.drawImage(granite.image,0,0,512,512)
+  })
+  wear.wrapS=wear.wrapT=T.MirroredRepeatWrapping
+  wear.anisotropy=4
+  for(const part of props.scene.children) {
+    project(part.geometry,1.27)
+    part.material.map=wear
+    part.material.color.setScalar(2.13)
+  }
   skyMap.wrapS=T.MirroredRepeatWrapping
   skyMap.repeat.set(-2,1)
   skyMap.offset.x=second?.82:.55
@@ -515,7 +484,7 @@ export async function scenery(scene) {
     new T.MeshBasicMaterial({map:skyMap,side:T.BackSide,fog:false}))
   scene.background=new T.Color(0x5f758c)
   scene.fog=new T.FogExp2(0x94aabc,.0118)
-  scene.add(new T.HemisphereLight(0xc9e0fc,0x97afc7,second?.72:1.95))
+  scene.add(new T.HemisphereLight(0xc9e0fc,0x97afc7,second?.96:1.95))
   const sun=new T.DirectionalLight(0xfff0df,1.69)
   sun.position.set(35,44,-26)
   if(second) {
@@ -553,9 +522,15 @@ export async function scenery(scene) {
   })
   wire.wrapS=wire.wrapT=T.RepeatWrapping
   const net=new T.MeshBasicMaterial({map:wire,side:T.DoubleSide,transparent:true,opacity:.58,depthWrite:false})
-  const aircraft=second?null:river(scene,b,glass)
-  if(second) freight(scene,b,glass,metal)
-  const rooms=cabins.map(c=>supplyRoom(scene,c,b,metal,glass))
+  const aircraft=second?null:river(scene,b,glass,field)
+  if(second) freight(scene,b,glass,metal,field.Hauler)
+  const rooms=cabins.map(c=>supplyRoom(scene,c,b,metal,glass,field.Supplies))
+  const crates=blocks.filter(o=>o.kind==='crate')
+  const stacks=crates.reduce((n,o)=>n+Math.round(o.h/1.3),0)
+  const cases=new T.InstancedMesh(field.Crate.geometry,field.Crate.material,stacks)
+  cases.castShadow=cases.receiveShadow=true
+  scene.add(cases)
+  let index=0
   for(const {x,y,z,w,h,d,kind} of [...blocks,...cabins]) {
     if(['door','cache','hangar','jet','hauler','watchtower'].includes(kind)) continue
     if(kind==='radio') {
@@ -626,15 +601,8 @@ export async function scenery(scene) {
       for(let j=0;j<6;j++) box(black,x-1,h+.4+j*.1,z+.84,2,.045,.05)
     } else if(kind==='crate') {
       for(let i=0;i<Math.round(h/1.3);i++) {
-        const level=y+i*1.24+.62
-        metal.box(0xb1a48a,x,level,z,w,1.24,d)
-        for(const v of [-.55,.55]) {
-          box(0x2e3532,x+v,level,z,.11,1.28,d+.05)
-          box(0x393d36,x,level+v,z,w+.07,.09,d+.08)
-        }
-        box(0xd6c698,x,level+.12,z+.76,.41,.22,.03)
+        cases.setMatrixAt(index++,new T.Matrix4().makeTranslation(x,y+i*1.24+.62,z))
       }
-      if(y>=0) ice.box(0xffffff,x,h-.02,z,w+.05,.11,d+.05)
     } else if(kind==='rock') {
       gravel(stone,rng,{x,z,w,d})
     } else if(kind==='barrier') {
@@ -711,5 +679,5 @@ export async function scenery(scene) {
   cement.finish(concrete)
   metal.finish(siding,2.6)
   b.finish()
-  return {sky,lights,rooms,runway,aircraft,dish:second?null:radar(scene)}
+  return {sky,lights,rooms,runway,aircraft,wear,dish:second?null:radar(scene)}
 }

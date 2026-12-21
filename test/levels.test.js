@@ -6,13 +6,29 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { installModels } from '../src/models.js'
 import { blocked, eye, ground, interaction, level, mission, restore, selectMission, tick, trace } from '../src/mission.js'
 
+async function loadModel(path) {
+  const data=await readFile(new URL('../'+path,import.meta.url))
+  return new GLTFLoader().parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),'')
+}
+
+test('field and weapon parts can be placed and animated independently',async()=>{
+  for(const [file,names] of [
+    ['field',['Kite','Rotor','Fan','Hauler','Crate','Supplies']],
+    ['loadout',['K9','V9','M12','Support','Slide','Pump']]
+  ]) {
+    const {scene}=await loadModel('assets/'+file+'.glb')
+    for(const name of names) {
+      const part=scene.children.find(child=>child.name===name)
+      assert.ok(part?.isMesh,name)
+      const {color,position}=part.geometry.attributes
+      assert.equal(color?.count,position.count,name)
+    }
+  }
+})
+
 async function deploy(id) {
   selectMission(id)
-  const loader=new GLTFLoader()
-  await installModels(new Scene(),async path=>{
-    const data=await readFile(new URL('../'+path,import.meta.url))
-    return loader.parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),'')
-  })
+  await installModels(new Scene(),loadModel)
   const state=mission()
   for(const patrol of level.routes) {
     for(const [x,z] of patrol) assert.ok(!blocked(x,z),level.name+' patrol at '+[x,z])

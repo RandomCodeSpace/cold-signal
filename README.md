@@ -32,4 +32,14 @@ Use Node.js 24 or later. Run `npm ci`, `npm test` and `npm run build`. Serve the
 
 GitHub Actions publishes the contents of `dist` to GitHub Pages on pushes to main. The build bundles Three.js and the Latin subset of Anton. Their licenses ship with the game.
 
-The Sculta sources in `tools/sculta` use metres. The game loads the exported models in `assets`. To regenerate a model, export its full scene, for example `sculta eval --strict --scene --out assets/hangar.glb < tools/sculta/hangar.sculta`.
+## Rebuild the models
+
+The game loads the exported models in `assets`. To rebuild the guards, field equipment and weapons with Blender 4.5, run the following commands at the repository root.
+
+```sh
+for model in patrol field loadout rifle; do
+  blender -b --factory-startup -t 2 --python-exit-code 1 -P "tools/$model.py" || break
+done
+```
+
+`tools/patrol.py` writes `assets/guard.glb`. The older `tools/sculta/guard.sculta` is no longer the source for that file. The hangar, watchtower, interceptor and Kestrel truck still use Sculta. Export their full scenes in metres, for example `sculta eval --strict --scene --out assets/hangar.glb < tools/sculta/hangar.sculta`.

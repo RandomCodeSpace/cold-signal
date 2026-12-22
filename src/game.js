@@ -226,17 +226,40 @@ function refresh() {
   stale=false
   pick(localStorage.getItem('cold-signal:chapter'))
 }
+// An installed app has no browser bars, and the browser does not delete its saves.
+const installed=matchMedia('(display-mode: standalone),(display-mode: fullscreen)').matches || navigator.standalone
+const apple=/iPhone|iPad/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1)
+let offer // Chrome and Edge give this event. Other browsers need the steps.
+function installSteps(title,intro,last='') {
+  const user=read('owner'),list=[...user?[]:['Sign in. Your account then brings your story to the new icon.'],
+    apple?'In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. If you do not see Share, tap <b>•••</b> first.':
+      'Open the browser menu. Tap <b>Install</b> or <b>Add to Home screen</b>.',
+    'Start the game from the new icon'+(apple?' and sign in there. ':'. ')+last]
+  panel(title,'<p>'+intro+'</p>'+list.map((step,i)=>'<p>'+(i+1)+'. '+step+'</p>').join(''),
+    ...user?['Back',refresh]:['Sign in with Google',()=>family.page(panel,level.id,refresh,'',true)],true)
+  $('exit').hidden=!!user
+}
+$('install').hidden=!family.available || installed || !touch
+$('install').onclick=async()=>{
+  if(!offer) return installSteps('Install app','The app has no browser bars, and it keeps your saves on this device.')
+  const {outcome}=await offer.prompt()
+  offer=null
+  if(outcome==='accepted') $('install').hidden=true
+}
+addEventListener('beforeinstallprompt',event=>{
+  if(!family.available) return
+  event.preventDefault()
+  offer=event
+  $('install').hidden=false
+})
+addEventListener('appinstalled',()=>$('install').hidden=true)
 const returning=family.begin(()=>{
   stale=true
   if(!active && !loading && !$('menu').hidden && $('panel').hidden) refresh()
 })
 if(returning) $('family').click()
 else if(moved && (adopted || !read('owner'))) {
-  panel('New address',(adopted?'<p>Your saves are here now.</p>':'')+
-    '<p>1. Sign in. Your account then keeps your story, also for a new icon or a new phone.</p>'+
-    '<p>2. Add this page to your home screen and sign in there. Remove the old icon only when you see your story.</p>',
-    ...read('owner')?['Continue',refresh]:['Sign in with Google',()=>family.page(panel,level.id,refresh,'',true)],true)
-  $('exit').hidden=false
+  installSteps('New address',adopted?'Your saves are here now.':'The game moved to this address.','Remove the old icon only when you see your story.')
 }
 document.documentElement.className=''
 

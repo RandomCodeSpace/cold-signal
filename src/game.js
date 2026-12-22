@@ -234,7 +234,7 @@ if(returning) $('family').click()
 else if(moved && (adopted || !read('owner'))) {
   panel('New address',(adopted?'<p>Your saves are here now.</p>':'')+
     '<p>1. Sign in. Your account then keeps your story, also for a new icon or a new phone.</p>'+
-    '<p>2. Add this page to your home screen. Then remove the old icon.</p>',
+    '<p>2. Add this page to your home screen and sign in there. Remove the old icon only when you see your story.</p>',
     ...read('owner')?['Continue',refresh]:['Sign in with Google',()=>family.page(panel,level.id,refresh,'',true)],true)
   $('exit').hidden=false
 }

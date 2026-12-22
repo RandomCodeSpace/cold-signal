@@ -8,7 +8,7 @@ import { audio, play } from './audio.js'
 const $=id=>document.getElementById(id)
 let key
 let s,view,active=false,loading=false,updatePending=false,checkpoint,sound=true,touch=navigator.maxTouchPoints>0
-let frameId,pace,nextMap=0,message=0,hurt=0,attacker,hit=0,steps=0
+let frameId,pace,nextMap=0,message=0,hurt=0,attacker,hit=0,steps=0,warm=3
 const input={x:0,z:0,scope:false,fire:false,use:false},keys=new Set()
 const fingers=new Map(), stick={x:0,z:0}
 const rotated=matchMedia('(orientation: portrait)')
@@ -462,9 +462,11 @@ function updateHUD(p,marker,dt) {
   $('health').lastChild.textContent=p.prone?'Prone':p.crouch?'Low':''
   $('health').style.setProperty('--hp',p.hp+'%')
   $('ammo').firstChild.textContent=touch?p.weapon:p.weapon+' / '+guns[p.weapon].name
-  $('ammo').classList.toggle('reloading',p.reload>0)
-  $('ammo').style.setProperty('--load',100*(1-p.reload/guns[p.weapon].reload))
-  $('ammo').children[1].firstChild.data=p.reload?'':String(mag.ammo).padStart(2,'0')
+  // The browser stops for about 0.1 s when it first draws the ring. Do that in the first frames, not at the first reload.
+  const left=p.reload/guns[p.weapon].reload || (warm && warm--?.5:0)
+  $('ammo').classList.toggle('reloading',left>0)
+  $('ammo').style.setProperty('--load',100*(1-left))
+  $('ammo').children[1].firstChild.data=left?'':String(mag.ammo).padStart(2,'0')
   $('ammo').lastChild.textContent='/ '+mag.reserve
   const threats=s.guards.filter(g=>g.hp).concat(s.stage>=2?[]:s.cameras.filter(c=>!c.broken))
   const suspicion=Math.max(0,...threats.map(g=>g.suspicion))

@@ -105,6 +105,8 @@ function pool(scene,size,geometry,material) {
 // Snow scatters upwards instead.
 export function createEffects(scene) {
   const mesh=pool(scene,64,new T.IcosahedronGeometry(1),new T.MeshBasicMaterial({toneMapped:false}))
+  // Colours change the shader, so set one before the first draw.
+  mesh.setColorAt(0,new T.Color())
   const particles=Array.from({length:64},()=>({point:new T.Vector3(),velocity:new T.Vector3(),life:0}))
   const piece=new T.Object3D()
   const shades={snow:0xeffaff,metal:0xffb14f,gear:0x45525f,stone:0x8b9194,blast:0xff9a3c}

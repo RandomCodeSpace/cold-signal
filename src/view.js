@@ -310,6 +310,24 @@ export async function createView(state) {
     const o=target(s)
     if(o) return projected.set(o.x,ground(o.x,o.z)+2.3,o.z).project(camera)
   }
+  // Draw every object once during loading. The first shot or turn then has no shader or texture to prepare.
+  function warm() {
+    render(state,{x:0,z:0},0)
+    const saved=[]
+    for(const root of [scene,fore]) root.traverse(part=>{
+      const {visible,frustumCulled,count}=part
+      saved.push([part,{visible,frustumCulled,...part.isInstancedMesh && {count}}])
+      if(!part.isLight) part.visible=true
+      part.frustumCulled=false
+      if(part.isInstancedMesh) part.count=Math.max(1,count)
+    })
+    renderer.clear()
+    renderer.render(scene,camera)
+    renderer.render(fore,eyeCam)
+    for(const [part,values] of saved) Object.assign(part,values)
+    renderer.shadowMap.needsUpdate=true
+  }
+  warm()
   function detail(value) {
     scale=value
     resize()

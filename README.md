@@ -1,6 +1,6 @@
 # Cold Signal
 
-Start the story in a browser with WebGL 2. Tap the chapter name to select a chapter. Each chapter keeps its own checkpoint on this device. After extraction, continue to the next chapter or return to the title. You can replay any of the eight chapters.
+Start the story in a browser with WebGL 2. On phones and tablets, install the app first: the menu shows how. Tap the chapter name to select a chapter. Each chapter keeps its own checkpoint on this device. After extraction, continue to the next chapter or return to the title. You can replay any of the eight chapters.
 
 ## [01 / Kestrel Pass](https://cold-signal-826d7.firebaseapp.com/?mission=1)
 
@@ -69,7 +69,7 @@ GitHub Actions publishes the contents of `dist` to GitHub Pages on pushes to mai
 
 ## Family scores
 
-The game works without an account. At its Firebase address, players can sign in with Google to keep saves and best results on every device. `src/progress.js` stores them on the device first. `src/family.js` exchanges them with Firestore, and `src/cloud.js` contains all Firebase code. Other addresses hide the button. The old address, https://randomcodespace.github.io/cold-signal/, sends players and their saves to the Firebase address. Without a network, it still starts the game. In a browser tab, the menu at the Firebase address also offers to install the app.
+The game works without an account. At its Firebase address, players can sign in with Google to keep saves and best results on every device. `src/progress.js` stores them on the device first. `src/family.js` exchanges them with Firestore, and `src/cloud.js` contains all Firebase code. Other addresses hide the button. The old address, https://randomcodespace.github.io/cold-signal/, sends players and their saves to the Firebase address. Without a network, it still starts the game. On phones and tablets, the Firebase address runs chapters only in the installed app.
 
 Only accounts with a document `family/{email in lower case}` in Firestore can use the family scores. The owner has the field `role: "owner"` there. Add the owner in the Firebase console. Any other Google account can sign in and keep its saves. To see the scores, a player asks to join, and the owner approves the request on the scores page. `firestore.rules` controls all access. Test the rules with the local emulators:
 

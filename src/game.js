@@ -13,6 +13,15 @@ let s,view,active=false,loading=false,updatePending=false,checkpoint,sound=true,
 let frameId,pace,nextMap=0,message=0,hurt=0,attacker,hit=0,steps=0,warm=3,stats
 const input={x:0,z:0,scope:false,fire:false,use:false},keys=new Set()
 const fingers=new Map(), stick={x:0,z:0}
+// Phones and tablets need the installed app: it has no browser bars, and the browser does not delete its saves.
+const {userAgent,platform}=navigator
+const apple=/iPhone|iPad/.test(userAgent) || (platform==='MacIntel' && navigator.maxTouchPoints>1)
+// Chrome, Firefox and the browsers inside other apps have their own names here, or no Safari name.
+const safari=apple && /Version\/.+Safari\//.test(userAgent) && !/CriOS|FxiOS|EdgiOS|OPT\/|OPiOS|GSA\/|DuckDuckGo|YaBrowser/.test(userAgent)
+// Large Android tablets can use the name of a Linux computer.
+const mobile=apple || /Android/.test(userAgent) || (/Linux/.test(platform) && touch && matchMedia('(pointer: coarse)').matches)
+const installed=['standalone','fullscreen','minimal-ui'].some(mode=>matchMedia('(display-mode: '+mode+')').matches) || navigator.standalone
+const blocked=family.available && mobile && !installed
 const rotated=matchMedia('(orientation: portrait)')
 if(touch) screen.orientation?.lock?.('landscape').catch(()=>{}) // CSS rotates the game if refused.
 rotated.addEventListener('change',resetPointers)
@@ -88,8 +97,8 @@ function home() {
   $('missions').hidden=true
   $('chapters').hidden=false
   $('chapters').setAttribute('aria-expanded','false')
-  $('deploy').firstChild.textContent=checkpoint || level.id>1?'Continue story':'Start story'
-  $('new').hidden=!checkpoint
+  $('deploy').firstChild.textContent=blocked?'Install app to play':checkpoint || level.id>1?'Continue story':'Start story'
+  $('new').hidden=!checkpoint || blocked
 }
 function panel(title,details,label,action,guide=false) {
   $('menu').inert=true
@@ -207,7 +216,7 @@ function briefing() {
   $('panel').classList.add('intro')
   $('exit').hidden=false
 }
-$('deploy').onclick=()=>checkpoint?start(checkpoint):briefing()
+$('deploy').onclick=()=>blocked?install():checkpoint?start(checkpoint):briefing()
 $('new').onclick=()=>panel('Restart','Replace the '+level.name+' checkpoint and start the chapter again?','Start over',()=>start(null),true)
 $('new').addEventListener('click',()=>{$('exit').hidden=false})
 const moved=location.hash.startsWith('#saves=')
@@ -226,40 +235,37 @@ function refresh() {
   stale=false
   pick(localStorage.getItem('cold-signal:chapter'))
 }
-// An installed app has no browser bars, and the browser does not delete its saves.
-const installed=matchMedia('(display-mode: standalone),(display-mode: fullscreen)').matches || navigator.standalone
-const apple=/iPhone|iPad/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1)
 let offer // Chrome and Edge give this event. Other browsers need the steps.
 function installSteps(title,intro,last='') {
   const user=read('owner'),list=[...user?[]:['Sign in. Your account then brings your story to the new icon.'],
-    apple?'In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. If you do not see Share, tap <b>•••</b> first.':
+    ...apple && !safari?['Open this address in Safari: <button id="copy">'+location.host+'</button>']:[],
+    apple?'In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. If you do not see Share, tap <b>•••</b> first. Keep <b>Open as Web App</b> on.':
       'Open the browser menu. Tap <b>Install</b> or <b>Add to Home screen</b>.',
     'Start the game from the new icon'+(apple?' and sign in there. ':'. ')+last]
   panel(title,'<p>'+intro+'</p>'+list.map((step,i)=>'<p>'+(i+1)+'. '+step+'</p>').join(''),
     ...user?['Back',refresh]:['Sign in with Google',()=>family.page(panel,level.id,refresh,'',true)],true)
   $('exit').hidden=!!user
+  if($('copy')) $('copy').onclick=()=>navigator.clipboard.writeText(location.origin).then(()=>$('copy').textContent='Copied',()=>{})
 }
-$('install').hidden=!family.available || installed || !touch
-$('install').onclick=async()=>{
-  if(!offer) return installSteps('Install app','The app has no browser bars, and it keeps your saves on this device.')
+async function install() {
+  if(!offer) return installSteps('Install app','On a phone or tablet, the game runs only as an app. It is free and needs no app store.')
   const {outcome}=await offer.prompt()
   offer=null
-  if(outcome==='accepted') $('install').hidden=true
+  if(outcome==='accepted') panel('App installed','<p>Start the game from the new icon on your home screen.</p>','Back',refresh,true)
 }
 addEventListener('beforeinstallprompt',event=>{
-  if(!family.available) return
+  if(!blocked) return
   event.preventDefault()
   offer=event
-  $('install').hidden=false
 })
-addEventListener('appinstalled',()=>$('install').hidden=true)
 const returning=family.begin(()=>{
   stale=true
   if(!active && !loading && !$('menu').hidden && $('panel').hidden) refresh()
 })
 if(returning) $('family').click()
 else if(moved && (adopted || !read('owner'))) {
-  installSteps('New address',adopted?'Your saves are here now.':'The game moved to this address.','Remove the old icon only when you see your story.')
+  if(blocked) installSteps('New address',adopted?'Your saves are here now.':'The game moved to this address.','Remove the old icon only when you see your story.')
+  else if(adopted) panel('New address','<p>The game moved to this address. Your saves are here now.</p>','Continue',refresh,true)
 }
 document.documentElement.className=''
 
@@ -267,7 +273,7 @@ function lock() {
   if(!touch && !document.pointerLockElement) $('hud').requestPointerLock?.()?.catch(()=>{})
 }
 async function start(saved) {
-  if(loading) return
+  if(loading || blocked) return
   loading=true
   $('deploy').firstChild.textContent='Loading'
   $('panel').hidden=true

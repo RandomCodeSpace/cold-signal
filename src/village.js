@@ -58,7 +58,8 @@ for(const z of [-35,-32.5,-30,-27.5,-25,-22.5]) solid('vines',-25.5,z,9,.5,1.2)
 const olives=[[38,-34],[41,-34.5],[38,-12],[41,-8],[47,-12],[37,-3],[47,0],[40,3],[47,6],[8,-8],[47.3,27],[47.3,35],[47.3,43]]
 for(const x of [38.5,42.5]) for(const z of [25,29,33,37,41,45]) olives.push([x,z])
 for(const [x,z] of olives) solid('olive',x,z,.6,.6,3)
-const planes=[[-3,27],[7.5,41]]
+// The last value turns the short side of the crown to the nearest house wall.
+const planes=[[-3,27,Math.PI/2],[7.5,41,0]]
 for(const [x,z] of planes) solid('plane',x,z,.7,.7,4)
 solid('fountain',2,34,4,4,1.1)
 for(const z of [31.5,36.5]) solid('cafe',-2.5,z,.9,.9,.8)
@@ -693,10 +694,10 @@ export const village={
         scene.add(part)
         return part
       })
-      for(const [i,[x,z]] of places.entries()) {
+      for(const [i,[x,z,turned]] of places.entries()) {
         const size=.92+rng()*.16
         pose.position.set(x,ground(x,z),z)
-        pose.rotation.y=rng()*2*Math.PI
+        pose.rotation.y=turned??rng()*2*Math.PI
         pose.scale.set(size,size,size)
         pose.updateMatrix()
         for(const part of parts) part.setMatrixAt(i,pose.matrix)
@@ -729,6 +730,15 @@ export const village={
     for(let k=0;k<7;k++) hills.stone(0x8a96a8,-120+k*45,-10,-230-rng()*30,60,70+rng()*40,40)
     for(let k=0;k<5;k++) hills.stone(0xeef2f6,-120+k*45+rng()*8,40+rng()*12,-232,22,14,18)
     const cypresses=new T.InstancedMesh(grove.Cypress.geometry,new T.MeshLambertMaterial({map:sprays,color:0x7d8a5c,alphaTest:.4}),70)
+    const soft=texture(64,(ctx,n)=>{
+      const fade=ctx.createRadialGradient(n/2,n/2,0,n/2,n/2,n/2)
+      fade.addColorStop(0,'#1c2417c0')
+      fade.addColorStop(.35,'#1c241780')
+      fade.addColorStop(1,'#1c241700')
+      ctx.fillStyle=fade
+      ctx.fillRect(0,0,n,n)
+    })
+    const shadows=new T.InstancedMesh(new T.PlaneGeometry(4.4,4.4).rotateX(-Math.PI/2).translate(0,.04,0),new T.MeshBasicMaterial({map:soft,transparent:true,depthWrite:false}),70)
     for(let k=0;k<70;k++) {
       const side=k%4, u=rng()
       const x=side===0?-34-rng()*30:side===1?51+rng()*30:-31+u*79
@@ -740,8 +750,10 @@ export const village={
       pose.scale.set(spread,1+rng()*.5,spread)
       pose.updateMatrix()
       cypresses.setMatrixAt(k,pose.matrix)
+      shadows.setMatrixAt(k,pose.matrix)
+      hills.shape(drum,0x4d4034,x,y+.3,z,.34,.7,.34)
     }
-    scene.add(cypresses)
+    scene.add(cypresses,shadows)
     hills.finish()
 
     // The helicopter arrives after Aurel is free and settles on the landing zone.

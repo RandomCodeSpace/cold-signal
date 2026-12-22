@@ -60,7 +60,7 @@ def path(start, direction, length, steps, bend, lift):
     return points
 
 
-def crown(tips, centre, size, low, half):
+def crown(tips, centre, size, low, half, wall=None):
     """Leaf cards around the branch tips. Outward normals light the crown as one soft volume."""
     for p, d in tips:
         a = (d+V((rand(-.7, .7), rand(-.7, .7), rand(-.5, .4)))).normalized()
@@ -70,11 +70,18 @@ def crown(tips, centre, size, low, half):
         card = [base-b*w/2, base+b*w/2, base+b*w/2+a*w, base-b*w/2+a*w]
         drop = max(0, low-min(q.z for q in card))
         card = [q+Z*drop for q in card]
+        if wall:
+            card = [q-X*max(0, max(q.x for q in card)-wall) for q in card]
         ns = [((q-centre).normalized()+Z*.35).normalized() for q in card]
         uv = [(half, 0), (half+.5, 0), (half+.5, 1), (half, 1)]
         panel(card, uv, ns)
         behind = a.cross(b)*2  # A back face needs its own points.
         panel([q+behind for q in card[::-1]], uv[::-1], ns[::-1])
+
+
+def lean(points):
+    """Bend branches away from the house wall on the +X side."""
+    return [V((p.x if p.x < 700 else 700+(p.x-700)*.3, p.y, p.z)) for p in points]
 
 
 def plane_tree():
@@ -86,12 +93,12 @@ def plane_tree():
     for k in range(5):
         a = k*tau/5+rand(-.25, .25)
         out = X*cos(a)+Y*sin(a)
-        main = path(trunk[-1]-Z*120, out*rand(.75, 1)+Z*rand(.75, 1.1), rand(2300, 2900), 5, .16, .02)
+        main = lean(path(trunk[-1]-Z*120, out*rand(.75, 1)+Z*rand(.75, 1.1), rand(2300, 2900), 5, .16, .02))
         limb(main, [165, 135, 110, 88, 66, 42], 8, .5, .03)
         for j in (2, 3, 4, 5):
             for side in (-1, 1):
                 turned = Matrix.Rotation(side*rand(.5, 1.1), 3, "Z") @ out
-                twig = path(main[j], turned+Z*rand(-.1, .75), rand(900, 1500), 3, .22, .03)
+                twig = lean(path(main[j], turned+Z*rand(-.1, .75), rand(900, 1500), 3, .22, .03))
                 limb(twig, [46, 32, 20, 8], 4, .25)
                 for q in (1, 2, 3):
                     tips.append((twig[q], twig[q]-twig[q-1]))
@@ -99,7 +106,7 @@ def plane_tree():
         a, r = k*2.4, 1700*(k/16)**.5
         tips.append((V((cos(a)*r, sin(a)*r, rand(4900, 5900))), V((cos(a), sin(a), .8))))
     finish_part("PlaneTrunk")
-    crown(tips, V((0, 0, 4000)), 1500, 2700, 0)
+    crown(tips, V((0, 0, 4000)), 1500, 2700, 0, 1800)
     finish_part("PlaneCrown")
 
 
@@ -135,7 +142,7 @@ def cypress():
         r = 560*min(1, t*5)**.5*(1-t)**.62
         out = X*cos(a)+Y*sin(a)
         tips.append((out*r+Z*(350+7100*t), out*.25+Z*1.6))
-    crown(tips, V((0, 0, 3000)), 1250, 0, .5)
+    crown(tips, V((0, 0, 3000)), 1250, 240, .5)
     finish_part("Cypress")
 
 
@@ -335,6 +342,7 @@ def bark():
 
 foliage()
 bark()
+rng.seed(407)  # A change to the images must not change the trees.
 plane_tree()
 olive_tree()
 cypress()

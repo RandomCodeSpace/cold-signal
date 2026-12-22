@@ -3,55 +3,32 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { batch, group, glow, scenery, project } from './scenery.js'
 import { level, target, ground, eye, objectives, clamp, sight, cabins, guns } from './mission.js'
 
+import { createEffects, createSplashes, flakeTexture, flashTexture, smokeTexture } from './effects.js'
 import { soldier, guardKit } from './guard.js'
 
-// One short-lived burst per shot. Debris reflects off the surface towards the
-// shooter and falls under gravity. Snow scatters upwards instead.
-function debris(scene) {
-  const mesh=new T.InstancedMesh(new T.IcosahedronGeometry(1),new T.MeshBasicMaterial(),32)
-  mesh.frustumCulled=false
-  mesh.count=0
-  scene.add(mesh)
-  const particles=Array.from({length:mesh.instanceMatrix.count},()=>({
-    point:new T.Vector3(),velocity:new T.Vector3(),life:0
-  }))
-  const piece=new T.Object3D()
-  let cursor=0
-  function impact(hit) {
-    const snow=hit.material==='snow',metal=hit.material==='metal',gear=hit.material==='gear'
-    const color=new T.Color({snow:0xeffaff,metal:0xffb14f,gear:0x45525f,stone:0x8b9194}[hit.material])
-    for(let i=0;i<(gear?6:16);i++) {
-      const p=particles[cursor++%particles.length]
-      const speed=metal?4.4:gear?1.6:2.6
-      p.point.set(hit.x-hit.dx*.09,hit.y-hit.dy*.09,hit.z-hit.dz*.09)
-      p.velocity.set(Math.random()-.5-hit.dx*.43,Math.random()+(snow?.45:0),Math.random()-.5-hit.dz*.43).multiplyScalar(speed)
-      p.life=.22+Math.random()*.24
-      p.size=(gear?.018:.043)*(.5+Math.random())
-      p.color=color
-    }
+// Reflections for the gun. The sky tint keeps metal consistent with the chapter.
+function reflections(renderer,tint) {
+  const room=new T.Scene(),box=new T.BoxGeometry()
+  const panel=(color,power,x,y,z,w,h,d)=>{
+    const part=new T.Mesh(box,new T.MeshBasicMaterial({color:new T.Color(color).multiply(tint).multiplyScalar(power),side:T.DoubleSide}))
+    part.position.set(x,y,z)
+    part.scale.set(w,h,d)
+    room.add(part)
   }
-  function animate(dt) {
-    let count=0
-    for(const p of particles) {
-      if((p.life-=dt)<=0) continue
-      p.point.addScaledVector(p.velocity,dt)
-      p.point.y-=4.905*dt*dt
-      p.velocity.y-=9.81*dt
-      if(p.point.y<ground(p.point.x,p.point.z)) {p.life=0;continue}
-      piece.position.copy(p.point)
-      piece.scale.setScalar(p.size*Math.min(1,p.life*6))
-      piece.updateMatrix()
-      mesh.setMatrixAt(count,piece.matrix)
-      mesh.setColorAt(count++,p.color)
-    }
-    mesh.count=count
-    if(count) mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true
-  }
-  return {impact,animate}
+  panel(0x39434d,1,0,0,0,20,20,20)
+  panel(0xffffff,3.4,0,9,-2,13,.2,9)
+  panel(0xffffff,2.1,-9,2,1,.2,7,5)
+  panel(0xffffff,1.2,9,1,-4,.2,3,11)
+  const generator=new T.PMREMGenerator(renderer)
+  const map=generator.fromScene(room,.035).texture
+  generator.dispose()
+  return map
 }
 
 export async function createView(state) {
   const renderer=new T.WebGLRenderer({antialias:true,alpha:false})
+  renderer.toneMapping=T.ReinhardToneMapping
+  renderer.toneMappingExposure=[1.36,1.55,1.4,1.22,1.22,1.65,1.24,1.48][level.id-1]
   renderer.shadowMap.enabled=true
   renderer.shadowMap.autoUpdate=false
   renderer.shadowMap.needsUpdate=true
@@ -61,33 +38,60 @@ export async function createView(state) {
   eyeCam.position.set(-.15,.166,.018)
   const light=new T.DirectionalLight(0xfff4de,2.6)
   light.position.set(-2,4,-2)
-  fore.add(light,new T.HemisphereLight(0xe7f4ff,0xa7c5e0,1.7))
+  const fill=new T.HemisphereLight(0xe7f4ff,0xa7c5e0,1.35)
+  fore.add(light,fill)
   const [world,model,cloth,guardModel,loadout]=await Promise.all([
     scenery(scene),new GLTFLoader().loadAsync('./assets/rifle.glb'),
     new T.TextureLoader().loadAsync('./assets/ripstop.webp'),new GLTFLoader().loadAsync('./assets/guard.glb'),
     new GLTFLoader().loadAsync('./assets/loadout.glb')
   ])
+  // Light the gun with the colours of the chapter, but keep it easy to see.
+  const sun=scene.children.find(part=>part.isDirectionalLight)
+  light.color.lerp(sun.color,.6)
+  const tint=scene.fog.color.clone()
+  tint.multiplyScalar(1/Math.max(tint.r,tint.g,tint.b)).lerp(new T.Color(0xffffff),.55)
+  fill.color.multiply(tint)
+  fore.environment=reflections(renderer,tint)
+  fore.environmentIntensity=.85
   cloth.colorSpace=T.SRGBColorSpace
   cloth.wrapS=cloth.wrapT=T.MirroredRepeatWrapping
-  // The rifle export has vertex colours only. Project along the forearm in model space.
-  model.scene.traverse(part=>{
-    if(part.material?.name!=='Ripstop') return
-    const pos=part.geometry.attributes.position
-    const uv=new T.BufferAttribute(new Float32Array(pos.count*2),2)
-    for(let i=0;i<pos.count;i++) {
-      const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i)
-      uv.setXY(i,(x-y)*2.4,(x+y-z)*1.8)
+  // The gun exports have vertex colours only. Project the cloth along the forearm in model space.
+  const finished=new Set()
+  function dress(part) {
+    const material=part.material
+    if(!material) return
+    const first=!finished.has(material)
+    finished.add(material)
+    if(material.name==='Ripstop') {
+      const pos=part.geometry.attributes.position
+      const uv=new T.BufferAttribute(new Float32Array(pos.count*2),2)
+      for(let i=0;i<pos.count;i++) {
+        const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i)
+        uv.setXY(i,(x-y)*2.4,(x+y-z)*1.8)
+      }
+      part.geometry.setAttribute('uv',uv)
+      material.map=cloth
+      if(first) material.color.multiplyScalar(4)
+    } else if(material.name==='Parkerized') {
+      project(part.geometry,.35)
+      material.map=world.wear
+      material.color.setScalar(1.7)
+    } else if(material.name==='Polymer') {
+      // Moulded parts have a fine, shallow grain.
+      project(part.geometry,.12)
+      material.map=material.bumpMap=world.wear
+      material.bumpScale=.8
+      material.color.setScalar(1.7)
+    } else if(material.name==='Elastomer' && loadout.scene.getObjectById(part.id)) {
+      // Glove leather. A fine scale turns the concrete grain into creases.
+      project(part.geometry,.085)
+      material.map=material.bumpMap=world.wear
+      material.bumpScale=2.4
+      material.color.setScalar(1.5)
     }
-    part.geometry.setAttribute('uv',uv)
-    part.material.map=cloth
-    part.material.color.multiplyScalar(4)
-  })
-  for(const part of loadout.scene.children) {
-    project(part.geometry,.35)
-    part.material.map=world.wear
-    part.material.color.setScalar(1.89)
-    part.material.roughness=.64
   }
+  model.scene.traverse(dress)
+  loadout.scene.traverse(dress)
   const gun=group(fore)
   gun.add(model.scene,loadout.scene)
   const {K9,V9,M12,Support,Slide,Pump}=Object.fromEntries(loadout.scene.children.map(part=>[part.name,part]))
@@ -108,15 +112,33 @@ export async function createView(state) {
     return {body,lamp:glow(body,0,0,-.56,0xff290d,1.12)}
   })
   const exit=objectives.at(-1)
-  const smoke=Array.from({length:9},()=>glow(scene,exit.x,1,exit.z,0x37efa8,3))
-  const chips=debris(scene)
-  const flash=glow(gun,0,0,-1.04,0xffb568,.22)
-  const casing=new T.Mesh(new T.CylinderGeometry(.006,.006,.044,8),new T.MeshStandardMaterial({color:0xeeba67,metalness:.38}))
+  // Signal smoke leaves one flare, widens and drifts with the wind.
+  const plume=smokeTexture()
+  const smoke=Array.from({length:14},(_,i)=>{
+    const puff=new T.Sprite(new T.SpriteMaterial({toneMapped:false,map:plume,transparent:true,depthWrite:false,rotation:i*2.4}))
+    scene.add(puff)
+    return puff
+  })
+  const flare=glow(scene,exit.x,ground(exit.x,exit.z)+.3,exit.z,0x37efa8,2.4)
+  const fresh=new T.Color(0x3df0a4),stale=new T.Color(0x8fb3a6)
+  const effects=createEffects(scene)
+  const flash=new T.Sprite(new T.SpriteMaterial({toneMapped:false,map:flashTexture(),color:0xffc27a,blending:T.AdditiveBlending,depthWrite:false}))
+  const wisp=new T.Sprite(new T.SpriteMaterial({toneMapped:false,map:smokeTexture(),color:0xbfc4c8,depthWrite:false}))
+  gun.add(flash,wisp)
+  // This light stays in the scene at zero power. A new light would recompile every shader.
+  const muzzle=new T.PointLight(0xffa850,0,13,1.6)
+  scene.add(muzzle)
+  const from=new T.Vector3(),to=new T.Vector3()
+  const heard=state.guards.map(g=>g.lastShot)
+  // Suppressed guns show a small flash.
+  const blaze={SR4:.13,V9:.1,K9:.27,M12:.4},power={SR4:3,V9:2,K9:8,M12:13}
+  let lastShot,shade=1
+  const casing=new T.Mesh(new T.CylinderGeometry(.004,.0045,.026,8),new T.MeshStandardMaterial({color:0xeeba67,metalness:.38}))
   fore.add(casing)
   let walk=0
   const rain=level.id===3,storm=level.id===8
   const stride=rain?6:3
-  const flakes=new Float32Array(stride*(rain?1500:storm?2750:[1,2,4].includes(level.id)?1050:0))
+  const flakes=new Float32Array(stride*(rain?1500:storm?2750:level.id<3?1050:0))
   for(let i=0;i<flakes.length;i+=stride) {
     flakes[i]=state.player.x+Math.random()*36-18
     flakes[i+1]=eye(state.player)+Math.random()*36-18
@@ -126,24 +148,36 @@ export async function createView(state) {
   points.setAttribute('position',new T.BufferAttribute(flakes,3))
   const weather=rain?
     new T.LineSegments(points,new T.LineBasicMaterial({color:0xc2dff6,transparent:true,opacity:.33,depthWrite:false})):
-    new T.Points(points,new T.PointsMaterial({color:0xf1fbff,size:storm?.069:.046,transparent:true,opacity:.66,depthWrite:false}))
+    new T.Points(points,new T.PointsMaterial({color:0xf1fbff,map:flakeTexture(),size:storm?.105:.074,transparent:true,opacity:.8,depthWrite:false}))
   weather.frustumCulled=false
   if(flakes.length) scene.add(weather)
+  let scale=1
   function resize() {
     const w=document.body.clientWidth,h=document.body.clientHeight
-    renderer.setPixelRatio(Math.min(devicePixelRatio,1.8,Math.sqrt(1650000/(w*h))))
+    renderer.setPixelRatio(Math.min(devicePixelRatio,1.8,Math.sqrt(1650000/(w*h)))*scale)
     renderer.setSize(w,h,false)
     camera.aspect=eyeCam.aspect=w/h
     eyeCam.updateProjectionMatrix()
   }
   resize()
+  const covered=(x,z)=>level.roofs?.some(([cx,cz,w,d])=>Math.abs(x-cx)<w/2 && Math.abs(z-cz)<d/2) ||
+    level.hangars.some(([hx,hz])=>Math.abs(hx-x)<8 && Math.abs(hz-z)<8) ||
+    cabins.some(c=>Math.abs(x-c.x)<c.w/2 && Math.abs(z-c.z)<c.d/2)
+  const splash=rain && createSplashes(scene,covered)
+  // The camera can be above the muzzle, so start slightly low and to the right.
+  function impact(hit) {
+    if(hit.material!=='blast') {
+      from.set(.13,-.12,-.9).applyQuaternion(camera.quaternion).add(camera.position)
+      effects.tracer(from,to.set(hit.x,hit.y,hit.z),.012)
+    }
+    effects.impact(hit)
+  }
   addEventListener('resize',resize)
   document.body.prepend(renderer.domElement)
   const projected=new T.Vector3()
   function render(s,input,dt) {
     const p=s.player,t=s.time+(s.fall||0),pace=Math.hypot(input.x,input.z)
     walk+=dt*(p.prone?3:p.crouch?6:10)*pace
-    chips.animate(dt)
     const aim=sight(p),fall=s.fall||0
     const drop=Math.min(eye(p)-ground(p.x,p.z)-.28,4.905*fall*fall)
     camera.position.set(p.x,eye(p)-drop,p.z)
@@ -178,10 +212,14 @@ export async function createView(state) {
     if (world.dish && s.stage<4) world.dish.rotation.y=Math.PI+.76*Math.cos(t*.36)
     world.lights.forEach(l=>l.visible=s.stage<(world.runway?2:4) && t%1.6<1)
     smoke.forEach((m,i)=>{
-      const f=(t*.42+i/9)%1
-      m.position.set(exit.x+f*2, .2+f*5,exit.z+Math.sin(i+t)*.45)
-      m.material.opacity=(1-f)*.85
+      const f=(t*.16+i/14)%1
+      m.position.set(exit.x+f*f*4.2+Math.sin(i*2.1+t*.6)*f*.5,flare.position.y+f*6.2,exit.z+Math.sin(i*1.7+t*.5)*f*.9)
+      m.scale.setScalar(.7+f*4.4)
+      m.material.color.lerpColors(fresh,stale,f)
+      m.material.opacity=Math.min(1,f*9)*(1-f)**1.4*.95
+      m.material.rotation=i*2.4+t*(i%2?.12:-.12)
     })
+    flare.scale.setScalar(2.2+.5*Math.sin(t*31)*Math.sin(t*17))
     cameras.forEach(({body,lamp},i)=>{
       const c=s.cameras[i]
       body.position.set(c.x,3.6,c.z)
@@ -191,6 +229,13 @@ export async function createView(state) {
     guards.forEach((animate,i)=>{
       const g=s.guards[i]
       animate(g,ground(g.x,g.z),t,p,input.scope)
+      if(g.lastShot!==heard[i] && t-g.lastShot<.1) {
+        heard[i]=g.lastShot
+        from.set(g.x+Math.sin(g.yaw)*.8,ground(g.x,g.z)+1.42,g.z-Math.cos(g.yaw)*.8)
+        // Pass beside the camera so the streak shows where the shot came from.
+        to.set(i%2?.42:-.42,-.1,0).applyQuaternion(camera.quaternion).add(camera.position)
+        effects.tracer(from,to,.03)
+      }
     })
     for (let i=0;i<flakes.length;i+=stride) {
       flakes[i]+=dt*(storm?8+Math.sin(t)*4:rain?3:1.5)
@@ -202,9 +247,7 @@ export async function createView(state) {
       // Keep flakes outside the near plane and out of the covered rooms.
       const x=flakes[i],z=flakes[i+2]
       if((x-p.x)**2+(z-p.z)**2<1 || (world.runway && (ground(x,z)<-2.9 || (x>=72 && x<80 && Math.abs(z-7)<1.7))) ||
-        level.roofs?.some(([cx,cz,w,d])=>Math.abs(x-cx)<w/2 && Math.abs(z-cz)<d/2) ||
-        level.hangars.some(([hx,hz])=>Math.abs(hx-x)<8 && Math.abs(hz-z)<8) ||
-        cabins.some(c=>Math.abs(x-c.x)<c.w/2 && Math.abs(z-c.z)<c.d/2)) {
+        covered(x,z)) {
         flakes[i+1]=eye(p)+17
       }
       if(rain) {
@@ -214,6 +257,11 @@ export async function createView(state) {
       }
     }
     points.attributes.position.needsUpdate=true
+    effects.animate(dt)
+    if(splash) splash(p,dt)
+    const since=t-(p.lastShot??-1)
+    muzzle.intensity=since<.07?power[p.weapon]*(1-since/.07):0
+    if(muzzle.intensity) muzzle.position.set(.15,-.1,-1.1).applyQuaternion(camera.quaternion).add(camera.position)
     renderer.clear()
     renderer.render(scene,camera)
     if(!input.scope) {
@@ -235,6 +283,21 @@ export async function createView(state) {
       }
       gun.rotation.set(kick*.052-reload*.36-aim.pitch*.06,reload*.26,-reload*.55-aim.roll*.7+(p.prone?.115:0)+(p.weapon==='V9'?.11:0))
       flash.visible=age<.055
+      if(flash.visible && p.lastShot!==lastShot) {
+        lastShot=p.lastShot
+        flash.material.rotation=Math.random()*6.28
+        flash.scale.setScalar(blaze[p.weapon]*(.8+Math.random()*.4))
+      }
+      const haze=age/.5
+      wisp.visible=haze<1
+      wisp.position.set(.01,.03+haze*.07,flash.position.z+.02)
+      wisp.scale.setScalar(.05+haze*.16)
+      wisp.material.opacity=.3*(1-haze)**2
+      // Dim the gun under a roof and brighten it during a shot.
+      shade+=((covered(p.x,p.z)?.55:1)-shade)*Math.min(1,dt*5)
+      light.intensity=2.6*shade
+      fill.intensity=1.35*(.6+.4*shade)+(flash.visible?blaze[p.weapon]*4:0)
+      fore.environmentIntensity=.85*shade
       const ejection=age-(M12.visible?.28:0)
       casing.visible=ejection>=0 && ejection<.21
       if(casing.visible) {
@@ -247,11 +310,15 @@ export async function createView(state) {
     const o=target(s)
     if(o) return projected.set(o.x,ground(o.x,o.z)+2.3,o.z).project(camera)
   }
+  function detail(value) {
+    scale=value
+    resize()
+  }
   function dispose() {
     removeEventListener('resize',resize)
     renderer.dispose()
     renderer.forceContextLoss()
     renderer.domElement.remove()
   }
-  return {render,impact:chips.impact,dispose}
+  return {render,impact,detail,dispose}
 }

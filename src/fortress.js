@@ -1,3 +1,5 @@
+import { finishSurface } from './freight.js'
+
 const bulwarks=[
   [-25,21,14,4,9],[13,21,44,4,8],[55,21,18,4,9],
   [-23,18,7,10,13],[-6,18,6,10,12],[32,18,6,10,12],[51,18,7,10,13],
@@ -54,23 +56,120 @@ export const fortress={
     [[-4,-20],[-4,-14]], [[23,-20],[29,-20],[29,-27]],
     [[45,-31],[39,-25]],[[40,-31],[30,-32]],[[44,-23],[34,-22]],[[38,-35],[18,-35]]
   ],
-  build({scene,T,b,metal,glass,cement,ice,field,glow,sign,tower,lights,ground}) {
+  build({scene,T,b,metal,glass,cement,ice,field,glow,sign,tower,lights,ground,batch,wear}) {
     const iron=0x333e4a,black=0x1c242d,oxide=0xb63f25
     // The radio lies beside an abandoned transport on the pass.
     field.Hauler.position.set(-8,ground(-8,71),71)
     field.Hauler.rotation.set(0,.15,-.13)
     scene.add(field.Hauler)
-    for(const [x,z,w,d,h] of bulwarks) {
-      cement.box(0x9aa0a2,x,h*.5,z,w,h,d)
-      cement.box(0x596573,x,1,z,w+.28,2,d+.28)
-      b.box(iron,x,h-.55,z,w+.44,1,d+.44)
-      ice.box(0xfafcff,x,h+.12,z,w+.48,.24,d+.48)
-      for(let i=.65;i<w;i+=2.7) {
-        const u=x+i-w/2
-        b.box(iron,u,h*.54,z+d/2,.27,h*.81,.48)
-        if(i+1.9<w) {
-          b.box(black,u+1.31,h-2,z+d/2+.06,1.87,.65,.23)
-          glass.box(0xffbc6f,u+1.36,h-2,z+d/2+.18,1.55,.26,.03)
+    const steel=batch(scene),stone=batch(scene),cloth=batch(scene),rust=batch(scene)
+    const frost=new T.ConeGeometry(1,1,5,1,true).rotateX(Math.PI)
+    const sides=[-1,1]
+    function ledge(x,y,z,w) {
+      steel.box(iron,x,y,z,w,.13,.32)
+      ice.box(0xf6fcff,x,y+.104,z,w+.04,.095,.34)
+      const start=x+Math.sin(z+x)*w*.31
+      for(let j=0;j<5;j++) {
+        const length=.09+.41*Math.cos(x*3+j*1.8)**4
+        ice.shape(frost,0xc0d8eb,start+j*.084-.17,y-length/2,z+.15,.036,length,.039)
+      }
+    }
+    function windowBay(x,y,z,w,h,lit) {
+      // The reveals project out to the shutter faces. Panes sit at the wall.
+      steel.box(black,x,y,z+.035,w+.14,h+.12,.09)
+      const panes=lit?glass:steel
+      panes.box(lit || 0x516275,x,y,z+.09,w-.13,h-.16,.028)
+      for(const side of sides) {
+        steel.box(iron,x+side*w/2,y,z+.135,.125,h,.28)
+        steel.box(iron,x,y+side*h/2,z+.11,w+.12,.115,.25)
+      }
+      steel.box(black,x,y+h*.17,z+.114,w,.058,.05)
+      const count=Math.ceil(w/.85)
+      for(let j=1;j<count;j++) steel.box(iron,x+w*(j/count-.5),y,z+.136,.067,h,.095)
+      ledge(x,y-h/2-.08,z+.15,w+.32)
+    }
+    function vent(x,y,z,w) {
+      steel.box(black,x,y,z,w,.87,.16)
+      for(let j=-2;j<=2;j++) steel.box(0x8393a3,x,y+j*.14,z+.11,w-.13,.067,.13)
+      ledge(x,y+.48,z+.04,w+.09)
+    }
+    function door(x,z,wide) {
+      const w=wide?3.65:1.48,h=wide?3.23:2.46
+      steel.box(black,x,h/2,z+.05,w+.32,h+.16,.18)
+      if(wide) {
+        metal.box(0x848c95,x,h/2,z+.14,w,h,.045)
+        for(let j=1;j<7;j++) steel.box(iron,x,j*h/7,z+.18,w,.055,.06)
+      } else {
+        steel.box(0x798b90,x,h/2,z+.14,w,h,.054)
+        steel.box(black,x,1.66,z+.18,.69,.42,.05)
+        glass.box(0x927f63,x,1.66,z+.21,.59,.29,.02)
+        steel.box(black,x+.47,1.06,z+.2,.22,.08,.07)
+        for(const y of [.36,2.09]) rust.box(0xd5c4a2,x-.69,y,z+.2,.13,.28,.075)
+      }
+      ledge(x,h+.16,z+.15,w+.58)
+      steel.box(black,x,h+.48,z+.14,.96,.26,.24)
+      glass.box(0xffda96,x,h+.46,z+.27,.79,.128,.04)
+      if(wide && (x===13 || x===39)) {
+        const light=new T.PointLight(0xffbb77,9,4.4)
+        light.position.set(x,h+.31,z+.78)
+        scene.add(light)
+      }
+    }
+    for(const [i,[x,z,w,d,h]] of bulwarks.entries()) {
+      const rampart=i<3,gate=i>=3 && i<=6
+      // The gate towers overlap the curtain wall. Stagger the facing to avoid coplanar faces.
+      const face=z+d/2-(rampart?.04:0)
+      cement.box(gate?0xa9b0b6:0xbcc2ca,x,h/2,z-(rampart?.02:0),w,h,d-(rampart?.04:0))
+      stone.box(0x9eafc3,x,.91,z,w+(gate?.12:.06),1.82,d+(gate?.14:.05))
+      steel.box(iron,x,h-.27,z,w+.3,.54,d+.34)
+      ice.box(0xfafcff,x,h+.1,z,w+.46,.2,d+.48)
+      if(rampart) {
+        // Leave the middle bays free for the relay sign and colours.
+        if(i===1) {
+          steel.box(iron,13,5.8,23.2,12.2,2.31,.35)
+          ledge(13,7.01,23.34,12.35)
+          for(const side of sides) {
+            const u=13+side*6.67
+            cement.box(0x929aa0,u,3.75,23.08,.69,7.5,.4)
+            stone.box(0xa2a9ad,u,1.23,23.13,.9,2.46,.42)
+            ledge(u,2.5,23.23,.98)
+            const pipe=u+side*.56
+            rust.beam(0xfbc296,pipe,.15,23.16,pipe,7.67,23.16,.13)
+            for(const y of [.63,2.15,4.4,6.78]) steel.box(iron,pipe,y,23.16,.32,.13,.35)
+          }
+          for(const u of [4,8.5,13,17.5,22]) {
+            if(u===13) door(u,face,true)
+            else vent(u,2.6,face+.065,2.25)
+          }
+        }
+      } else {
+        const bays=w>12?4:w>7?3:2
+        const span=(w-1.38)/bays
+        for(let j=0;j<bays;j++) {
+          if(h<6 && j===1) continue
+          const u=x+span*(j+.5-bays/2)
+          if(!gate && (i+j)%4===1) vent(u,h-1.48,face+.045,span*.69)
+          else windowBay(u,h-(gate?1.95:1.54),face,span-.48,gate?1.94:1.18,
+            (i+j)%3===0?0:(i+j)%2?0xedaf69:0xa99676)
+        }
+        if(gate) {
+          for(const side of sides) vent(x+side*1.2,6.6,face+.07,1.47)
+          if(w===6) door(x,face,false)
+        } else if(i!==9) door(x,face,w>=10)
+      }
+      for(const side of sides) {
+        const u=x+side*(w/2-.34)
+        cement.box(0x939ea9,u,h*.47,face+.075,.54,h*.94,.29)
+        stone.box(0x8695a0,u,1.32,face+.12,.66,2.64,.32)
+        ledge(u,2.68,face+.17,.7)
+        // Drain runs on the flanks, visible on approach through either gate.
+        const edge=x+side*(w/2+.12)
+        rust.beam(0xbdb3af,edge,.24,z,edge,h-.33,z,.112)
+        for(let y=.58;y<h-.35;y+=2.28) steel.box(iron,edge,y,z,.274,.11,.32)
+        if(d>=7) {
+          steel.box(iron,edge,2.95,z-d*.25,.19,1.18,1.8)
+          for(let j=-3;j<=3;j++) steel.box(0x8191a6,edge+side*.11,2.95+j*.13,z-d*.25,.13,.07,1.61)
+          ice.box(0xffffff,edge,3.6,z-d*.25,.3,.15,1.91)
         }
       }
     }
@@ -85,15 +184,64 @@ export const fortress={
       }
       glass.box(0xffd487,x,5.42,22.6,w*.68,.15,.23)
     }
+    // Corrugate the cloth across the hanging rod. The hem hangs unevenly under its own weight.
+    const flag=new T.PlaneGeometry(1.82,5.2,16,16).toNonIndexed()
+    const vertices=flag.attributes.position,colors=[]
+    for(let i=0;i<vertices.count;i+=3) {
+      const row=Math.floor(i/96),column=Math.floor(i/6)%16
+      const stripe=row===1 || row===14 || (Math.abs(column-7.5)+Math.abs(row-7.5)===4)
+      const tint=new T.Color(stripe?0xffe4ad:0xee4526)
+      for(let j=i;j<i+3;j++) {
+        const x=vertices.getX(j),y=vertices.getY(j),t=.5-y/5.2
+        const fold=Math.cos(x*14+t*1.5)
+        vertices.setXYZ(j,x,y-.14*t*(1-x*x),(.048+t*.035)*fold+.038*t*Math.sin(x*7))
+        tint.clone().multiplyScalar(.8+.2*fold).toArray(colors,3*j)
+      }
+    }
+    flag.setAttribute('color',new T.Float32BufferAttribute(new Float32Array(colors),3))
+    flag.computeVertexNormals()
     for(const x of [1,25,53,-23]) {
-      metal.box(oxide,x,5.85,23.42,1.72,6.2,.05)
-      b.box(0xe3d3ae,x,6.05,23.46,.35,4.4,.05)
+      steel.beam(iron,x-1.24,7.68,23.48,x+1.24,7.68,23.48,.075)
+      for(const side of sides) steel.box(iron,x+side*1.11,7.68,23.23,.12,.18,.66)
+      cloth.shape(flag,null,x,5.07,23.48,1,1,1)
     }
     sign(scene,'NORTH   /   RELAY',13,5.8,23.39,12,2.12,'#212c34')
     for(const [x,z,name] of stations) {
       sign(scene,name,x,1.31,z+.071,.95,.44,'#142734','#ffca8c')
       glow(scene,x+.77,1.09,z+.18,0x67ffcd,1.2)
+      // Insulated field receiver and antenna on the end bay of the console.
+      const u=x-.83
+      steel.box(0x5e7167,u,1.19,z-.1,.45,.37,.46)
+      steel.box(black,u,1.19,z+.14,.39,.29,.038)
+      glass.box(0xa1d9c7,u,1.24,z+.165,.3,.092,.018)
+      for(const dx of [-.12,0,.12]) steel.beam(0xa5acaa,u+dx,1.12,z+.15,u+dx,1.12,z+.2,.04)
+      steel.beam(iron,u-.15,1.37,z-.25,u-.15,1.92,z-.25,.017)
+      ice.box(0xf0f6ff,u,1.395,z-.12,.46,.055,.36)
+      for(const side of sides) {
+        steel.box(iron,x+side*1.08,.49,z,.09,.94,1.01)
+        rust.box(0xc4a086,x+side*1.08,.11,z,.13,.16,1.02)
+      }
     }
+    // Anchor the mast in a low concrete plinth. Keep the cabinets inside the mast footprint.
+    cement.box(0xacb8c1,10,.35,-26.6,2,.7,1.6)
+    steel.box(iron,10,.74,-26.6,2,.1,1.6)
+    for(const side of sides) {
+      const x=10+side*.47
+      steel.box(0x718797,x,1.66,-26.25,.89,1.77,.89)
+      steel.box(iron,x,1.66,-25.79,.79,1.58,.05)
+      vent(x,1.39,-25.74,.65)
+      glass.box(side>0?0xea613c:0x80daab,x,2.06,-25.74,.21,.06,.04)
+      ice.box(0xf6fcff,x,2.6,-26.25,.94,.12,.97)
+      for(let j=0;j<3;j++) {
+        const u=x+side*(.13*j-.17)
+        steel.beam(j===0?oxide:black,u,2.56,-26.32,u,5+j*.32,-26.32,.049)
+        steel.beam(black,u,5+j*.32,-26.32,10,5.45+j*.32,-26.6,.049)
+      }
+    }
+    finishSurface(T,steel,wear,'steel',1,2.4)
+    finishSurface(T,stone,wear,'masonry',2,1.48)
+    finishSurface(T,rust,wear,'rust',2.5,1.2)
+    finishSurface(T,cloth,wear,'fabric',.25,3)
     tower(b,10,0,-26.6,33)
     for(const x of [-22,51]) tower(b,x,13,18,12)
     for(let j=0;j<4;j++) {

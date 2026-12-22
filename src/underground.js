@@ -1,4 +1,6 @@
 // Chapter 6. The lab is carved as rooms [x0,z0,x1,z1,style,ceiling,floor] on a one metre grid.
+import { surfaces } from './surfaces.js'
+
 // Rock fills every other cell. Collision, walls, floors and ceilings follow from this list.
 const east=52,south=62
 const clamp=(n,a,b)=>Math.max(a,Math.min(n,b))
@@ -106,7 +108,67 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     }
   })
   basalt.wrapS=basalt.wrapT=T.RepeatWrapping
-  const stone=batch(scene),pane=batch(scene)
+  const stone=batch(scene),pane=batch(scene),gear=batch(scene)
+  const {skin:finishWith,paint,atlas,decals}=surfaces(texture,6061)
+  const boxes={colours:['#c9b88a','#8a6a2e','#3f6a5a','#7d4630','#54606a','#d8d2c0'],back:'#15181a',lean:false,min:.03,max:.05}
+  // Instrument faces, tape boxes, papers and light pools share one texture.
+  const sheet=atlas(1024,[
+    ['breaker',192,256,paint.fuses({label:'CCTV  POWER',cols:5,rows:3})],
+    ['locker',128,224,paint.locker({base:[84,96,100]})],
+    // Tape machine: two wells for the reels above a head block and a meter bridge.
+    ['deck',256,192,(ctx,w,h)=>{
+      ctx.save()
+      ctx.translate(0,h*.6)
+      paint.panel({dials:3,face:[58,64,68]})(ctx,w,h*.4)
+      ctx.restore()
+      ctx.fillStyle='#3a4246'
+      ctx.fillRect(0,0,w,h*.6)
+      ctx.fillStyle='#ffffff2e'
+      ctx.fillRect(0,0,w,3)
+      for(const x of [w/2-67,w/2+67]) {
+        ctx.fillStyle='#15191b'
+        ctx.beginPath()
+        ctx.arc(x,69,46,0,7)
+        ctx.fill()
+        ctx.strokeStyle='#ffffff40'
+        ctx.lineWidth=2
+        ctx.beginPath()
+        ctx.arc(x,69,47,.6,2.6)
+        ctx.stroke()
+      }
+      ctx.fillStyle='#1c2022'
+      ctx.fillRect(w/2-17,54,34,58)
+      ctx.fillStyle='#b9c0c4'
+      ctx.fillRect(w/2-11,90,22,14)
+      ctx.fillStyle='#d9d3bd'
+      ctx.fillRect(w/2-15,8,30,12)
+    }],
+    ['board',256,160,paint.board({head:'TAKES',cork:[122,112,98],frame:[60,66,70]})],
+    ['reel',128,128,paint.reel()],
+    ['rim',16,16,(ctx,w,h)=>{
+      ctx.fillStyle='#3a2a20'
+      ctx.fillRect(0,0,w,h)
+    }],
+    ['vu',256,128,paint.panel({dials:4,face:[40,46,50]})],
+    ['lines',256,128,paint.panel({dials:3,face:[46,52,50],lamps:['#3ad6a0','#ffa238','#3ad6a0']})],
+    ['screen',160,128,paint.screen({head:'FORTRESS 20:10'})],
+    ['foam',128,128,paint.grille({base:[74,53,80],holes:true})],
+    ['pool',128,128,paint.soft({colour:[255,196,128],alpha:.5})],
+    ['order',96,128,paint.sheet({head:'ORDER 0412',stamp:'TAKE 7'})],
+    ['script',96,128,paint.sheet({rows:14,page:'#e9e2cf'})],
+    ['stencil',192,128,paint.stencil({base:[85,96,61],lines:['LAB 9','FORTRESS'],boards:5,mark:'09'})],
+    ['wash',64,128,paint.soft({colour:[255,190,120],alpha:.42,shape:'band'})],
+    ['gauges',256,128,paint.panel({dials:3})],
+    ['hazard',192,96,paint.stencil({base:[217,165,32],ink:'#1c1c1c',lines:['DANGER','440 V'],hazard:true})],
+    ['grille',128,96,paint.grille({base:[58,64,68]})],
+    ['speaker',96,96,paint.grille({base:[40,44,46],holes:true})],
+    ['plate',128,96,paint.plate({text:'LAB 9',small:'POWER'})],
+    ['cradle',128,96,paint.plate({text:'MASTER',small:'REEL 0412',base:[143,47,26]})],
+    ['tapes',256,64,paint.spines(boxes)],
+    ['tapes2',256,64,paint.spines(boxes)],
+    ['shadow',64,64,paint.soft({alpha:.55})]
+  ])
+  const art=decals(scene,sheet)
   const skin={lab:cement,tunnel:cement,hall:cement,duct:metal,cave:stone}
   const tone={lab:[0xd4dadd,0x8d979c,0xc3c9cc],tunnel:[0x7d8387,0x5b6063,0x6f7477],hall:[0x8c9193,0x666b6d,0x777c7e],
     duct:[0x8f9aa0,0x6f7a82,0x89949a],cave:[0x5d534b,0x4b433d,0x514942]}
@@ -141,7 +203,9 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
   const intake=group(scene,-30.25,5.3,55.5),vanes=batch(intake)
   for(let i=0;i<3;i++) vanes.box(0x1a1f23,0,0,0,.05,2.4,.44,turn(0,i*Math.PI/3).multiply(turn(.5)))
   vanes.finish().castShadow=false
-  sign(scene,'VENT 3  /  INTAKE',-24,5.75,53.53,2.6,.42,'#2c3438','#e9c38f')
+  // The sign stands on a plate in front of the duct ribs.
+  box(dark,-24,5.75,53.64,2.76,.56,.06)
+  sign(scene,'VENT 3  /  INTAKE',-24,5.75,53.675,2.6,.42,'#2c3438','#e9c38f')
   for(const [z,lean] of [[53.9,.5],[54.6,.8],[57.1,-.6]]) beam(steel,-11.6,4,z,-11.2+Math.abs(lean),6.3,z+lean,.035)
   for(let i=0;i<4;i++) box(i%2?black:hazard,-12,4.03,54+i,.9,.03,1)
   for(const x of [-18,-13]) {
@@ -183,11 +247,14 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     stone.stone(0x3f3833,17.5+(side<2?u:side===2?-5:5),.12,51.5+(side<2?(side?6:-6):u),r,.3,r*.8,turn(i))
   }
   for(const z of [48,53.5]) {
-    metal.box(0x3f6a5a,11,.9,z,1.6,1.8,3)
+    gear.box(0x3f6a5a,11,.9,z,1.6,1.8,3)
+    art.quad('gauges',10.194,1.25,z+.75,1.1,.55,-Math.PI/2)
+    art.quad('hazard',11.806,1.25,z,.9,.45,Math.PI/2)
+    box(steel,11,.05,z,1.8,.1,3.2)
     box(black,11,1.84,z,1.7,.08,3.1)
     beam(0x5a6a70,11.5,1.5,z,14,.3,z,.13)
     beam(0x5a6a70,11,1.8,z-.8,11,11.8,z-.8,.12)
-    glass.box(0x62ffb0,10.18,1.4,z+1,.03,.1,.3)
+    glass.box(0x62ffb0,10.18,1.68,z+1,.03,.1,.3)
   }
   beam(0x5a6a70,11,11.6,52.7,11,11.6,31,.12)
   beam(0x5a6a70,11,11.6,31,19,11.6,29.8,.12)
@@ -208,7 +275,9 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     if(i<22) stone.stone(0x514942,-3+rng()*26,12,31+rng()*27,2+rng()*2,.7+rng()*.6,2+rng()*2,turn(i))
   }
   box(black,6,2.3,25.62,3.2,1.5,.14)
-  for(let i=0;i<8;i++) for(let j=0;j<3;j++) glass.box((i*3+j)%5?0x3ad6a0:0xffa238,4.75+i*.36,1.85+j*.42,25.7,.14,.08,.03)
+  art.quad('speaker',4.95,2.45,25.694,.8,.8)
+  art.quad('lines',6.45,2.5,25.694,1.9,.95)
+  for(let i=0;i<6;i++) glass.box(i%3?0x3ad6a0:0xffa238,5.6+i*.34,1.8,25.7,.12,.06,.03)
   beam(black,7.4,3,25.6,7.4,8.9,25.6,.04)
   beam(black,7.4,8.9,25.6,19,8.9,29.6,.04)
   sign(scene,'LAB  WING',19,5.3,29.53,3,.7,'#d4dadd','#1a2228')
@@ -251,9 +320,16 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
 
   // Power hall: two generators and the breaker wall that feeds the cameras.
   const flywheels=[-25,-19.5].map(x=>{
-    metal.box(0x8a6a2e,x,1.2,38.5,3,2.4,5)
+    gear.box(0x8a6a2e,x,1.2,38.5,3,2.4,5)
     box(black,x,2.44,38.5,3.1,.08,5.1)
-    for(let i=0;i<6;i++) box(black,x,.7+i*.26,35.98,2.2,.05,.04)
+    box(steel,x,.06,38.5,3.2,.12,5.2)
+    art.quad('grille',x-.55,1.2,35.994,1.5,1.2,Math.PI)
+    art.quad('hazard',x+.85,1.72,35.994,.9,.45,Math.PI)
+    art.quad('gauges',x+.85,1.05,35.994,.9,.45,Math.PI)
+    for(const side of [-1,1]) {
+      art.quad('grille',x+side*1.506,1.3,38.1,2.4,1.3,side*Math.PI/2)
+      art.quad('plate',x+side*1.506,1.6,40.2,.7,.52,side*Math.PI/2)
+    }
     beam(steel,x+.9,2.4,37,x+.9,5.2,37,.11)
     const wheel=group(scene,x,1.3,41.14),rim=batch(wheel)
     rim.shape(ring,0x1d2326,0,0,0,.9,.9,.9)
@@ -262,7 +338,8 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     return wheel
   })
   box(dark,-22,1.1,28.2,3,2.2,.6)
-  for(let i=0;i<9;i++) for(let j=0;j<3;j++) glass.box((i+j)%4?0x62ffb0:0xffa238,-23.2+i*.3,1.2+j*.3,28.52,.12,.12,.03)
+  for(const x of [-22.85,-21.6]) art.quad('breaker',x,1.15,28.506,1.2,1.7)
+  for(let i=0;i<6;i++) glass.box(i%4?0x62ffb0:0xffa238,-23.3+i*.4,2.1,28.51,.1,.05,.02)
   box(0xb5321c,-20.8,1.25,28.56,.12,.6,.12)
   const breaker=glow(scene,-20.8,1.7,28.7,0x52ffb0,1.5)
   sign(scene,'POWER  /  CCTV',-22,2.75,27.53,2.6,.5,'#16424b','#70ffdd')
@@ -301,9 +378,21 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
   cement.box(0xb9a98c,-14,.475,6.6,9,.95,1)
   cement.box(0xb9a98c,-14,.45,10.2,4,.9,1.4)
   for(let i=0;i<4;i++) {
-    box(dark,-17.3+i*2.2,1.1,6.6,.5,.3,.42)
+    // Typewriter with a sheet in the roller, its keys and the finished pages beside it.
+    const x=-17.3+i*2.2
+    box(dark,x,1.1,6.6,.5,.3,.42)
+    box(0xe9e2cf,x,1.34,6.52,.3,.26,.01)
+    box(black,x,.99,6.88,.44,.05,.14)
+    art.quad('script',x+.5,.954,6.72,.24,.34,i*.3-.4,-Math.PI/2)
+    art.quad('order',x-.52,.955,6.8,.24,.34,.2-i*.2,-Math.PI/2)
     glass.box(0xffe2b0,-16.6+i*2.2,1.3,6.3,.12,.24,.12)
   }
+  for(let i=0;i<6;i++) art.quad(i%2?'script':'order',-15.4+i*.55,.904+i*.001,10.2+Math.sin(i*2)*.3,.28,.4,i*1.3,-Math.PI/2)
+  box(dark,-12.6,.98,10.3,.5,.16,.36)
+  art.quad('tapes',-12.6,.98,10.484,.5,.16)
+  art.slab(b,dark,'board',-7.53,1.9,10,2.2,1.38,-Math.PI/2)
+  art.slab(b,0x54606a,'locker',-20.43,.98,12.9,.9,1.9,Math.PI/2,.14)
+  art.slab(b,0x54606a,'locker',-20.43,.98,7.1,.9,1.9,Math.PI/2,.14)
   sign(scene,'ORDER 0412   /   TAKE 7   /   APPROVED',-14,3.1,5.53,6.4,.6,'#e9e2cf','#3a2a1e')
   const chart=texture(256,ctx=>{
     ctx.fillStyle='#d8cfb6'
@@ -337,6 +426,7 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     box(black,x,2.61,z,3.5,.12,3.5)
     box(0x3a2a3a,x,.03,z,3,.02,3)
     box(0x4a3550,x-out*1.6,1.3,z,.12,2.5,3.2)
+    for(let i=0;i<3;i++) for(let j=0;j<2;j++) art.quad('foam',x-out*1.536,.68+j*1.24,z-1.04+i*1.04,1.04,1.24,out*Math.PI/2)
     beam(steel,x,0,z,x,1.45,z,.025)
     b.stone(dark,x,1.55,z,.07,.11,.07)
     box(dark,x+out*.7,1.05,z+.5,.5,.03,.4,turn(.5,-.5))
@@ -346,18 +436,29 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
   const onAir=[[2.2,3.2],[23.8,9.8]].map(([x,z])=>glow(scene,x+(x<13?1.9:-1.9),2.36,z,0xff3b2e,1.5))
   const reels=[]
   for(const x of [9,17]) {
-    metal.box(dark,x,1.2,7,1,2.4,6)
+    gear.box(dark,x,1.2,7,1,2.4,6)
     for(const side of [-1,1]) {
-      for(let i=0;i<10;i++) for(let j=0;j<2;j++) glass.box((i+j+x)%3?0x62ffb0:0xffa238,x+side*.52,.5+j*.22,4.4+i*.56,.03,.07,.2)
-      if(side*(13-x)>0) for(const z of [5,6,8,9]) reels.push([x+side*.54,1.75,z,side*Math.PI/2,z%2?2.6:-1.9])
+      const face=x+side*.506,yaw=side*Math.PI/2
+      if(side*(13-x)>0) {
+        // The inner face carries two tape machines with a shelf of takes between them.
+        for(const z of [5.5,8.5]) art.quad('deck',face,1.55,z,1.9,1.45,yaw)
+        for(let j=0;j<4;j++) art.quad(j%2?'tapes2':'tapes',face,.5+j*.5,7,.96,.4,yaw)
+        for(const z of [5,6,8,9]) reels.push([x+side*.54,1.75,z,yaw,z%2?2.6:-1.9])
+      } else for(let j=0;j<4;j++) for(let i=0;i<3;i++) art.quad((i+j)%2?'tapes2':'tapes',face,.44+j*.52,5+i*2,1.96,.42,yaw)
+      for(let i=0;i<5;i++) glass.box((i+x)%3?0x62ffb0:0xffa238,x+side*.515,2.3,4.6+i*1.2,.02,.05,.16)
     }
   }
   box(dark,13,.55,-.8,5,1.1,1.2)
   box(black,13,1.16,-.7,4.8,.06,1,turn(0,.2))
-  for(let i=0;i<14;i++) glass.box(i%4?0x62ffb0:0xffa238,10.9+i*.32,1.24,-.42,.1,.05,.1)
+  // Meter bridge on the sloped top, louvres in the plinth and a tape machine on each side of the wall display.
+  for(const side of [-1,1]) art.quad('vu',13+side*1.18,1.16+Math.cos(.2)*.034,-.7+Math.sin(.2)*.034,2.3,.92,0,.2-Math.PI/2)
+  for(const x of [11.5,14.5]) art.quad('grille',x,.5,-.194,1.6,.7)
+  art.quad('order',13,.62,-.194,.34,.46)
+  for(let i=0;i<8;i++) glass.box(i%4?0x62ffb0:0xffa238,11.25+i*.5,1.07,-.19,.08,.04,.02)
   for(const x of [7.2,18.8]) {
     box(dark,x,2.5,-1.38,2,1.5,.2)
-    reels.push([x-.45,2.75,-1.25,0,2.2],[x+.45,2.75,-1.25,0,2.2])
+    art.quad('deck',x,2.55,-1.274,1.9,1.45)
+    reels.push([x-.5,2.75,-1.25,0,2.2],[x+.5,2.75,-1.25,0,2.2])
   }
   const wave=texture(512,ctx=>{
     ctx.fillStyle='#061417'
@@ -380,12 +481,15 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
 
   // Archive: tape shelves and the empty cradle of the master reel.
   for(const x of [31.5,39]) {
-    metal.box(0x4a5258,x,1.3,6.5,1.2,2.6,10)
+    gear.box(0x4a5258,x,1.3,6.5,1.2,2.6,10)
+    for(let j=0;j<3;j++) box(dark,x,.22+j*.82,6.5,1.27,.05,10.02)
     for(const side of [-1,1]) for(let i=0;i<5;i++) for(let j=0;j<3;j++) {
-      box([0x8a6a2e,0x3f6a5a,0x7d4630,0x54606a][(i+j*2+side+1)%4],x+side*.62,.5+j*.82,2.5+i*2,.06,.6,1.7)
+      art.quad((i+j+(side>0))%2?'tapes2':'tapes',x+side*.606,.56+j*.82,2.5+i*2,1.9,.62,side*Math.PI/2)
     }
   }
   box(dark,39.6,.55,-.5,1.8,1.1,1.2)
+  art.quad('cradle',39.6,.6,.106,.9,.66)
+  art.quad('order',40.5,.955,11.6,.26,.36,.4,-Math.PI/2)
   for(const side of [-.5,.5]) box(steel,39.6+side,1.4,-.5,.08,.6,.3)
   sign(scene,'MASTER REEL  >  RAIL DOCK  20:10',38.4,2.6,-1.47,4.6,.5,'#8f2f1a')
   cement.box(0xb9a98c,40.6,.475,12.6,1.4,.95,3)
@@ -395,13 +499,16 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
   for(const z of [-4,-10]) glass.box(0xffc27a,37.44,3.4,z,.06,.25,.5)
   for(const x of [33.8,37.2]) for(let i=0;i<5;i++) box(hazard,x,.012,-12.2+i*2.4,.3,.02,1.6)
   // Every reel shares one geometry. Each frame only rewrites their matrices.
-  const proto=batch(scene)
-  proto.shape(drum,0x3a2a20,0,0,0,.3,.05,.3,turn(0,Math.PI/2))
-  proto.shape(drum,0xb9c0c4,0,0,0,.08,.08,.08,turn(0,Math.PI/2))
-  for(let i=0;i<3;i++) proto.box(0xb9c0c4,0,0,.035,.08,.62,.02,turn(0,0,i*Math.PI/3))
-  const disc=proto.finish()
-  disc.removeFromParent()
-  const spools=new T.InstancedMesh(disc.geometry,disc.material,reels.length),pose=new T.Object3D()
+  // The flanges take the reel face from the atlas. The edge shows the wound tape.
+  const disc=new T.CylinderGeometry(.3,.3,.05,20).rotateX(Math.PI/2)
+  {
+    const [u0,v0,u1,v1]=sheet.where.reel,[a,c]=sheet.where.rim,{uv,normal}=disc.attributes
+    for(let i=0;i<uv.count;i++) {
+      if(Math.abs(normal.getZ(i))>.5) uv.setXY(i,u0+uv.getX(i)*(u1-u0),v0+uv.getY(i)*(v1-v0))
+      else uv.setXY(i,a+.004,c+.004)
+    }
+  }
+  const spools=new T.InstancedMesh(disc,new T.MeshLambertMaterial({map:sheet.map}),reels.length),pose=new T.Object3D()
   spools.frustumCulled=false
   scene.add(spools)
 
@@ -417,7 +524,20 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     cement.box(0x666b6d,x,8.7,-24.5,.8,.6,21.6)
     glass.box(0xffcf8a,x,8.36,-21,.5,.08,1.6)
     if((x+24)%16===0) glow(scene,x,8.1,-21,0xffb45c,5).material.opacity=.4
+    // Each lamp throws a pool on the platform and washes the walls between the ribs.
+    art.light('pool',x,.03,-21,10,10,0,-Math.PI/2)
+    if(x<48) {
+      art.light('wash',x+4,5.2,-35.49,6.6,7)
+      art.light('wash',x+4,5.2,-13.51,6.6,7,Math.PI)
+    }
   }
+  for(const x of [-20,2,20]) {
+    const lamp=new T.PointLight(0xffc890,70,30)
+    lamp.position.set(x,6.2,-26.5)
+    scene.add(lamp)
+  }
+  art.slab(b,dark,'board',10,2.1,-13.56,2.4,1.5,Math.PI,.06)
+  for(const x of [-12,26]) art.quad('hazard',x,2,-13.505,1.2,.6,Math.PI)
   sign(scene,'FORTRESS LINE     20:10',10,6.2,-26,8,.9,'#101418','#ffb45c')
   for(const x of [6.4,13.6]) beam(steel,x,6.65,-26,x,9,-26,.03)
   for(const x of [-4,18]) box(hazard,x,3.7,-23,.5,7.4,.5)
@@ -435,10 +555,22 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
   box(black,27,2.9,-16.85,6.7,.14,6.8)
   box(black,27,2.63,-20,6.4,.4,.42)
   sign(scene,'DISPATCH',27,2.63,-20.23,2.6,.36,'#101418','#ffb45c').rotation.y=Math.PI
+  // Dispatch desk: the manifest on screen, a keyboard, the paper copy and an in-tray.
   box(dark,27,.5,-19.1,3,1,.9)
-  box(black,26.4,1.3,-19.3,.9,.6,.08)
-  glass.box(0x66ffd0,26.4,1.3,-19.25,.8,.5,.03)
-  box(0xe9e2cf,27.6,1.02,-19,.4,.02,.55,turn(.2))
+  for(let i=0;i<3;i++) {
+    box(0x39424a,26+i,.52,-18.64,.9,.72,.02)
+    box(steel,26+i,.7,-18.62,.24,.03,.03)
+  }
+  box(black,26.4,1.3,-19.41,.9,.62,.3)
+  box(black,26.4,1.02,-19.4,.3,.06,.24)
+  art.glow('screen',26.4,1.3,-19.256,.82,.54)
+  glow(scene,26.4,1.3,-19.1,0x66ffd0,1.4).material.opacity=.35
+  box(0x23282c,26.4,1.02,-18.95,.5,.03,.18)
+  box(0x6a4a32,27.6,1.008,-19,.34,.016,.46,turn(.2))
+  art.quad('order',27.6,1.02,-19,.3,.42,.2,-Math.PI/2)
+  box(0x54606a,28.1,1.04,-19.2,.34,.08,.26)
+  art.quad('script',28.1,1.082,-19.2,.3,.22,0,-Math.PI/2)
+  b.shape(drum,0xd8d4c8,25.75,1.05,-19,.045,.1,.045)
   glass.box(0xfff4e0,27,2.8,-17,1.6,.05,1.6)
   glow(scene,27,2.5,-17,0xffe6bc,3).material.opacity=.4
   const signals=[50.2,-29.2].map(x=>{
@@ -451,7 +583,7 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
   const z=-31.2
   function wagon(g,x,body) {
     const c=x+6
-    g.box(0x1b1e20,c,.2,z,11,.24,2.5)
+    g.box(0x30363a,c,.2,z,11,.24,2.5)
     for(const end of [-3.6,3.6]) {
       g.box(black,c+end,-.2,z,2.2,.3,1.8)
       for(const a of [-.7,.7]) for(const side of [-1,1]) g.shape(tyre,0x2a2d2f,c+end+a,-.25,z+side*.72,.42,.14,.42,turn(0,Math.PI/2))
@@ -459,16 +591,26 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     for(const end of [.25,11.75]) g.box(black,x+end,.1,z,.5,.2,.3)
     body(g,c)
   }
+  // Consignment label: a pale card with typed lines and a red routing mark.
+  const label=(g,x,y,face,w,h)=>{
+    g.box(0xd8d2c0,x,y,face,w,h,.02)
+    for(let i=0;i<3;i++) g.box(0x23282c,x-w*.12-(i%2)*w*.08,y+h*(.26-i*.24),face+.012,w*.6-(i%2)*w*.16,h*.1,.01)
+    g.box(0xb5321c,x+w*.36,y+h*.2,face+.012,h*.3,h*.3,.01)
+  }
   const flat=(g,c)=>{
-    g.box(0x4d5a3f,c-2.3,1.1,z,4.6,1.55,2.3)
-    g.box(0x5d5545,c+2.6,.95,z,3.4,1.25,2.2)
+    g.box(0x5d6d4c,c-2.3,1.1,z,4.6,1.55,2.3)
+    g.box(0x73694f,c+2.6,.95,z,3.4,1.25,2.2)
+    label(g,c-2.3,1.3,z+1.16,1.1,.44)
+    label(g,c+2.6,1.1,z+1.11,.8,.34)
     for(const x of [-3.6,-1,1.6,3.6]) g.box(black,c+x,1.14,z,.08,1.66,2.42)
     for(const x of [-5.2,5.2]) for(const side of [-1,1]) g.box(0x2a2d2f,c+x,.9,z+side*1.2,.1,1.2,.1)
   }
   const boxcar=(g,c)=>{
-    g.box(0x6e3524,c,1.85,z,10.6,3,2.8)
-    g.box(0x2a2d2f,c,3.42,z,10.8,.14,3)
-    g.box(0x57291c,c,1.75,z+1.42,2.6,2.6,.06)
+    g.box(0x8a452e,c,1.85,z,10.6,3,2.8)
+    g.box(0x40464a,c,3.42,z,10.8,.14,3)
+    g.box(0x6e3524,c,1.75,z+1.42,2.6,2.6,.06)
+    label(g,c-3.6,1.3,z+1.425,1,.5)
+    label(g,c+3.4,2.4,z+1.425,.7,.3)
     for(let i=0;i<9;i++) if(i<3 || i>5) g.box(0x57291c,c-4.8+i*1.2,1.85,z+1.42,.08,3,.05)
     for(let i=0;i<5;i++) g.box(black,c+4.9,.7+i*.5,z+1.46,.5,.05,.05)
   }
@@ -477,19 +619,28 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
   const cars=rake.finish(),tail=mesh(train,cars.geometry,cars.material,96)
   const head=group(scene),engine=batch(head),lit=batch(head)
   wagon(engine,26,(g,c)=>{
-    g.box(0x2b3033,c,1.85,z,10.6,3,2.8)
+    g.box(0x424a4e,c,1.85,z,10.6,3,2.8)
     g.box(black,c,3.42,z,10.8,.14,3)
     for(const x of [-4,-1.4,1.4,4]) g.box(0x1b1e20,c+x,1.85,z+1.42,.3,3,.06)
     for(let i=0;i<12;i++) g.box(i%2?black:hazard,c-4.85+i*.88,.6,z+1.43,.88,.5,.04)
     g.box(0x1b1e20,c,1.9,z+1.45,1.5,2,.08)
   })
   wagon(engine,38,(g,c)=>{
-    g.box(0x2f4a3a,c+1.6,1.5,z,7.6,2.3,2.2)
-    g.box(0x263c2f,c-3.6,1.95,z,2.8,3.2,2.8)
+    g.box(0x3f6650,c+1.6,1.5,z,7.6,2.3,2.2)
+    g.box(0x33503f,c-3.6,1.95,z,2.8,3.2,2.8)
     g.box(black,c-3.6,3.6,z,3.1,.12,3)
     for(let i=0;i<5;i++) g.box(i%2?black:hazard,c+5.44,.55+i*.36,z,.06,.36,2.2)
     g.beam(black,c+3.2,2.6,z,c+3.2,3.5,z,.2)
     for(const side of [-1,1]) g.box(0x1b1e20,c+1.6,2.75,z+side*1.2,7.4,.05,.05)
+    // Cab window frames, grab rails and louvred engine doors on the platform side.
+    for(const side of [-1,1]) g.box(black,c-3.6+side*.7,2.7,z+1.405,1.14,.94,.02)
+    for(const x of [c-4.95,c-2.25]) g.beam(hazard,x,.6,z+1.46,x,3.3,z+1.46,.03)
+    for(let i=0;i<5;i++) {
+      g.box(0x355743,c-.9+i*1.4,1.55,z+1.11,1.2,1.7,.02)
+      for(let k=0;k<5;k++) g.box(0x1f3528,c-.9+i*1.4,1+k*.28,z+1.125,1,.07,.02)
+      g.box(0xc9ced0,c-.42+i*1.4,1.6,z+1.13,.05,.2,.03)
+    }
+    label(g,c+5.2,2.2,z+1.11,.6,.3)
   })
   engine.finish()
   for(const side of [-1,1]) lit.box(0xffe2a8,40.4+side*.7,2.7,z+1.41,1,.8,.03)
@@ -503,6 +654,8 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
   let left=null
 
   stone.finish(basalt,5)
+  finishWith(gear,'steel')
+  art.finish()
   pane.finish().material=new T.MeshBasicMaterial({color:0x9fe8ff,opacity:.14,transparent:true,depthWrite:false,side:T.DoubleSide})
 
   return (s,t,dt)=>{
@@ -567,6 +720,7 @@ function drawMap(c) {
 }
 
 export const underground={
+  surfaces:['steel'],
   name:'Underground', id:6,
   spawn:{x:-27,z:55.5,yaw:Math.PI/2,pitch:0}, east, south,
   pickups:[[-22.5,54.4,'medkit'],[3.5,49,'ammo'],[17,36,'SR4'],[-17,35,'grenade'],[11,11,'medkit'],[3,-23.5,'ammo']],

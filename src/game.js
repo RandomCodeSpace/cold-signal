@@ -2,12 +2,13 @@ import { campaign } from './levels.js'
 import { target, level, chapter, selectMission, mission, tick, reload, objectives, angle, bearing, distance, interaction, nearbyPickup, pickupName, collect, clamp, restore, stance, guns, nextGun, swap, heal, assistChapter, autoReloads, throwGrenade, sight } from './mission.js'
 import { drawMap } from './map.js'
 import { createView } from './view.js'
+import { createPace } from './pace.js'
 import { audio, play } from './audio.js'
 
 const $=id=>document.getElementById(id)
 let key
 let s,view,active=false,loading=false,updatePending=false,checkpoint,sound=true,touch=navigator.maxTouchPoints>0
-let frameId,nextMap=0,last=0,message=0,hurt=0,attacker,hit=0,steps=0
+let frameId,pace,nextMap=0,message=0,hurt=0,attacker,hit=0,steps=0
 const input={x:0,z:0,scope:false,fire:false,use:false},keys=new Set()
 const fingers=new Map(), stick={x:0,z:0}
 const rotated=matchMedia('(orientation: portrait)')
@@ -213,7 +214,10 @@ async function start(saved) {
   try {
     audio(sound,level.id)
     s=restore(saved)
-    view??=await createView(s)
+    if(!view) {
+      view=await createView(s)
+      pace=createPace(view.detail)
+    }
     if(!saved && checkpoint) save(null)
     remember(level.id)
     if(!saved && level.id===1 && sound) play('departure')
@@ -240,7 +244,7 @@ function resume() {
   nextMap=0
   audio(sound,level.id)
   lock()
-  last=performance.now()
+  pace.start(performance.now())
   frameId=requestAnimationFrame(frame)
 }
 function notify(text) {
@@ -257,7 +261,7 @@ function signal(kind,data) {
     input.scope=false
     notify((data?data+' acquired / ':'')+'Ammo + medkit + grenade')
   }
-  if(kind==='blast') view.impact({...data,dx:0,dy:0,dz:0,material:'metal'})
+  if(kind==='blast') view.impact({...data,dx:0,dy:0,dz:0,material:'blast'})
   if(kind==='hit' || kind==='down') {
     hit=.22
     $('hit').style.color=kind==='hit'?'white':'#ff592e'
@@ -479,8 +483,12 @@ function updateHUD(p,marker,dt) {
 }
 function frame(now) {
   if(!active) return
-  const dt=clamp((now-last)/1000,0,.12)
-  last=now
+  const elapsed=pace.next(now)
+  if(!elapsed) {
+    frameId=requestAnimationFrame(frame)
+    return
+  }
+  const dt=clamp(elapsed/1000,0,.12)
   input.x=stick.x+keys.has('KeyD')-keys.has('KeyA')
   input.z=stick.z+keys.has('KeyW')-keys.has('KeyS')
   const length=Math.max(1,Math.hypot(input.x,input.z))

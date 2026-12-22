@@ -1,4 +1,6 @@
 // Chapter 4. Orsa at first light. A hill village in two tiers, split by a mill stream.
+import { surfaces } from './surfaces.js'
+
 const TOP=3, RAMPS=[[-14,-10],[2,8],[40,44]]
 
 function ground(x,z) {
@@ -66,6 +68,7 @@ solid('sandbag',3.5,-2.6,3,.9,1)
 for(const [x,z] of [[36,56],[37,59.5],[45,64]]) solid('bale',x,z,1.6,1.6,1.4)
 
 export const village={
+  surfaces:['plaster','masonry','planks'],
   name:'The Informant', id:4,
   spawn:{x:-24.5,z:50.2,yaw:.1,pitch:.06}, east:48, south:70,
   pickups:[[-25.3,46,'medkit'],[-8,41,'M12'],[16,29.8,'ammo'],[12,-12,'grenade'],[24,-22,'medkit'],[39,32,'ammo']],
@@ -179,7 +182,6 @@ export const village={
         ctx.fill()
       }
     })
-    const plasterMap=tile(256,(ctx,n)=>noise(ctx,n,'#e9e4da',['#d6cfc2','#f4f0e8','#cfc6b6'],2600,9))
     const tileMap=tile(256,(ctx,n)=>{
       ctx.fillStyle='#7a4a38'
       ctx.fillRect(0,0,n,n)
@@ -194,17 +196,69 @@ export const village={
         ctx.fill()
       }
     })
-    const stoneMap=tile(256,(ctx,n)=>{
-      ctx.fillStyle='#8d877c'
-      ctx.fillRect(0,0,n,n)
-      for(let y=0;y<n;y+=24) for(let x=-(y%48);x<n;x+=36+rng()*16) {
-        const v=175+rng()*60|0
-        ctx.fillStyle='rgb('+v+','+(v*.96|0)+','+(v*.88|0)+')'
-        ctx.fillRect(x+2,y+2,30+rng()*10,20)
-      }
-    })
     const waterMap=tile(128,(ctx,n)=>noise(ctx,n,'#6f9fb0',['#a8d2de','#4f8597','#d8f0f4'],700,6))
-    const terrain=batch(scene), street=batch(scene), plaster=batch(scene), tiles=batch(scene), masonry=batch(scene)
+    const terrain=batch(scene), street=batch(scene), plaster=batch(scene), tiles=batch(scene), masonry=batch(scene), floor=batch(scene)
+    const {skin,paint,atlas,decals}=surfaces(texture,4242)
+    const blinds=[[63,111,142],[79,125,88],[138,74,58],[53,106,116]]
+    // Doors, windows, shutters, papers and the switchboard share one texture.
+    const art=decals(scene,atlas(1024,[
+      ['door',128,256,paint.door()],
+      ['doorB',128,256,paint.door({base:[66,96,78],panels:[2,3]})],
+      ['gate',128,256,paint.door({base:[78,54,36],panels:[1,3],brass:[60,58,56]})],
+      ['jacks',256,160,paint.jacks()],
+      ['board',256,160,paint.board({head:'ORSA'})],
+      ['ledger',96,128,paint.sheet({ruled:true,rows:14})],
+      ['window',128,192,paint.window()],
+      ['lit',128,192,paint.window({lit:true})],
+      ...blinds.map((base,i)=>['shutter'+i,64,192,paint.shutter({base})]),
+      // Closed shutters seen through the frame, with daylight between the leaves.
+      ['closed',128,192,(ctx,w,h)=>{
+        for(const x of [0,w/2]) {
+          ctx.save()
+          ctx.translate(x,0)
+          paint.shutter({base:blinds[0]})(ctx,w/2,h)
+          ctx.restore()
+        }
+        ctx.fillStyle='#ffe9b4'
+        ctx.fillRect(w/2-1.5,h*.03,3,h*.94)
+      }],
+      ['map',256,192,paint.chart({sea:'#dfd8c0',land:'#cfd2a4',title:'ORSA'})],
+      ['locker',128,192,paint.locker({base:[110,118,120]})],
+      ['rug',192,128,paint.rug()],
+      ['order',96,128,paint.sheet({head:'ARREST',stamp:'HELD'})],
+      ['poster',96,128,paint.sheet({page:'#e2d6b4',head:'CURFEW',rows:7,ink:'#5b1f1a'})],
+      ['vignette',128,128,paint.soft({shape:'frame',alpha:.45})],
+      ['shadow',64,64,paint.soft({alpha:.55})],
+      ['books',256,64,paint.spines()]
+    ]))
+    // Doorway of an enterable building: timber frame, an open barred transom below the floor slab and wall above it.
+    function doorway(x,z,alongX,base,slab,top,skinned,colour,t=.4) {
+      for(const s of [-1,1]) box(0x4a3424,alongX?x+s*1.03:x,base+slab/2,alongX?z:z+s*1.03,alongX?.08:t+.1,slab,alongX?t+.1:.08)
+      box(0x4a3424,x,base+2.36,z,alongX?2.14:t+.1,.1,alongX?t+.1:2.14)
+      for(let k=-2;k<=2;k++) beam(0x1c1c1c,alongX?x+k*.34:x,base+2.4,alongX?z:z+k*.34,alongX?x+k*.34:x,base+slab,alongX?z:z+k*.34,.02)
+      skinned.box(colour,x,(base+slab+top)/2,z,alongX?2:t,top-base-slab,alongX?t:2)
+      street.box(0xb8b0a0,x,base+.02,z,alongX?2:t+.04,.04,alongX?t+.04:2)
+    }
+    // Boarded ceiling between joists. The outer bays are darker and a soft shadow gathers at the walls.
+    function ceiling(x,y,z,w,d,boards,joists) {
+      const n=Math.round(w/1.4), bay=w/n
+      for(let k=0;k<n;k++) boards[0].box(k%(n-1)?boards[1]:boards[2],x-w/2+(k+.5)*bay,y-.015,z,bay,.03,d)
+      for(let k=0;k<=n;k++) floor.box(joists,x-w/2+k*bay,y-.12,z,.16,.22,d)
+      art.shade('vignette',x,y-.04,z,w,d,0,Math.PI/2)
+    }
+    // Table or desk lamp with a lit shade.
+    function lamp(x,y,z,shade=0x4f7d58) {
+      b.shape(drum,0x2a2a2a,x,y+.015,z,.14,.03,.14)
+      beam(0x2a2a2a,x,y,z,x,y+.4,z,.012)
+      b.shape(cone,shade,x,y+.44,z,.26,.16,.26)
+      glass.box(0xffe6b8,x,y+.39,z,.05,.04,.05)
+      glow(scene,x,y+.36,z,0xffd59a,.9)
+    }
+    function indoor(x,y,z,power=12) {
+      const light=new T.PointLight(0xffd9a0,power,10)
+      light.position.set(x,y,z)
+      scene.add(light)
+    }
 
     // Ground: two tiers split by the stream channel, with ramps and paved streets.
     const grass=0xffffff, upper=0xf2f4ea
@@ -267,8 +321,10 @@ export const village={
             if(side>0 && level<2 && Math.abs(u)<1.2) continue
             const px=alongX?x+u:x+side*(w/2+.03), pz=alongX?z+side*(d/2+.03):z+u
             const lit=rng()<.25
-            glass.box(lit?0xffd59a:0x33403f,px,y+level,pz,alongX?.8:.04,1.1,alongX?.04:.8)
-            for(const s of [-1,1]) box(shutter,px+(alongX?s*.66:side*.04),y+level,pz+(alongX?side*.04:s*.66),alongX?.5:.06,1.15,alongX?.06:.5)
+            const yaw=alongX?(side>0?0:Math.PI):side*Math.PI/2
+            ;(lit?art.glow:art.quad)(lit?'lit':'window',alongX?px:x+side*(w/2+.012),y+level,alongX?z+side*(d/2+.012):pz,.86,1.2,yaw)
+            for(const s of [-1,1]) art.slab(b,shutter,'shutter'+i%4,px+(alongX?s*.67:side*.01),y+level,pz+(alongX?side*.01:s*.67),.48,1.2,yaw,.05)
+            box(0xc9c1b0,px+(alongX?0:side*.05),y+level-.64,pz+(alongX?side*.05:0),alongX?1:.16,.07,alongX?.16:1)
             if(level>2 && rng()<.6) {
               box(0x6a4a34,px+(alongX?0:side*.15),y+level-.65,pz+(alongX?side*.15:0),alongX?1:.3,.2,alongX?.3:1)
               box([0xd8434a,0xf0a63a,0xe86aa0][i%3],px+(alongX?0:side*.2),y+level-.47,pz+(alongX?side*.2:0),alongX?.9:.18,.18,alongX?.18:.9)
@@ -284,8 +340,10 @@ export const village={
       const alongX=roof(x,y+h,z,w,d,1.5+rng()*.6)
       facade(x,y,z,w,d,h,i)
       const front=z+d/2+.04
-      box(0x5a3a28,x,y+1.1,front,1.1,2.2,.06)
+      art.slab(b,0x4a3020,i%2?'doorB':'door',x,y+1.09,front,1.06,2.18,0,.05)
       box(0xc9c1b0,x,y+2.28,front,1.4,.14,.2)
+      for(const s of [-1,1]) box(0xc9c1b0,x+s*.61,y+1.1,front+.01,.12,2.2,.1)
+      street.box(0xb8b0a0,x,y+.04,front+.2,1.5,.08,.46)
       const cx=x-w*.25, cz=z-d*.15
       masonry.box(0xbfb5a3,cx,y+h+1.3,cz,.7,1.6,.7)
       box(0x6e5d50,cx,y+h+2.15,cz,.85,.1,.85)
@@ -307,43 +365,90 @@ export const village={
       laundry.push({cloth,rest:geo.attributes.position.array.slice()})
     }
 
-    // Safe house: closed shutters, a lamp on the map table and an open front door.
+    // Safe house: plank floor, boarded ceiling, closed shutters, the map table and a cot.
     const sx=-24,sz=48
     for(const [,x,z,w,d,h] of extra.filter(e=>e[0]==='safehouse')) masonry.box(0xc9bda6,x,h/2-.25,z,w,h+.5,d)
     roof(sx,6,sz,8.4,8.4,2.2,0xb8694a)
     box(0x3b2e25,sx,3.15,sz,7.6,.15,7.6)
-    for(let k=0;k<6;k++) box(0x4a3a2c,sx-3.4+k*1.36,3,sz,.2,.18,7.6)
-    box(0x6b5440,-26,.78,47.6,1.8,.06,1)
-    for(const [x,z] of [[-26.8,47.2],[-25.2,47.2],[-26.8,48],[-25.2,48]]) box(0x4a3a2c,x,.38,z,.07,.76,.07)
-    box(0xe6dcc0,-26.2,.82,47.5,1,.01,.7)
-    for(let k=0;k<5;k++) box(0xb8352a,-26.6+k*.18,.83,47.4+(k%2)*.2,.05,.01,.05)
-    box(0x2a2a2a,-25.4,.9,47.8,.12,.2,.12)
+    floor.box(0xa58a6a,sx,.015,sz,7.6,.03,7.6)
+    ceiling(sx,3.075,sz,7.6,7.6,[floor,0x8a7458,0x5a4a38],0x4a3a2c)
+    doorway(-24.5,44,true,0,3.075,5.75,masonry,0xc9bda6)
+    doorway(-20,49,false,0,3.075,5.75,masonry,0xc9bda6)
+    art.slab(b,0x4a3020,'door',-22.95,1.1,43.775,1,2.2,Math.PI)
+    art.slab(b,0x4a3020,'door',-19.775,1.1,50.55,1,2.2,Math.PI/2)
+    indoor(-24.4,2.5,48,11)
+    // Map table: the valley map with its pins, an oil lamp, a mug and the last message.
+    floor.box(0x8a6a4a,-26,.77,47.6,1.86,.06,1.06)
+    floor.box(0x6a5038,-26,.69,47.6,1.7,.1,.9)
+    for(const [x,z] of [[-26.8,47.2],[-25.2,47.2],[-26.8,48],[-25.2,48]]) floor.box(0x6a5038,x,.37,z,.08,.74,.08)
+    art.shade('shadow',-26,.035,47.6,2.6,1.7,0,-Math.PI/2)
+    art.quad('map',-26.2,.803,47.6,1.1,.8,0,-Math.PI/2)
+    for(let k=0;k<5;k++) box(0xb8352a,-26.6+k*.18,.815,47.4+(k%2)*.2,.03,.03,.03)
+    art.quad('order',-25.55,.804,47.3,.2,.28,.3,-Math.PI/2)
+    b.shape(drum,0x8a6a2a,-25.4,.84,47.8,.14,.08,.14)
+    glass.shape(drum,0xffe2a8,-25.4,.98,47.8,.07,.2,.07)
+    b.shape(drum,0x8a6a2a,-25.4,1.09,47.8,.05,.02,.05)
     glow(scene,-25.4,1.15,47.8,0xffc070,2.6)
-    box(0x7a5a40,-27.2,.3,50.6,1.2,.6,2)
-    box(0xe8e0d0,-27.2,.65,50.6,1.1,.12,1.9)
-    box(0x8a3a2a,-24.5,.01,49,3,.02,2)
+    b.shape(drum,0xd8d4c8,-26.6,.85,47.95,.08,.1,.08)
+    // Cot with a blanket and pillow, a rug and shelves on the walls.
+    floor.box(0x7a5a40,-27.2,.22,50.6,1.2,.24,2)
+    floor.box(0x6a4a34,-27.2,.55,51.63,1.2,.9,.06)
+    box(0xd8d0bc,-27.2,.43,50.6,1.1,.18,1.9)
+    box(0x5f6f58,-27.2,.535,50.25,1.12,.04,1.2)
+    box(0xe8e2d4,-27.2,.56,51.3,.8,.1,.36)
+    art.quad('rug',-24.5,.036,49,3,2,0,-Math.PI/2)
+    box(0x5a422e,-21.5,2.1,44.3,1.5,.04,.2)
+    box(0x1c1814,-21.5,2.26,44.26,1.4,.28,.1)
+    art.quad('books',-21.5,2.26,44.314,1.4,.28)
+    art.slab(b,0x5a422e,'board',-20.23,1.8,46.3,1.5,.94,-Math.PI/2)
+    box(0x5a422e,-25.3,1.6,51.7,1.4,.04,.2)
+    for(let k=0;k<4;k++) b.shape(drum,[0xe8e2d4,0x8a4a3a,0xe8e2d4,0x3f6f8e][k],-25.8+k*.3,1.68,51.7,.12,.12,.12)
+    art.quad('poster',-26.7,1.7,51.794,.5,.66,Math.PI)
     for(const z of [46,50]) {
-      box(0x3f6f8e,-27.78,2,z,.06,1.3,1.1)
-      glass.box(0xffe2a8,-27.75,2,z,.02,1.2,.04)
+      art.quad('closed',-27.794,2,z,1.1,1.3,Math.PI/2)
+      art.quad('closed',-28.206,2,z,1.1,1.3,-Math.PI/2)
+      glass.box(0xffe2a8,-27.787,2,z,.012,1.2,.035)
+      for(const x of [-27.74,-28.26]) box(0xc9c1b0,x,1.31,z,.14,.06,1.24)
     }
-    for(const z of [46,50]) box(0x3f6f8e,-28.23,2,z,.06,1.3,1.1)
-    box(0x3f6f8e,-26.2,2,43.77,1.1,1.3,.06)
-    box(0x3f6f8e,-26.2,2,44.23,1.1,1.3,.06)
-    glass.box(0xffe2a8,-26.2,2,44.25,.04,1.2,.02)
-    box(0x4a3a2c,-25.9,1.1,44,.3,2.2,.12)
-    box(0x5a3a28,-25.2,1.1,43.4,.08,2.2,1)
+    art.quad('closed',-26.2,2,44.206,1.1,1.3,0)
+    art.quad('closed',-26.2,2,43.794,1.1,1.3,Math.PI)
+    glass.box(0xffe2a8,-26.2,2,44.213,.035,1.2,.012)
+    for(const z of [44.26,43.74]) box(0xc9c1b0,-26.2,1.31,z,1.24,.06,.14)
     sign(scene,'MAP  /  ORSA',-23,1.9,51.78,1.5,.9,'#e6dcc0','#3a2e24').rotation.y=Math.PI
 
     // Telephone exchange: wires to the square and the switchboard inside.
     for(const [,x,z,w,d,h] of extra.filter(e=>e[0]==='exchange')) plaster.box(0xe3d2b0,x,h/2-.25,z,w,h+.5,d)
     roof(17,6,23,10.4,10.4,1.8)
     box(0x3b3430,17,3.65,23,9.6,.12,9.6)
+    floor.box(0xa08768,17,.015,23,9.6,.03,9.6)
+    ceiling(17,3.59,23,9.6,9.6,[floor,0x8a7458,0x5a4a38],0x4a3a2c)
+    doorway(20,18,true,0,3.59,5.75,plaster,0xe3d2b0)
+    doorway(16,28,true,0,3.59,5.75,plaster,0xe3d2b0)
+    art.slab(b,0x4a3020,'doorB',18.45,1.1,17.775,1,2.2,Math.PI)
+    art.slab(b,0x4a3020,'doorB',17.55,1.1,28.225,1,2.2,0)
+    indoor(16,3,23)
     sign(scene,'POST  &  TELEGRAPH',16,4.3,28.24,4.6,.6,'#2f4f5e','#f2e6c8')
-    for(let k=0;k<3;k++) glass.box(0x33403f,13.5+k*3.5,4.5,18-.24,1,1.1,.04)
-    box(0x2b2520,12.75,1.1,23,.7,2.2,4)
-    for(let k=0;k<40;k++) glass.box(k%7?0xfff0b0:0xff5b2e,13.12,.8+(k%5)*.3,21.3+(k/5|0)*.45,.02,.08,.08)
-    for(let k=0;k<6;k++) beam(0x1b1b1b,13.15,.9+k*.2,21.6+k*.5,13.15,1.5-k*.1,22.4+k*.3,.012)
-    sign(scene,'SWITCHBOARD',13.12,2.05,23,1.6,.3,'#2b2520','#e8d7a8').rotation.y=Math.PI/2
+    for(let k=0;k<3;k++) {
+      art.quad('window',13.5+k*3.5,4.5,17.788,.9,1.2,Math.PI)
+      box(0xc9c1b0,13.5+k*3.5,3.86,17.75,1.1,.07,.16)
+    }
+    for(const z of [20.5,25.5]) {
+      art.quad('window',22.212,1.75,z,.9,1.2,Math.PI/2)
+      art.quad('window',21.788,1.75,z,.9,1.2,-Math.PI/2)
+      for(const x of [22.26,21.74]) box(0xc9c1b0,x,1.11,z,.14,.07,1.1)
+    }
+    // Switchboard: a cabinet of jacks over a key shelf, with patch cords and a header for its sign.
+    floor.box(0x5a4030,12.75,1.1,23,.7,2.2,4)
+    floor.box(0x4a3426,12.72,2.48,23,.64,.56,2.4)
+    art.quad('jacks',13.106,1.42,23,3.7,1.24,Math.PI/2)
+    box(0x3a2a1e,13.22,.74,23,.3,.05,3.8,turn(0,0,1,-.25))
+    for(let k=0;k<12;k++) box(k%3?0x1b1b1b:0xb8352a,13.24,.78,21.4+k*.29,.03,.06,.03)
+    for(let k=0;k<6;k++) beam(0x1b1b1b,13.11,1+k*.12,21.6+k*.55,13.26,.8,21.9+k*.5,.012)
+    for(let k=0;k<10;k++) glass.box(k%4?0xfff0b0:0xff5b2e,13.115,1.05+(k*7%6)*.17,21.5+k*.33,.01,.035,.05)
+    art.shade('shadow',13.5,.035,23,1.4,4.6,0,-Math.PI/2)
+    sign(scene,'SWITCHBOARD',13.05,2.48,23,1.6,.3,'#2b2520','#e8d7a8').rotation.y=Math.PI/2
+    art.slab(b,0x5a422e,'board',21.77,1.85,23,1.5,.94,-Math.PI/2)
+    for(const [x,name] of [[17.6,'poster'],[18.2,'order']]) art.quad(name,x,1.7,18.214,.5,.66,0)
     glow(scene,15,3.2,23,0xffd59a,3).material.opacity=.4
     for(const [x,z] of [[11.4,29.4],[9.6,20.5],[1.6,44]]) {
       beam(0x5b4836,x,0,z,x,6.4,z,.1)
@@ -363,12 +468,35 @@ export const village={
     b.shape(new T.CylinderGeometry(1.8,1.8,.05,8),0x6fa7b8,2,.72,34,1,1,1)
     masonry.shape(drum,0xbfb5a3,2,1.3,34,.5,1.8,.5)
     masonry.shape(drum,0xbfb5a3,2,2.25,34,1.2,.15,1.2)
-    const spray=mesh(scene,new T.ConeGeometry(.6,1.2,10,1,true),new T.MeshBasicMaterial({color:0xdff4f8,transparent:true,opacity:.45,depthWrite:false}),2,2.85,34)
+    // The jet rises in a thin column, breaks at the top and falls in threads from the bowl to the basin.
+    const threads=tile(64,(ctx,n)=>{
+      for(let x=0;x<n;x++) {
+        const run=ctx.createLinearGradient(0,0,0,n), a=rng()<.45?.25+rng()*.7:.04
+        run.addColorStop(0,'rgba(255,255,255,'+a+')')
+        run.addColorStop(rng(),'rgba(255,255,255,'+a*.3+')')
+        run.addColorStop(1,'rgba(255,255,255,'+a+')')
+        ctx.fillStyle=run
+        ctx.fillRect(x,0,1,n)
+      }
+    })
+    threads.repeat.set(3,1)
+    const jet=[[.04,0],[.06,.9],[.2,1.14],[.45,1],[.6,.4],[.63,-.05],[.67,-.12],[.82,-1.56]].map(([r,y])=>new T.Vector2(r,y))
+    const spray=mesh(scene,new T.LatheGeometry(jet,14),new T.MeshBasicMaterial({map:threads,color:0xeaf6fa,transparent:true,opacity:.8,depthWrite:false,side:T.DoubleSide}),2,2.33,34)
+    // Cafe: round tables under umbrellas and slatted chairs.
+    function chair(x,z,back) {
+      box(0x3f6f5a,x,.45,z,.38,.03,.38)
+      for(const a of [-1,1]) for(const c of [-1,1]) beam(0x2d3a3e,x+a*.16,0,z+c*.16,x+a*.16,.45,z+c*.16,.014)
+      for(const c of [-1,1]) beam(0x2d3a3e,x+back*.17,.45,z+c*.16,x+back*.2,.86,z+c*.16,.014)
+      for(const y of [.62,.73,.84]) box(0x3f6f5a,x+back*.19,y,z,.02,.06,.38)
+    }
     for(const z of [31.5,36.5]) {
-      box(0x2d3a3e,-2.5,.77,z,.9,.05,.9)
+      b.shape(drum,0x2d3a3e,-2.5,.77,z,.9,.04,.9)
+      b.shape(drum,0x2d3a3e,-2.5,.03,z,.5,.06,.5)
       beam(0x2d3a3e,-2.5,0,z,-2.5,2.2,z,.03)
       b.shape(cone,[0xd8434a,0x3f6f8e][z>34?1:0],-2.5,2.3,z,2.6,.5,2.6)
-      for(const s of [-1,1]) box(0x2d3a3e,-2.5+s*.8,.42,z,.4,.84,.4)
+      b.shape(drum,0xe8e2d4,-2.3,.82,z+.12,.08,.06,.08)
+      b.shape(drum,0xe8e2d4,-2.72,.82,z-.1,.08,.06,.08)
+      for(const s of [-1,1]) chair(-2.5+s*.8,z,s)
     }
     sign(scene,'CAFFE  ORSA',-4,2.6,25.04,2.4,.5,'#4f2a22','#f2e6c8')
 
@@ -381,6 +509,7 @@ export const village={
     masonry.shape(new T.CylinderGeometry(4,4,10,12,1,false,Math.PI/2,Math.PI),0xe8dcc0,-8,cy+5,-34,1,1,1)
     glass.shape(drum,0xc98a3a,-8,cy+9,-19.68,2.6,.04,2.6,turn(1,0,0,Math.PI/2))
     box(0x4a3020,-8,cy+1.6,-19.66,2,3.2,.1)
+    for(const s of [-1,1]) art.quad('gate',-8+s*.5,cy+1.6,-19.606,.98,3.16)
     masonry.box(0xbfb5a3,-8,cy+3.4,-19.64,2.6,.3,.2)
     for(let k=0;k<3;k++) masonry.box(0xbfb5a3,-8,cy+.08+k*.16,-19.3+k*.3,4-k*.6,.16,.6)
     for(let k=0;k<4;k++) for(const s of [-1,1]) glass.box(0x8a6a3a,-8+s*6.03,cy+5,-31+k*3,.04,2.4,.9)
@@ -430,14 +559,30 @@ export const village={
     for(const [,x,z,w,d,h] of extra.filter(e=>e[0]==='townhall')) masonry.box(0xd9c8a8,x,cy+h/2-.25,z,w,h+.5,d)
     roof(10,cy+7.5,-27,12.4,10.4,2,0xa85e40)
     box(0x3b3430,10,cy+3.6,-27,11.6,.15,9.6)
+    floor.box(0xa89070,10,cy+.015,-27,11.6,.03,9.6)
+    // Plaster covers the stone inside, above a timber dado.
+    for(const [,x,z,w,d] of extra.filter(e=>e[0]==='townhall')) {
+      const alongX=w>d, off=alongX?Math.sign(-27-z)*.212:Math.sign(10-x)*.212
+      plaster.box(0xe6dcc6,alongX?x:x+off,cy+2.3,alongX?z+off:z,alongX?w:.024,2.45,alongX?.024:d)
+      floor.box(0x7a5c40,alongX?x:x+off*1.05,cy+.54,alongX?z+off*1.05:z,alongX?w:.04,1.08,alongX?.04:d)
+    }
+    ceiling(10,cy+3.525,-27,11.6,9.6,[plaster,0xe0d8c4,0xa8a090],0x5a4632)
+    doorway(10,-22,true,cy,3.525,cy+7.25,masonry,0xd9c8a8)
+    doorway(16,-27,false,cy,3.525,cy+7.25,masonry,0xd9c8a8)
+    for(const s of [-1,1]) art.slab(b,0x4a3020,'gate',10+s*1.55,cy+1.15,-21.775,1,2.3,0)
+    art.slab(b,0x4a3020,'gate',16.225,cy+1.15,-28.55,1,2.3,Math.PI/2)
+    indoor(10,cy+3,-27.4,14)
     for(let k=0;k<5;k++) {
       const x=5.6+k*2.2
       if(k===2) continue
-      glass.box(0x33403f,x,cy+1.8,-21.77,1,1.6,.04)
-      glass.box(k%2?0xffd59a:0x33403f,x,cy+5.4,-21.77,1,1.6,.04)
+      if(k%4===0) {
+        art.quad('window',x,cy+1.8,-21.788,1,1.6)
+        art.quad('window',x,cy+1.8,-22.23,1,1.6,Math.PI)
+        masonry.box(0xc9bda6,x,cy+.94,-21.7,1.3,.12,.3)
+      }
+      ;(k%2?art.glow:art.quad)(k%2?'lit':'window',x,cy+5.4,-21.788,1,1.6)
       masonry.box(0xc9bda6,x,cy+4.5,-21.7,1.3,.15,.3)
     }
-    box(0x4a3020,10,cy+1.25,-21.76,2,2.5,.05)
     masonry.box(0xc9bda6,10,cy+4.4,-21.3,4,.2,1.4)
     for(const s of [-1,1]) beam(0x2a2a2a,10+s*1.9,cy+4.5,-20.6,10+s*1.9,cy+5.4,-20.6,.025)
     box(0x2a2a2a,10,cy+5.4,-20.6,3.8,.04,.04)
@@ -457,11 +602,27 @@ export const village={
       }),side:T.DoubleSide}),x,cy+4.2,-21.5)
       banners.push({flag,rest:geo.attributes.position.array.slice()})
     }
-    box(0x5a4632,10,cy+.48,-30.6,3,.08,1)
-    for(const x of [8.6,11.4]) box(0x3a2f27,x,cy+.24,-30.6,.1,.48,.9)
-    box(0xe9e4d4,9.6,cy+.53,-30.5,.8,.04,.6)
-    box(0x2a4a5a,10.4,cy+.55,-30.6,.5,.06,.7)
-    for(let k=0;k<4;k++) box(0x5a6468,5,cy+.9,-30.5+k*1.2,.6,1.8,1)
+    // Garrison desk: drawers, a blotter, the open arrest log, loose orders, a lamp and a telephone.
+    floor.box(0x6a4c34,10,cy+.47,-30.6,2.9,.94,.94)
+    floor.box(0x8a6644,10,cy+.975,-30.6,3.06,.07,1.06)
+    for(let k=0;k<3;k++) {
+      box(0x7a5c40,9.05+k*.95,cy+.6,-30.118,.86,.56,.03)
+      box(0xc9a45a,9.05+k*.95,cy+.72,-30.096,.2,.03,.03)
+    }
+    art.shade('shadow',10,cy+.035,-30.1,3.8,1.3,0,-Math.PI/2)
+    box(0x2f4a3c,10,cy+1.014,-30.6,1.2,.012,.7)
+    box(0x3a2a22,10.05,cy+1.03,-30.6,.66,.03,.46)
+    for(const x of [9.89,10.21]) art.quad('ledger',x,cy+1.048,-30.6,.3,.42,0,-Math.PI/2)
+    art.quad('order',9.05,cy+1.014,-30.5,.26,.36,.25,-Math.PI/2)
+    art.quad('order',8.8,cy+1.016,-30.72,.26,.36,-.4,-Math.PI/2)
+    lamp(11.1,cy+1.01,-30.85)
+    box(0x1c1c1c,10.9,cy+1.06,-30.4,.24,.1,.16)
+    box(0x1c1c1c,10.9,cy+1.13,-30.4,.3,.04,.06)
+    b.shape(drum,0x23282c,9.45,cy+1.04,-30.85,.08,.06,.08)
+    for(let k=0;k<4;k++) art.slab(b,0x6a7478,'locker',4.48,cy+.92,-30.7+k*1.08,1.04,1.84,Math.PI/2,.5)
+    art.slab(b,0x5a422e,'map',15.77,cy+1.9,-24.2,1.6,1.2,-Math.PI/2)
+    art.slab(b,0x5a422e,'board',15.77,cy+1.85,-30,1.5,.94,-Math.PI/2)
+    art.quad('poster',12.4,cy+1.9,-31.774,.5,.66)
     sign(scene,'ARRESTS  /  06',10,cy+2,-31.77,1.6,.9,'#e6dcc0','#5b1f1a')
     glow(scene,10,cy+3.2,-27,0xffd59a,3.4).material.opacity=.4
     for(const [x,z] of [[8,-19],[3.5,-2.6]]) for(let k=0;k<6;k++) b.box(0x9a8a62,x-1.1+(k%3)*1.1,cy+.25+(k>2?.5:0),z,1.05,.5,.85)
@@ -476,6 +637,12 @@ export const village={
     for(const [,x,z,w,d,h] of extra.filter(e=>e[0]==='mill')) masonry.box(0xbfb3a0,x,cy+h/2-.25,z,w,h+.5,d)
     roof(37.9,cy+7,-23,10.8,10.8,2.4,0x8a5a44)
     box(0x3b3430,37.9,cy+3.6,-23,9.8,.12,9.8)
+    street.box(0xb8b0a0,37.9,cy+.015,-23,9.35,.03,9.55)
+    ceiling(37.9,cy+3.54,-23,9.35,9.55,[floor,0x6f5c46,0x4a3c2e],0x4a3a2c)
+    doorway(38,-18,true,cy,3.54,cy+6.75,masonry,0xbfb3a0,.45)
+    doorway(33,-21,false,cy,3.54,cy+6.75,masonry,0xbfb3a0,.45)
+    art.slab(b,0x4a3020,'gate',39.55,cy+1.15,-17.75,1,2.3,0)
+    art.slab(b,0x4a3020,'gate',32.75,cy+1.15,-22.55,1,2.3,-Math.PI/2)
     masonry.shape(drum,0x8d877c,35.5,cy+.5,-23.5,2,1,2)
     masonry.shape(drum,0xa59d8f,35.5,cy+1.08,-23.5,1.8,.16,1.8)
     for(let k=0;k<5;k++) b.box(0xd8c9a6,42.1,cy+.3+(k>2?.6:0),-19+(k%3)*-.7,.7,.6,.6)
@@ -603,12 +770,15 @@ export const village={
 
     terrain.finish(grassMap,6)
     street.finish(cobbleMap,2.5)
-    plaster.finish(plasterMap,3)
+    skin(plaster,'plaster')
     tiles.finish(tileMap,1.6)
-    masonry.finish(stoneMap,3)
+    skin(masonry,'masonry')
+    skin(floor,'planks')
+    art.finish()
 
     return (s,t)=>{
       waterMap.offset.y=-t*.25
+      threads.offset.y=t*.9
       fall.material.opacity=.6+Math.sin(t*7)*.08
       spray.scale.set(1+Math.sin(t*9)*.06,1+Math.sin(t*5)*.1,1+Math.cos(t*9)*.06)
       wheel.rotation.x=-t*.8

@@ -1,21 +1,31 @@
 import * as T from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { blocks, covers, level } from './mission.js'
+import { coverTree } from './rocks.js'
 
-// Bake each Sculta assembly once. Repeated aircraft and towers share one geometry.
-function assemble(root) {
-  const parts=[]
-  root.updateMatrixWorld(true)
-  root.traverse(part=>{
-    if(!part.isMesh) return
-    const geo=part.geometry.index?part.geometry.toNonIndexed():part.geometry.clone()
-    geo.applyMatrix4(part.matrixWorld)
-    const rgb=part.material.color, colors=new Float32Array(geo.attributes.position.count*3)
-    for(let i=0;i<colors.length;i+=3) rgb.toArray(colors,i)
-    geo.setAttribute('color',new T.BufferAttribute(colors,3))
-    parts.push(geo)
-  })
-  return mergeGeometries(parts)
+// Blender exports one indexed mesh per file. Project the chipped paint in
+// local space so rotated trucks share the same geometry and vertex shading.
+function weather(geometry) {
+  const {position:p,normal:n}=geometry.attributes
+  const uv=new T.BufferAttribute(new Float32Array(p.count*2),2)
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
+    const top=Math.abs(n.getY(i))>.65
+    const side=!top && Math.abs(n.getX(i))>Math.abs(n.getZ(i))
+    uv.setXY(i,(side?z:x)*.72,(top?-z:y)*.72)
+  }
+  geometry.setAttribute('uv',uv)
+  return geometry
+}
+
+// The exports carry snow. Show dust or a wet cover instead where the chapter has none.
+export function thaw(geometry) {
+  if(level.id<3 || level.id===8) return geometry
+  const cover=new T.Color(level.id===5?0xa98a63:0x4b5559),{color}=geometry.attributes
+  for(let i=0;i<color.count;i++) {
+    const light=color.getY(i)
+    if(Math.min(color.getX(i),light,color.getZ(i))>.5) color.setXYZ(i,cover.r*light,cover.g*light,cover.b*light)
+  }
+  return geometry
 }
 
 export async function installModels(scene,load) {
@@ -24,9 +34,18 @@ export async function installModels(scene,load) {
   const models={}
   await Promise.all(names.map(async name=>{
     const file=await load('./assets/'+name+'.glb')
-    models[name]=assemble(file.scene)
+    models[name]=thaw(weather(file.scene.children[0].geometry))
   }))
   const paint=new T.MeshStandardMaterial({vertexColors:true,metalness:.19,roughness:.7})
+  if(typeof document!=='undefined') {
+    // Wait for the image. A material with a missing map renders black.
+    const grit=await new T.TextureLoader().loadAsync('./assets/grit.png')
+    grit.colorSpace=T.SRGBColorSpace
+    grit.wrapS=grit.wrapT=T.RepeatWrapping
+    grit.anisotropy=4
+    paint.map=grit
+    paint.color.setScalar(1.45)
+  }
   function place(name,x,z,yaw=0) {
     const mesh=new T.Mesh(models[name],paint)
     mesh.position.set(x,0,z)
@@ -35,7 +54,7 @@ export async function installModels(scene,load) {
     scene.add(mesh)
     mesh.updateMatrixWorld()
     mesh.userData.metal=true
-    covers.push(mesh)
+    covers.push(coverTree(mesh))
   }
   for(const {x,z,w,d,kind} of blocks) {
     if(kind==='hauler'||kind==='watchtower') place(kind,x,z,w>d?Math.PI/2:0)

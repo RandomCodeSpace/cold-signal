@@ -13,6 +13,7 @@ const corridors=[
   // Ledge trail above the checkpoint.
   [[8,84,3.5,0],[18,85,3,2.4],[25,79,3,6],[27.5,63,3,6.5],[28.5,50,3,6],[29,41,3,3.2],[22,32,3.5,0]]
 ]
+const rim=(x,z)=>13+3*Math.sin(x*.09+1.3)*Math.cos(z*.06)+1.5*Math.sin(x*.23+z*.17)
 // Signed distance to the walkable ground and the height of the cliff that rises from it.
 function shape(x,z) {
   let d=1e9,h=1e9
@@ -31,11 +32,10 @@ function shape(x,z) {
     d=Math.min(d,gap)
     h=Math.min(h,level+5*Math.max(0,gap-.25))
   }
-  const rim=13+3*Math.sin(x*.09+1.3)*Math.cos(z*.06)+1.5*Math.sin(x*.23+z*.17)
   // The helicopter ploughed a furrow into the basin before it stopped.
   const along=clamp(((x-17)*-9+(z-149)*-16)/337,0,1),off=Math.hypot(x-17+9*along,z-149+16*along)
   const furrow=h>0?0:.5*Math.sin(along*Math.PI)*(Math.exp(-off*off/8)*1.6-Math.exp(-off*off/1.6)*2.3)
-  return [d,Math.min(h,rim)+furrow]
+  return [d,Math.min(h,rim(x,z))+furrow]
 }
 const left=-72,top=-79,wide=east+121,deep=south+120
 const heights=new Float32Array(wide*deep)
@@ -77,77 +77,217 @@ for(let z=-38;z<=south;z++) for(let x=-31;x<=east;x++) {
   }
 }
 
-function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,tower,texture,rng,lights,sky,sun,ambient}) {
+// The lowest beds follow the exposed cell faces. Higher beds recede into
+// the terrain. Neighbouring faces share a profile at each half-metre corner.
+function sandstone(T,rock,rng) {
+  const positions=[],colors=[],corners=new Map()
+  function triangle(a,b,c) {
+    for(const [x,y,z,light] of [a,b,c]) {
+      positions.push(x,y,z)
+      colors.push(light,light*(.97+.09*Math.sin(y*1.3)),light*.96)
+    }
+  }
+  function join(a,b) {
+    for(let i=1;i<a.length;i++) {
+      if(a[i-1]!==a[i]) triangle(a[i-1],b[i-1],a[i])
+      if(b[i-1]!==b[i]) triangle(b[i-1],b[i],a[i])
+    }
+  }
+  function profile(x,z) {
+    const key=x+z*columns
+    if(corners.has(key)) return corners.get(key)
+    let dx=0,dz=0,floor=Infinity,limit=40
+    // Estimate the slope across several cells so the upper beds do not
+    // copy every right angle in the movement grid.
+    for(let i=-2.5;i<=2.5;i++) for(let j=-2.5;j<=2.5;j++) {
+      const near=Math.abs(i)+Math.abs(j)===1
+      if(open(x+i,z+j)) {
+        dx-=i
+        dz-=j
+        if(near) floor=Math.min(floor,at(x+i,z+j))
+      } else if(near) limit=Math.min(limit,cells[(z+j+38)*columns+x+i+31]||40)
+    }
+    const length=Math.hypot(dx,dz)||1
+    dx/=length
+    dz/=length
+    // Finish just below the trail on the yard side. Where the terrain
+    // falls away from the player, collapse the profile under the sand.
+    const low=limit<=9
+    const wave=Math.sin(x*.35+z*.21)+.6*Math.cos(z*.47-x*.28)
+    const crown=low?ground(x+dx*1.45,z+dz*1.45)-.55:rim(x,z)+1.15+wave+rng()*.58
+    const height=Math.max(0,crown-floor)
+    const step=clamp((height-2)/9,0,1)
+    const joint=rng()<.16,crack=joint?.25+rng()*.32:0
+    const shade=(.93+rng()*.18+.13*wave)*(joint?.69:1)
+    const ledge=.32+.055*Math.sin(x*.23-z*.16)+rng()*.012
+    const cap=.7+.043*Math.sin(x*.16+z*.22)+rng()*.012
+    const lip=clamp(.6+wave*.62,0,1),shelf=clamp(.6-wave*.65,0,1)
+    const row=[],base=[x,floor-.4,z,shade]
+    function point(y,r,light) {
+      const depth=step*(r+crack*clamp(y*.24,0,1))
+      row.push(height?[x+dx*depth,floor+y,z+dz*depth,light*shade]:base)
+    }
+    point(-.9,.02,.46)
+    const toe=.12+.022*Math.sin(x*1.5-z*.9)
+    point(.04*height,.035,.7)
+    point(toe*height,.09,.94)
+    point((toe+.025)*height,.21,.63)
+    point((toe+.05)*height,.13,.87)
+    point((ledge-.06)*height,.12+rng()*.14,.86-.27*lip)
+    point((ledge-.035)*height,.2-.22*lip,.98)
+    point(ledge*height,.24-.2*lip,1+.32*lip)
+    point((ledge+.025)*height,.27+.56*lip+rng()*.18,.88-.32*lip)
+    point((cap-.08)*height,.56+rng()*.27+.26*shelf,.92-.24*shelf)
+    point((cap-.035)*height,.73-.34*shelf,1.06)
+    point(cap*height,.79-.34*shelf,1.08+.23*shelf)
+    point((cap+.04)*height,.9+.45*shelf+rng()*.21,.81-.19*shelf)
+    point(height*.95,1.32+.33*wave+rng()*.32,1.01)
+    point(height,1.93+.35*wave+rng()*.36,1.29)
+    point(height*.76,3.75,.88)
+    corners.set(key,row)
+    return row
+  }
+  for(const [x,z] of edges) {
+    for(const [dx,dz] of [[1,0],[0,1],[-1,0],[0,-1]]) {
+      if(!open(x+dx,z+dz)) continue
+      const u=x+dx*.5,v=z+dz*.5
+      const a=profile(u-dz*.5,v+dx*.5),b=profile(u+dz*.5,v-dx*.5)
+      join(a,b)
+    }
+  }
+
+  // Wind-cut mesas with detached pinnacles, a scree skirt and a hard cap.
+  function mesa(x,z,r,h,n) {
+    const base=ground(x,z)-6,rings=[],summit=[x,base+h,z,1.1]
+    for(let i=0;i<n;i++) {
+      const a=(i+rng()*.5)*Math.PI*2/n,lip=.8+rng()*.32
+      const dx=Math.cos(a)*r*lip,dz=Math.sin(a)*r*lip*.8
+      const top=h*(.95+rng()*.08),shade=.84+rng()*.36
+      rings.push([[0,1.38,.68],[.38,.83,.9],[.45,.63,.66],[.81,.52,.98],
+        [.86,.57,1.15],[.98,.49,1],[1,.4,1.24]].map(([y,s,c])=>
+        [x+dx*s,base+top*y,z+dz*s,shade*c]))
+    }
+    for(let i=0;i<n;i++) {
+      const a=rings[(i+1)%n],b=rings[i]
+      join(a,b)
+      triangle(a.at(-1),b.at(-1),summit)
+    }
+  }
+  for(const [x,z,r,h] of [[-54,122,14,30],[62,96,16,36],[-58,34,18,34],[68,12,15,30],[-46,-60,16,38],[6,-62,27,42],
+    [64,-50,18,34],[70,150,14,28],[-34,186,16,30],[28,188,18,26]]) {
+    mesa(x,z,r,h,19)
+    mesa(x+r*.72,z+r*.3,r*.42,h*.84,9)
+  }
+  // A continuous rock bridge over the road. The underside clears the roof box.
+  let last
+  for(let i=0;i<=25;i++) {
+    const x=i+1,lip=2.35+rng()*.5,y=8.6+rng()*.42,top=13.6+rng()*.6
+    const row=[[y,.8,.44],[y+.35,1,.73],[y+1.9,.88,.94],[y+2.2,1,.72],
+      [top-.5,1.09,1.2],[top,.8,1.25],[top,-.85,1.2],[y+2.3,-1,1],[y,-.86,.63],[y,.8,.44]]
+      .map(([v,s,c])=>[x,v,121+s*lip,c])
+    if(last) join(last,row)
+    last=row
+  }
+  const geo=new T.BufferGeometry()
+  geo.setAttribute('position',new T.Float32BufferAttribute(positions,3))
+  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  geo.computeVertexNormals()
+  rock.shape(geo,null,0,0,0,1,1,1)
+}
+
+function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,tower,texture,rng,lights,granite,sun,ambient}) {
   const {box,beam}=b
   const steel=0x39424a,black=0x15191c,rust=0x8f4d2c,olive=0x55603d,ochre=0xc49a4a,ore=0x6e2f22
   const turn=(y,x=0,z=0)=>new T.Quaternion().setFromEuler(new T.Euler(x,y,z,'YXZ'))
   const drum=new T.CylinderGeometry(1,1,1,12)
   // Low sun through dust.
-  scene.fog?.color.set(0xd3a67a)
+  scene.fog?.color.set(0xd7967f)
   if(scene.fog) scene.fog.density=.0088
-  scene.background=new T.Color(0xd3a67a)
-  sky?.material?.color.set(0xffc592)
+  scene.background=new T.Color(0xd7967f)
   sun?.color.set(0xffd3a2)
-  ambient?.color?.set(0xffe4c8)
-  ambient?.groundColor?.set(0xb98560)
+  ambient?.color?.set(0xe7e3ed)
+  ambient?.groundColor?.set(0xb58b7a)
 
-  // Sandstone ledges follow the corridor edges. One world-space texture bands every wall.
-  const strata=texture(256,ctx=>{
-    for(let y=0;y<256;y++) {
-      const band=.5+.5*Math.sin(y*Math.PI*18/256)*Math.sin(y*Math.PI*4/256+1),v=146+band*92+rng()*16
-      ctx.fillStyle='rgb('+(v|0)+','+(v*.95|0)+','+(v*.88|0)+')'
-      ctx.fillRect(0,y,256,1)
+  // Use the existing lit material until both images are ready. Batch.finish
+  // projects UVs in metres and supplies a loaded texture for the first frame.
+  const loader=new T.TextureLoader()
+  function finish(name,objects,metres,brightness=1) {
+    const model=objects.finish(granite,metres)
+    dress(name,[model.material],brightness)
+  }
+  function dress(name,materials,brightness,repeatX=1,repeatY=1) {
+    const images=[name,name+'-n'].map(file=>loader.loadAsync('./assets/tex/'+file+'.webp'))
+    Promise.all(images).then(([map,normalMap])=>{
+      map.colorSpace=T.SRGBColorSpace
+      for(const image of [map,normalMap]) {
+        image.wrapS=image.wrapT=T.RepeatWrapping
+        image.anisotropy=4
+        image.repeat.set(repeatX,repeatY)
+      }
+      for(const material of materials) {
+        material.map=map
+        material.normalMap=normalMap
+        material.color.setScalar(brightness)
+        material.needsUpdate=true
+      }
+    }).catch(error=>console.warn('Iron Valley texture',name,error))
+  }
+  const land=scene.children.find(o=>o.geometry?.type==='PlaneGeometry' && o.material.aoMap)
+  if(land) {
+    const {width,height}=land.geometry.parameters
+    const {position,normal,color}=land.geometry.attributes
+    for(let i=0;i<position.count;i++) {
+      const x=position.getX(i),z=position.getZ(i)
+      const slope=clamp((1-normal.getY(i))*1.6,0,1)
+      const shade=.91+.08*Math.sin(x*.6+z*.28)+.09*Math.cos(z*.48-x*.27)+rng()*.1
+      color.setXYZ(i,shade,shade*(1-slope*.52),shade*(1-slope*.59))
     }
-    for(let i=0;i<2600;i++) {
-      ctx.fillStyle=i%2?'#0000001d':'#ffffff17'
-      ctx.fillRect(rng()*256,rng()*256,1+rng()*6,1+rng()*2)
-    }
-    ctx.fillStyle='#2a120a30'
-    for(let i=0;i<26;i++) ctx.fillRect(rng()*256,rng()*256,1,20+rng()*60)
-  })
-  strata.wrapS=strata.wrapT=T.RepeatWrapping
-  const bands=[0xb5673b,0xcd8752,0x9c5230,0xd8a26e,0xa85f3a,0x8a472b]
+    land.material.aoMapIntensity=.78
+    land.material.emissive.set(0x20181a)
+    dress('sand',[land.material],1.13,width/2,height/2)
+  }
+  const wood=batch(scene),paint=batch(scene),oxide=batch(scene),canvas=batch(scene)
+  const paintMaterials=[]
   const rock=batch(scene)
+  sandstone(T,rock,rng)
+  // Loose fragments gather at the foot of the wall and thin out towards the road.
+  const chip=new T.IcosahedronGeometry(1)
   for(const [x,z] of edges) {
-    if((x*7+z*13)%4) continue
-    const d=shape(x,z)[0],nx=shape(x+.5,z)[0]-shape(x-.5,z)[0],nz=shape(x,z+.5)[0]-shape(x,z-.5)[0],n=Math.hypot(nx,nz)||1
-    const yaw=Math.atan2(nx,nz)+(rng()-.5)*.24
-    for(let k=0;k<6;k++) {
-      const y=1.7+k*3+rng(),tall=2.3+rng()*1.3,long=k?6+rng()*3:4.6+rng()
-      const off=y/5+2.1-d-(k?.75:.25)-rng()*.3,px=x+nx/n*off,pz=z+nz/n*off
-      if(y+tall/2>ground(px,pz)-.2) break
-      rock.box(bands[(k+(x+z&1))%6],px,y,pz,long,tall,4,turn(yaw))
-    }
+    const dx=Number(open(x+1,z))-Number(open(x-1,z)),dz=Number(open(x,z+1))-Number(open(x,z-1))
+    if(rng()>.35 || (!dx && !dz)) continue
+    const size=.12+rng()**2*.65
+    const u=x+dx*(.57+rng()*.3),v=z+dz*(.57+rng()*.3),y=ground(u,v)
+    // A low sight line can skim the crest of the trail.
+    const r=y>0?size*.13:size
+    rock.shape(chip,0xe9c6ae,u,y,v,r,r*.69,r*.94,turn(rng()*6,.23))
   }
-  // Buttes beyond the rim give the skyline its steps.
-  for(const [x,z,r,h] of [[-54,122,14,30],[62,96,16,36],[-58,34,18,34],[68,12,15,30],[-46,-60,16,38],[6,-62,27,42],
-    [64,-50,18,34],[70,150,14,28],[-34,186,16,30],[28,188,18,26]]) {
-    for(let k=0;k<4;k++) {
-      rock.box(bands[(k*2+1)%6],x+rng()*3,ground(x,z)-2+h*(k+.5)/4,z+rng()*3,r*(2-.36*k),h/4+.2,r*(1.7-.3*k),turn(rng()*.5+k*.3))
-    }
+  for(let i=0;i<230;i++) {
+    const [x,z]=road[i%road.length],u=x+rng()*16-8,v=z+rng()*14-7,r=.04+rng()**2*.14
+    if(open(Math.round(u),Math.round(v))) rock.shape(chip,0xd5ac82,u,ground(u,v),v,r,r*.48,r*.8,turn(i))
   }
-  // The stone arch over the road.
-  for(let i=0;i<=12;i++) {
-    const u=i/12,rise=Math.sin(u*Math.PI)
-    rock.stone(bands[i%6],mix(2.5,24.5,u),8.1+5*rise,121+Math.sin(i*2.1)*.5,2.6,2+rise*.5,2.9+i%3*.3,turn(i*.7))
-  }
-  rock.box(bands[3],13.5,13.6,121,13,1.3,4.6,turn(.05))
-  for(const [x,z,w,d,h] of [[3,119,3,3,7],[24,123,3,3,7],[4.5,124,2,2,3]]) rock.stone(bands[2],x,h/2,z,w,h,d,turn(x))
   // Iron ore spilled around the bin and along the rails.
   for(let i=0;i<34;i++) {
     const a=rng()*6.28,r=rng()*3.4,size=.25+rng()*.5
     rock.stone(ore,14+Math.cos(a)*r,size*.4,-20.5+Math.sin(a)*r,size,size*.7,size,turn(a))
   }
-  for(const x of [-3.5,7.5]) rock.stone(bands[4],x,2.4,-32.4,1.9,3.2,1.9,turn(x))
-  rock.finish(strata,7)
+  for(const x of [-3.5,7.5]) rock.stone(0xdebb98,x,2.4,-32.4,1.9,3.2,1.9,turn(x))
+  finish('canyon',rock,3,1.54)
 
   // Tyre tracks lead from the crash to the mine gate.
-  const ruts=texture(64,ctx=>{
-    for(const x of [7,45]) {
-      ctx.fillStyle='#0009'
-      ctx.fillRect(x,0,12,64)
-      ctx.fillStyle='#000b'
-      for(let y=0;y<64;y+=8) ctx.fillRect(x,y,12,4)
+  const ruts=texture(256,ctx=>{
+    for(const x of [52,204]) {
+      const dust=ctx.createLinearGradient(x-35,0,x+35,0)
+      dust.addColorStop(0,'#0000')
+      dust.addColorStop(.5,'#000a')
+      dust.addColorStop(1,'#0000')
+      ctx.fillStyle=dust
+      ctx.fillRect(x-35,0,70,256)
+      for(let y=0;y<256;y+=8) for(const side of [-1,1]) {
+        ctx.fillStyle='rgba(0,0,0,'+(.35+rng()*.55)+')'
+        ctx.setTransform(side,.32,0,1,x,y)
+        ctx.fillRect(.6,0,11,4)
+        ctx.resetTransform()
+      }
     }
   })
   ruts.wrapT=T.RepeatWrapping
@@ -162,12 +302,12 @@ function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,to
     const [ax,az]=path[Math.max(0,i-1)],[bx,bz]=path[Math.min(path.length-1,i+1)],len=Math.hypot(bx-ax,bz-az)
     for(const side of [0,1]) {
       const u=x+(side-.5)*3.4*(bz-az)/len,v=z-(side-.5)*3.4*(bx-ax)/len
-      tracks.attributes.position.setXYZ(i*2+side,u,ground(u,v)+.09,v)
-      tracks.attributes.uv.setXY(i*2+side,side,i*.6)
+      tracks.attributes.position.setXYZ(i*2+side,u,ground(u,v)+.018,v)
+      tracks.attributes.uv.setXY(i*2+side,side,i*.57)
     }
   })
   const decal={transparent:true,depthWrite:false,side:T.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}
-  mesh(scene,tracks,new T.MeshBasicMaterial({map:ruts,color:0x3c2414,opacity:.5,...decal}))
+  mesh(scene,tracks,new T.MeshBasicMaterial({map:ruts,color:0x3c2414,opacity:.46,...decal}))
 
   // Crash site. The rotor is still turning when the player stands up.
   const puff=texture(64,ctx=>{
@@ -193,6 +333,19 @@ function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,to
   const {Kite,Rotor,Fan,Hauler}=field
   if(Kite) {
     wreck.add(Kite,Rotor,Fan)
+    // The field models share paint. Keep the burnt finish local to the wreck.
+    const charred=Kite.material.clone()
+    for(const part of [Kite,Rotor,Fan]) {
+      part.material=charred
+      const {uv}=part.geometry.attributes
+      for(let i=0;i<uv.count;i++) uv.setXY(i,uv.getX(i)*1.27,uv.getY(i)*1.27)
+    }
+    paintMaterials.push(charred)
+    const {position,color}=Kite.geometry.attributes
+    for(let i=0;i<position.count;i++) {
+      const heat=clamp(1-Math.hypot(position.getZ(i)-2,position.getY(i)-1.25)/2.6,0,1)
+      color.setXYZ(i,color.getX(i)*(1-.73*heat),color.getY(i)*(1-.86*heat),color.getZ(i)*(1-.91*heat))
+    }
     Kite.castShadow=true
     Rotor.position.set(0,1.67,0)
     Fan.position.set(.21,1.42,7)
@@ -200,14 +353,16 @@ function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,to
   const flames=[[0,1.9,2.1,3.2],[.5,1.3,3.2,2.2],[-.6,.9,1.2,1.7]].map(([x,y,z,size])=>glow(wreck,x,y,z,0xff7a22,size))
   wreck.updateMatrixWorld()
   const engine=wreck.localToWorld(new T.Vector3(0,2,2.2))
+  const fire=new T.PointLight(0xff802a,23,7)
+  fire.position.copy(engine)
+  scene.add(fire)
   const smoke=Array.from({length:7},()=>cloud(0x1b1715,.5))
   // Torn panels and seats mark the line of the furrow.
   for(const [x,z,w,d,tilt,color] of [[11,138,1.6,.9,.5,0x49565c],[13.4,142.5,1.1,1.3,-.3,0x49565c],[9.2,136.4,.6,.7,.2,black],
     [14.6,145,2.2,.5,.9,0x5b6a70],[5.4,134.6,1.3,.8,-.7,0x49565c],[12.1,140,.5,.6,.1,black],[3.6,130.2,1.8,.4,1.1,0x5b6a70]]) {
-    box(color,x,ground(x,z)+.14,z,w,.07,d,turn(x*3,tilt*.4,tilt*.3))
+    paint.box(color,x,ground(x,z)+.14,z,w,.07,d,turn(x*3,tilt*.4,tilt*.3))
   }
   beam(steel,10.5,ground(10.5,139)+.1,139,12.6,ground(12.6,141)+.5,141,.05)
-  box(0x2f6a55,15.2,ground(15.2,137)+.2,137.6,.9,.4,.5,turn(.4))
   const birds=new T.BufferGeometry()
   birds.setAttribute('position',new T.Float32BufferAttribute([-1.4,.14,.1,0,0,-.4,0,0,.32,1.4,.14,.1,0,0,.32,0,0,-.4,0,0,.32,.16,0,.7,-.16,0,.7],3))
   const feather=new T.MeshBasicMaterial({color:0x17120f,side:T.DoubleSide})
@@ -233,9 +388,9 @@ function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,to
   cement.box(0xc19a74,-11,1.3,101.5,6.4,2.6,.4)
   cement.box(0xc19a74,-13.2,2.9,101.5,2,.6,.4)
   cement.box(0xb58f6b,-14,1.1,103,.4,2.2,3)
-  metal.box(rust,-11,2.86,103.3,6.8,.08,3.9,turn(0,.09))
+  oxide.box(0xeee0d0,-11,2.86,103.3,6.8,.08,3.9,turn(0,.09))
   for(const x of [-13.6,-8.4]) beam(steel,x,1.5,101.8,x,2.7,104.6,.05)
-  box(0x6a4a30,-9,.45,102.3,1.6,.9,.6)
+  wood.box(0xffe0b6,-9,.45,102.3,1.6,.9,.6)
   sign(scene,'SURVEY  POST  K-2',-12.2,2.05,101.72,2.9,.5,'#5a3a22','#f0d6a8')
   tower(b,-12.5,0,99.8,9)
   lights.push(glow(scene,-12.5,10.6,99.8,0xff3617,3))
@@ -251,12 +406,16 @@ function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,to
   vanes.shape(new T.TorusGeometry(2.15,.035,5,24),steel,0,0,0,1,1,1)
   vanes.finish().castShadow=false
   beam(steel,-3,9.2,95,-3,.9,95,.03)
-  b.shape(drum,0x6c7b80,-6.5,.55,94.5,1.25,1.1,1.25)
-  glass.shape(drum,0x3f7f86,-6.5,1.06,94.5,1.15,.02,1.15)
+  paint.shape(drum,0x78898b,-6.5,.55,94.5,1.25,1.1,1.25)
+  for(const y of [.12,.84,1.08]) oxide.shape(drum,0xbd9885,-6.5,y,94.5,1.27,.058,1.27)
+  glass.shape(drum,0x3f7f86,-6.5,1.115,94.5,1.15,.02,1.15)
   beam(steel,-3,.5,95,-5.4,.9,94.7,.05)
 
   // Checkpoint: gatehouse, raised boom, the camera generator and a searchlight.
-  metal.box(0x7d5c46,15,1.35,65,3,2.7,3)
+  wood.box(0xffe0bd,15,1.35,65,3,2.7,3)
+  for(const x of [13.5,16.5]) for(const z of [63.5,66.5]) box(steel,x,1.35,z,.13,2.7,.13)
+  for(const y of [1.3,2.1]) box(steel,13.42,y,65,.17,.08,1.8)
+  for(const z of [64.22,65,65.78]) box(steel,13.42,1.7,z,.08,.75,.07)
   box(black,15,2.79,65,3.5,.16,3.5)
   glass.box(0xffb866,13.47,1.7,65,.05,.7,1.5)
   glow(scene,13.3,1.7,65,0xff9a3c,2.2).material.opacity=.5
@@ -267,12 +426,19 @@ function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,to
   beam(steel,16.4,0,66.9,16.4,5.2,66.9,.04)
   const cloth=new T.PlaneGeometry(1.7,1,8,1).translate(.87,0,0)
   mesh(scene,cloth,new T.MeshBasicMaterial({color:0x7a2618,side:T.DoubleSide}),16.4,4.6,66.9)
-  metal.box(ochre,.5,1,56.5,2.2,1.6,3.4)
+  paint.box(ochre,.5,1,56.5,2.2,1.6,3.4)
+  paint.box(steel,.5,1.81,56.5,2.26,.07,3.46)
+  for(const z of [55.32,57.68]) {
+    box(steel,1.61,1,z,.04,1.28,.75)
+    for(let i=0;i<8;i++) box(black,1.64,.52+i*.12,z,.08,.05,.6,turn(0,0,-.25))
+  }
+  for(const z of [56.2,56.5,56.8]) paint.box(0xbdbab0,1.68,.99,z,.06,.15,.1)
   box(steel,.5,.14,56.5,2.4,.28,3.6)
   box(black,1.63,1.15,56.5,.06,.7,1.1)
   for(let i=-1;i<=1;i++) glass.box(i?0x62ffb0:0xffa238,1.67,1.3,56.5+i*.3,.03,.08,.14)
-  sign(scene,'CCTV  POWER',1.68,1.72,56.5,1.5,.34,'#16424b','#70ffdd').rotation.y=Math.PI/2
-  beam(steel,.1,1.8,55.3,.1,2.9,55.3,.07)
+  sign(scene,'CCTV  POWER',1.69,1.62,56.5,1.48,.32,'#16424b','#70ffdd').rotation.y=Math.PI/2
+  beam(steel,-.25,1.8,55.08,-.25,2.9,55.08,.07)
+  paint.shape(drum,black,-.25,2.4,55.08,.13,.55,.13)
   for(const [x,z] of [[4,63.2],[2,48.2]]) beam(black,.9,.04,x>3?58.2:54.8,x,.04,z,.04)
   beam(black,1.2,.04,58.2,20,.04,63.1,.04)
   const fumes=cloud(0x2a2622,.35)
@@ -285,13 +451,19 @@ function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,to
   // Truck yard: tents, the open cargo and a fuel bowser.
   const prism=new T.CylinderGeometry(1,1,1,3)
   for(const z of [36,43]) {
-    b.shape(prism,0x8b7c57,19,2.3/3,z,4/1.732,4.6,2.3/1.5,turn(0,-Math.PI/2))
-    box(0x2b261d,19,.8,z+2.31,1,1.6,.04)
+    canvas.shape(prism,0xb1a076,19,2.3/3,z,4/1.732,4.6,2.3/1.5,turn(0,-Math.PI/2))
+    box(0x2b261d,19,.78,z+2.31,1,1.56,.04)
+    for(const side of [-1,1]) {
+      canvas.box(0x776548,19+side*.53,.77,z+2.34,.1,1.54,.09)
+      for(const seam of [-2.27,0,2.27]) {
+        box(0x5c5038,19+side,1.16,z+seam,.055,3.06,.08,turn(0,0,side*.716))
+      }
+    }
     for(const side of [-1,1]) beam(0x5c5038,19,2.3,z+side*2.3,19,0,z+side*3.6,.02)
     glow(scene,19,.9,z+2.5,0xffa14a,1.8).material.opacity=.45
   }
-  box(olive,8,.35,25,2,.7,1.4)
-  box(0x48512f,8.2,.95,24.2,2,.07,1.1,turn(0,-1.1))
+  paint.box(olive,8,.35,25,2,.7,1.4)
+  paint.box(0x48512f,8.2,.95,24.2,2,.07,1.1,turn(0,-1.1))
   for(let i=-1;i<=1;i++) {
     b.shape(drum,0x7c8a78,7.9,.62,25+i*.4,.13,1.5,.13,turn(0,0,Math.PI/2))
     b.shape(drum,0xb5321c,8.72,.62,25+i*.4,.135,.16,.135,turn(0,0,Math.PI/2))
@@ -299,14 +471,23 @@ function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,to
   box(0x9aa3a6,9.6,.3,25.3,.9,.6,.7)
   for(const x of [9.42,9.8]) glass.shape(drum,0xd8c9a2,x,.62,25.3,.17,.03,.17)
   sign(scene,'LAB 9  /  FRAGILE',9.6,.3,25.66,.84,.3,'#d9d2bd','#3a2a1e')
-  b.shape(drum,0x8a8f84,20,1.6,21,1.1,4.4,1.1,turn(0,Math.PI/2))
-  box(steel,20,.5,21,2,.2,4.8)
-  for(const z of [19.4,22.6]) for(const side of [-1,1]) b.shape(drum,black,20+side*1.05,.42,z,.42,.3,.42,turn(0,0,Math.PI/2))
-  sign(scene,'FUEL',18.87,1.6,21,1.5,.6,'#b5321c').rotation.y=-Math.PI/2
-  for(const [x,z,c] of [[21.6,24.6,rust],[22.4,24.9,0x4f6a78],[21.9,25.5,rust]]) b.shape(drum,c,x,.46,z,.3,.92,.3)
-  b.shape(drum,0x3b3f41,-3,.45,28,.36,.9,.36)
+  // Inset the tank and axle ends on the rock side of the chassis.
+  paint.shape(drum,0xa6aca4,19.57,1.64,21,.86,4.4,.86,turn(0,Math.PI/2))
+  for(const z of [19,20.3,21.7,23]) paint.shape(drum,steel,19.57,1.64,z,.89,.085,.89,turn(0,Math.PI/2))
+  for(const z of [18.8,23.2]) paint.shape(drum,0x939a92,19.57,1.64,z,.81,.12,.81,turn(0,Math.PI/2))
+  paint.shape(drum,steel,19.57,2.5,21,.27,.12,.27)
+  box(steel,19.57,.57,21,1.28,.22,4.8)
+  for(const z of [19.4,22.6]) box(steel,19.57,.76,z,1.18,.26,.32)
+  for(const z of [19.4,22.6]) for(const side of [-1,1]) b.shape(drum,black,19.57+side*.64,.42,z,.42,.22,.42,turn(0,0,Math.PI/2))
+  paint.box(steel,18.67,1.64,21,.08,.66,1.58)
+  sign(scene,'FUEL',18.62,1.64,21,1.5,.6,'#b5321c').rotation.y=-Math.PI/2
+  for(const [x,z,c,r] of [[21.6,24.78,rust,.3],[22.4,24.98,0x4f6a78,.3],[21.9,25.5,rust,.3],[-3,28,0x3b3f41,.36]]) {
+    paint.shape(drum,c,x,.45,z,r,.9,r)
+    for(const y of [.04,.31,.61,.9]) paint.shape(drum,steel,x,y,z,r+.016,.03,r+.016)
+    paint.shape(drum,black,x+.14,.92,z,.047,.03,.047)
+  }
   const embers=glow(scene,-3,1.1,28,0xff8a2e,2.4)
-  for(const [x,z] of [[-4.2,28.5],[-2.2,29.1],[-2.6,26.9]]) box(0x6a4a30,x,.2,z,.45,.4,.45,turn(x))
+  for(const [x,z] of [[-4.2,28.5],[-2.2,29.1],[-2.6,26.9]]) wood.box(0xffdcac,x,.2,z,.45,.4,.45,turn(x))
 
   // Compound gate.
   for(const x of [-.2,8.2]) box(steel,x,3.1,4,.4,6.2,.4)
@@ -316,11 +497,20 @@ function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,to
   sign(scene,'IRON VALLEY MINE   No. 3',4,6.1,4.17,7.6,.46,'#3a2418','#e9c38f')
 
   // Hoist house, headframe and the ore belt.
-  metal.box(0x8d4c2e,-8,1.9,-3,6,3.8,5)
+  wood.box(0xffdbb5,-8,1.9,-3,6,3.8,5)
+  for(const x of [-11,-5]) for(const z of [-5.5,-.5]) box(steel,x,1.9,z,.2,3.8,.2)
+  for(const y of [.21,3.65]) box(steel,-8,y,-3,6.09,.15,5.09)
+  for(const y of [1.85,2.75]) box(black,-8,y,-.42,1.85,.1,.16)
+  for(const x of [-8.84,-8,-7.16]) box(steel,x,2.3,-.43,.08,.85,.1)
   box(black,-8,3.88,-3,6.6,.16,5.6)
   glass.box(0xffc27a,-8,2.3,-.47,1.6,.8,.05)
-  box(0x2b3336,-4.55,.65,-3,.7,1.3,1.6)
-  glass.box(0x66ffd0,-4.18,1.2,-3,.03,.34,1,turn(0,0,.3))
+  paint.box(0x454e50,-4.55,.65,-3,.7,1.3,1.6)
+  paint.box(black,-4.19,1.16,-3,.12,.51,1.24,turn(0,0,.3))
+  for(let i=0;i<6;i++) {
+    box(black,-4.185,.24+i*.085,-3,.055,.035,1.13)
+    glass.box(i===5?0xff6633:0xffbf55,-4.11,.9,-3.45+i*.18,.07,.065,.08)
+  }
+  glass.box(0x66ffd0,-4.12,1.2,-3,.03,.34,1,turn(0,0,.3))
   const ready=glow(scene,-4.1,1.25,-3,0x3dffc0,1.3)
   sign(scene,'HOIST  /  VENT 3',-4.97,2.5,-3,2.2,.42,'#16424b','#70ffdd').rotation.y=Math.PI/2
   const winch=group(scene,-6,1,-6.6),spool=batch(winch)
@@ -370,10 +560,12 @@ function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,to
     for(const x of [1,5,9]) beam(steel,x,0,-16+side*.8,x,2.85+x*.403,-16+side*.55,.07)
   }
   for(const x of [1,5,9]) box(steel,x,2.8+x*.403,-16,.12,.12,1.5)
-  metal.box(0x6f4a35,-2.4,1.4,-16,2.4,2.8,1.8)
-  metal.box(0x6f4a35,11.6,7.9,-16,1.6,1.4,1.6)
-  metal.box(0x6f4a35,13.5,5.2,-16,4,2.8,4)
+  oxide.box(0xe7d2b7,-2.4,1.4,-16,2.4,2.8,1.8)
+  oxide.box(0xe7d2b7,11.6,7.9,-16,1.6,1.4,1.6)
+  oxide.box(0xe7d2b7,13.5,5.2,-16,4,2.8,4)
   b.shape(new T.CylinderGeometry(2.8,.7,1.8,4),0x5a3b2a,13.5,2.9,-16,1,1,1,turn(Math.PI/4))
+  for(const y of [3.86,6.52]) box(steel,13.5,y,-16,4.16,.14,4.16)
+  for(const x of [11.52,12.84,14.16,15.48]) for(const z of [-14,-18]) box(steel,x,5.2,z,.1,2.68,.1)
   for(const a of [-1,1]) for(const c of [-1,1]) beam(steel,13.5+a*1.85,0,-16+c*1.85,13.5+a*1.85,3.9,-16+c*1.85,.09)
   const lumps=group(scene,-2.6,2.05,-16),chunk=batch(lumps)
   lumps.rotation.z=slope
@@ -381,9 +573,9 @@ function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,to
   chunk.finish().castShadow=false
   // Narrow rails run from the sealed portal to the loaded tubs.
   for(const side of [-1,1]) box(0x4a4e50,2+side*.45,.09,-21.6,.07,.1,19.4)
-  for(let z=-31;z<-12;z+=.8) box(0x4a3424,2,.04,z,1.5,.07,.2)
+  for(let z=-31;z<-12;z+=.8) wood.box(0xbc9c7a,2,.04,z,1.5,.07,.2)
   for(const z of [-21,-18.6]) {
-    metal.box(rust,2,.85,z,1.3,.8,2)
+    oxide.box(0xceb198,2,.85,z,1.3,.8,2)
     box(steel,2,.4,z,1.1,.14,1.7)
     for(const side of [-1,1]) for(const end of [-1,1]) b.shape(drum,black,2+side*.5,.22,z+end*.6,.22,.1,.22,turn(0,0,Math.PI/2))
     for(let i=0;i<4;i++) b.stone(ore,2+Math.sin(i*4+z)*.3,1.28,z-.6+i*.4,.4,.24,.36,turn(i))
@@ -400,7 +592,7 @@ function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,to
 
   // Vent stack: the way in.
   b.shape(drum,0x8d8478,-25,.6,-31,1.5,1.2,1.5)
-  metal.box(0x59626a,-25,2.4,-31,2.6,2.4,2.6)
+  paint.box(0x59626a,-25,2.4,-31,2.6,2.4,2.6)
   box(black,-25,3.65,-31,2.9,.1,2.9)
   b.shape(drum,black,-25,2,-29.68,.72,.04,.72,turn(0,Math.PI/2))
   for(let i=0;i<5;i++) box(steel,-25,1.4+i*.3,-29.62,1.6,.04,.04)
@@ -411,11 +603,18 @@ function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,to
   blades.finish().castShadow=false
   const draft=[0,1].map(()=>cloud(0xd8c2a2,.25))
 
+  finish('planks',wood,1.2,2.15)
+  finish('rust',oxide,2.5,1.8)
+  finish('fabric',canvas,.25,1.9)
+  paintMaterials.push(paint.finish(granite,1).material)
+  dress('steel',paintMaterials,2.1)
+
   return (s,t,dt)=>{
     // Rotor and tail rotor wind down over the first half minute.
     const spin=84*(1-Math.exp(-t/6))
     if(Rotor) Rotor.rotation.y=spin
     if(Fan) Fan.rotation.x=spin*1.7
+    fire.intensity=22+4*Math.sin(t*11)+2*Math.sin(t*17)
     flames.forEach((f,i)=>f.material.opacity=.55+.3*Math.sin(t*(9+i*3.1)+i)+.12*Math.sin(t*23+i*2))
     smoke.forEach((puff,i)=>{
       const age=(t*.11+i/7)%1,size=1.6+age*8
@@ -458,7 +657,7 @@ function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,to
       d.material.opacity=.25*(1-age)
     })
     const size=.8+((t*.5)%1)*1.4
-    fumes.position.set(.1+((t*.5)%1)*.8,3+((t*.5)%1)*2.2,55.3)
+    fumes.position.set(-.25+((t*.5)%1)*.8,3+((t*.5)%1)*2.2,55.08)
     fumes.scale.set(size,size,1)
     fumes.visible=lamp.visible=s.stage<2
     lamp.rotation.set(-.3,Math.PI+.75*Math.sin(t*.33),0)

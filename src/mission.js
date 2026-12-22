@@ -4,6 +4,8 @@ import { campaign, kestrel, blackwing } from './levels.js'
 // One mission is active. Rendering, navigation and ballistics share its geometry.
 export let chapter, level, objectives, cameras, blocks, cabins, rocks, covers
 let solids, grid, width
+// Shots throw sparks from these blocks.
+const steel=new Set(['pole','crate','bridgeRail','container','trailer','cab','door','rail','van','coach','hull','steel','cargo','winch','crane','cage','mast','tank','drum','drums','genset','pump','lorry','bowser','engine','duct','train','rack','switchboard','vent'])
 // The same patrol order sets the guard's appearance, behaviour and carried gear.
 const guardGear=[
   {role:0,item:'K9'}, {role:1,item:'SR4'}, {role:2,item:'M12',extra:'grenade'},
@@ -177,8 +179,12 @@ export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact,open=[],r=walk ? .3
     if (start <= end && start < limit) {
       limit = start
       if(impact) {
-        impact.material=b.kind==='pole'||b.kind==='crate'||b.kind==='bridgeRail'?'metal':'stone'
+        impact.material=steel.has(b.kind)?'metal':'stone'
         impact.vertical=vertical
+        // Marks need a flat face that matches the visible surface.
+        const side=Math.min(a,c)>Math.min(e,f)
+        impact.normal=['desk','radio','pole','bridgeRail'].includes(b.kind)?null:
+          vertical?[0,-Math.sign(dy),0]:side?[-Math.sign(dx),0,0]:[0,0,-Math.sign(dz)]
       }
     }
   }
@@ -192,6 +198,7 @@ export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact,open=[],r=walk ? .3
       if(!impact) return i
       impact.material='snow'
       impact.vertical=true
+      impact.normal=null
       let start=i
       for(let j=0;j<7;j++) {
         const mid=(start+end)/2
@@ -565,6 +572,7 @@ function round(s,signal,yaw,pitch,gun) {
   if (target) {
     if (target.hp) {
       impact.material='gear'
+      impact.normal=null
       target.strike={time:s.time,dx,dz,height}
       target.hp=height>1.5?0:target.hp-1
       if (!target.hp) downGuard(s,target)
@@ -574,6 +582,7 @@ function round(s,signal,yaw,pitch,gun) {
       }
     } else {
       impact.material='metal'
+      impact.normal=null
       target.broken=true
     }
     signal(target.hp?'hit':'down')

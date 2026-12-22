@@ -1,13 +1,13 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { ground, trace, clamp, roleIndex } from './mission.js'
+import { ground, trace, clamp, roleIndex, level } from './mission.js'
 
 const yAxis=new T.Vector3(0,1,0)
 const joints=['hip','chest','head','arms','thigh','shin','foot']
 const kits=['patrol','scout','heavy']
 // Blender exports bind-pose parts tagged by joint, role, detail and finish.
 // The three kits share one set of vertex buffers and independent index ranges.
-export function guardGeometry(root) {
+export function guardGeometry(root,dye=new T.Color(1,1,1)) {
   root.updateMatrixWorld(true)
   const parts=[]
   const indices=kits.map(()=>({near:[],far:[]}))
@@ -22,6 +22,8 @@ export function guardGeometry(root) {
     const colors=geo.attributes.color,uv=new Float32Array(n*2)
     const cloth=surface.startsWith('fabric')
     const glass=surface.startsWith('lens')
+    // Dye the uniform only. Faces, armbands and weapons keep their colours.
+    if(cloth) for(let i=0;i<n;i++) colors.setXYZ(i,colors.getX(i)*dye.r,colors.getY(i)*dye.g,colors.getZ(i)*dye.b)
     for(let i=0;i<n;i++) {
       const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i)
       skin[4*i]=joint+(joint>=4 && x>0?3:0)
@@ -100,14 +102,25 @@ export function guardKit(root,cloth) {
   const map=new T.CanvasTexture(canvas)
   map.colorSpace=T.SRGBColorSpace
   map.wrapS=T.MirroredRepeatWrapping
-  return guardGeometry(root).map((geometry,i)=>({
+  // Uniforms suit the location, but stay darker than snow and lighter than night walls.
+  const dye={1:0x9fadc0,2:0xc4d0de,3:0x86a0ba,4:0xa3a574,5:0xb39d6a,6:0xd8dfe3,7:0xb7a287,8:0x98a7bc}[level.id]
+  const set=guardGeometry(root,new T.Color(dye)).map((geometry,i)=>({
     ...geometry,
     material:new T.MeshPhongMaterial({
-      map,vertexColors:true,color:new T.Color([0xeff6ff,0xe8f7ff,0xe8dac3][i]).multiplyScalar(1.27),
+      map,bumpMap:map,bumpScale:1.6,vertexColors:true,color:new T.Color([0xeff6ff,0xe8f7ff,0xe8dac3][i]).multiplyScalar(1.27),
       specular:0x161818,shininess:16
     }),
     muzzle:i===1?-1.19:-1.05
   }))
+  // A soft contact shadow is darkest between the boots.
+  const spot=document.createElement('canvas')
+  spot.width=spot.height=64
+  const brush=spot.getContext('2d'),fade=brush.createRadialGradient(32,32,0,32,32,32)
+  for(const [at,alpha] of [[0,.78],[.3,.6],[.62,.2],[1,0]]) fade.addColorStop(at,'rgba(8,13,19,'+alpha+')')
+  brush.fillStyle=fade
+  brush.fillRect(0,0,64,64)
+  set.shade=new T.MeshBasicMaterial({map:new T.CanvasTexture(spot),transparent:true,depthWrite:false})
+  return set
 }
 
 function rig(body) {
@@ -166,7 +179,7 @@ export function soldier(scene,kits,i,glow) {
   const body=new T.SkinnedMesh(kit.near,kit.material)
   const {chest,head,arms,legs}=rig(body)
   const flash=glow(arms,.092,.036,kit.muzzle+.011,0xffbb55,1.7)
-  const shadow=new T.Mesh(new T.CircleGeometry(.4,16),new T.MeshBasicMaterial({color:0x1d3545,opacity:.34,transparent:true}))
+  const shadow=new T.Mesh(new T.PlaneGeometry(1.3,1.3),kits.shade)
   shadow.rotation.x=-Math.PI/2
   scene.add(body,shadow)
   const axis=new T.Vector3(),hip=new T.Vector3(),tilt=new T.Quaternion()

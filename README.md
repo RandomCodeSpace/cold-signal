@@ -69,12 +69,12 @@ GitHub Actions publishes the contents of `dist` to GitHub Pages on pushes to mai
 
 ## Rebuild the models
 
-The game loads the exported models in `assets`. To rebuild the characters, field equipment and weapons with Blender 4.5, run the following commands at the repository root.
+The game loads the exported models in `assets`. Run these Blender commands at the repository root. The vehicle and building exports were made with Blender 5.3.1. The other exports used Blender 4.5.
 
 ```sh
-for model in patrol field loadout rifle clockmaker; do
+for model in patrol field nature props loadout rifle clockmaker vehicles; do
   blender -b --factory-startup -t 2 --python-exit-code 1 -P "tools/$model.py" || break
 done
 ```
 
-`tools/patrol.py` writes `assets/guard.glb`. The older `tools/sculta/guard.sculta` is no longer the source for that file. The hangar, watchtower, interceptor and Kestrel truck still use Sculta. Export their full scenes in metres, for example `sculta eval --strict --scene --out assets/hangar.glb < tools/sculta/hangar.sculta`.
+`tools/patrol.py` writes `assets/guard.glb`. `tools/vehicles.py` writes the hauler, watchtower, hangar and interceptor models. The files in `tools/sculta` are no longer the source for these models.

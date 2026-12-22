@@ -1,4 +1,6 @@
 // Chapter 3. Port Ansel at night in heavy rain. The freighter Corvane lies along the north quay.
+import { surfaces } from './surfaces.js'
+
 const DECK=3.2, SLIP=-2.4, SEA=-2.8
 
 function ground(x,z) {
@@ -84,6 +86,7 @@ solid('quay',36,50.4,16,.6,3.8)
 solid('cradle',2,44,5.2,11,4.5)
 
 export const harbour={
+  surfaces:['planks','steel','asphalt','plaster'],
   name:'Silent Harbour', id:3,
   spawn:{x:41,z:45,yaw:-Math.PI/2,pitch:.05}, east:44, south:66,
   pickups:[[36.6,46.45,'medkit'],[15,42,'K9'],[17,17,'ammo'],[-8,-10,'grenade'],[5,-28.4,'medkit'],[-22,25,'ammo']],
@@ -191,36 +194,34 @@ export const harbour={
         ctx.fillRect(i*64+(row%2)*32+2,row*16+2,60,13)
       }
     })
-    const plankMap=tile(256,(ctx,n)=>{
-      ctx.fillStyle='#b9aa94'
-      ctx.fillRect(0,0,n,n)
-      for(let row=0;row<n;row+=21) {
-        ctx.fillStyle='#4d4135'
-        ctx.fillRect(0,row,n,2)
-        for(let i=0;i<40;i++) {
-          ctx.fillStyle='rgba(60,45,30,'+rng()*.25+')'
-          ctx.fillRect(rng()*n,row+2+rng()*18,20+rng()*90,1)
-        }
-      }
-    })
-    const plateMap=tile(256,(ctx,n)=>{
-      ctx.fillStyle='#d8d8d8'
-      ctx.fillRect(0,0,n,n)
-      for(let i=0;i<70;i++) {
-        const x=rng()*n,len=20+rng()*120
-        const g=ctx.createLinearGradient(0,0,0,len)
-        g.addColorStop(0,'rgba(120,60,30,.55)')
-        g.addColorStop(1,'rgba(120,60,30,0)')
-        ctx.fillStyle=g
-        ctx.fillRect(x,rng()*n*.6,1+rng()*3,len)
-      }
-      ctx.fillStyle='#8a8a8a'
-      for(const p of [0,128]) {
-        ctx.fillRect(p,0,2,n)
-        ctx.fillRect(0,p,n,2)
-      }
-    })
-    const brick=batch(scene), wood=batch(scene), plate=batch(scene)
+    const {skin,paint,atlas,decals}=surfaces(texture,7331)
+    // Doors, windows, papers and instrument faces share one texture.
+    const art=decals(scene,atlas(1024,[
+      ['hatch',128,256,paint.hatch()],
+      ['tower',128,256,paint.door({base:[58,84,88],brass:[160,160,150]})],
+      ['door',128,256,paint.door({base:[96,66,46],glass:true})],
+      ['fuses',192,256,paint.fuses({label:'CCTV  FEED'})],
+      ['net',256,256,paint.net()],
+      ['locker',128,224,paint.locker({base:[112,126,122]})],
+      ['window',128,192,paint.window({frame:[199,183,156]})],
+      ['lit',128,192,paint.window({frame:[199,183,156],lit:true})],
+      ['chart',256,192,paint.chart({title:'PORT ANSEL'})],
+      ['board',256,160,paint.board({head:'WATCH'})],
+      ['gauges',256,128,paint.panel({dials:4})],
+      ['scope',128,128,paint.screen({head:'D/F  16',mode:'trace'})],
+      ['manifest',96,128,paint.sheet({head:'MANIFEST',stamp:'CLEARED'})],
+      ['log',96,128,paint.sheet({ruled:true,rows:14})],
+      ['port',128,96,paint.window({frame:[190,196,194],cols:1,rows:1,sky:['#0c1418','#2b3d47','#16242b','#070b0e']})],
+      ['crate',128,96,paint.stencil({base:[46,104,146],lines:['ANSEL','FISH'],boards:4})],
+      ['grille',128,96,paint.grille()],
+      ['pool',128,128,paint.soft({colour:[255,186,112],alpha:.55})],
+      ['shadow',64,64,paint.soft({alpha:.62})],
+      ['fascia',256,96,paint.panel({dials:5,face:[57,66,74]})],
+      ['books',256,64,paint.spines()],
+      ['vignette',128,128,paint.soft({shape:'frame',alpha:.42})]
+    ]))
+    const brick=batch(scene), wood=batch(scene), plate=batch(scene), wet=batch(scene), lime=batch(scene)
+    const cone=new T.ConeGeometry(.5,1,10,1,true), hoop=new T.TorusGeometry(1,.2,6,16)
     const {box,beam}=b
 
     // Sea, quay slabs and wet patches.
@@ -239,11 +240,11 @@ export const harbour={
     const sea=mesh(scene,new T.PlaneGeometry(700,700),water,60,SEA,-60)
     sea.rotation.x=-Math.PI/2
     sea.receiveShadow=true
-    const quay=0x8c9296, coping=0x6d7378
-    cement.box(quay,-36,-.15,56.5,128,.3,167)
-    cement.box(quay,-26,-.15,-33.5,28,.3,13)
-    cement.box(quay,36,-.15,6.15,16,.3,66.3)
-    cement.box(quay,36,-.15,95.35,16,.3,89.3)
+    const quay=0xf4f6f8, coping=0x6d7378
+    wet.box(quay,-36,-.15,56.5,128,.3,167)
+    wet.box(quay,-26,-.15,-33.5,28,.3,13)
+    wet.box(quay,36,-.15,6.15,16,.3,66.3)
+    wet.box(quay,36,-.15,95.35,16,.3,89.3)
     for(const [x,z,w,d] of [[44.2,6.15,.4,66.3],[44.2,95.35,.4,89.3],[-26,-40.2,28,.4],[-40.2,-33.5,.4,13]]) {
       cement.box(coping,x,(SEA-1)/2,z,w,-SEA+1,d)
       box(0xb7a23a,x,.04,z,w+.02,.06,d+.02)
@@ -251,10 +252,18 @@ export const harbour={
     for(let x=-30;x<44;x+=7.5) box(0x2d3338,x,.35,-26.6,.45,.7,.45)
     for(let z=-24;z<66;z+=8) if(z<38 || z>52) box(0x2d3338,43.4,.35,z,.45,.7,.45)
     const puddles=batch(scene)
+    // Puddles have an uneven outline. Each lamp stands over one that returns its light.
+    const pond=new T.CircleGeometry(.5,11).rotateX(-Math.PI/2), rim=pond.attributes.position
+    for(let i=1;i<rim.count;i++) rim.setXYZ(i,rim.getX(i)*(.7+rng()*.5),0,rim.getZ(i)*(.7+rng()*.5))
     for(let i=0;i<34;i++) {
-      const x=-28+rng()*70,z=-24+rng()*86
+      const x=-28+rng()*70,z=-24+rng()*86,w=1+rng()*3.5,d=.8+rng()*2.4
       if(ground(x,z)!==0) continue
-      puddles.box(0x0d151b,x,.012,z,1+rng()*3.5,.01,.8+rng()*2.4)
+      puddles.shape(pond,0x0d151b,x,.014,z,w,1,d,turn(0,1,0,i))
+    }
+    for(const [i,[x,z]] of harbour.lamps.entries()) {
+      puddles.shape(pond,0x0d151b,x+.7,.014,z+1,3,1,2,turn(0,1,0,i))
+      art.light('pool',x,.03,z+.4,6.4,6.4,0,-Math.PI/2)
+      art.light('pool',x+.7,.035,z+1,1.3,.8,0,-Math.PI/2)
     }
     puddles.finish().material=new T.MeshPhongMaterial({vertexColors:true,specular:0x8fb2c4,shininess:110})
     for(let x=-12;x<44;x+=3) box(0xc9b24a,x,.01,-24.9,1.6,.02,.14)
@@ -303,12 +312,26 @@ export const harbour={
     for(const [x,z,w,d] of [[22,43.9,8,.3],[22,48.1,8,.3],[18.15,46,.3,4.5]]) wood.box(0x8a7a62,x,1.5,z,w,3,d)
     wood.box(0x5a4b3b,22,3.15,46,8.8,.18,5.4,turn(1,0,0,-.06))
     for(const z of [44.1,47.9]) wood.box(0x4a3d30,25.85,1.5,z,.18,3,.18)
-    for(let i=0;i<5;i++) b.box(0x24392d,19+i*1.5,1.55,44.15,1.3,2.2,.1)
+    for(let i=0;i<5;i++) art.quad('net',19+i*1.5,1.6,44.075,1.48,2.3)
+    wood.box(0x8f7a60,22.1,.015,46,7.6,.03,3.9)
+    for(const x of [19,20.75,22.5,24.25,25.9]) wood.box(0x4a3d30,x,2.84,46,.1,.14,4.2)
+    // Oars, an oilskin and coiled line along the walls.
+    for(const z of [44.5,44.75]) {
+      beam(0x9a7f55,18.42,.02,z+.5,18.36,2.6,z,.03)
+      box(0x9a7f55,18.37,2.3,z+.06,.03,.6,.16)
+    }
+    box(0x3a2e24,18.33,2.05,46.6,.06,.06,.9)
+    box(0xc9a02a,18.36,1.5,46.6,.07,.95,.5)
+    for(const x of [24.5,25.25]) {
+      b.shape(hoop,0xb39a66,x,1.7,47.9,.22,.22,.24)
+      box(0x3a2e24,x,1.94,47.9,.05,.05,.12)
+    }
     for(const [i,x] of [18.8,19.5,20.2,20.9,23.3,24,24.7,25.4].entries()) b.shape(ball,[0xe5622b,0xf2c64a,0xe5622b][i%3],x,2.45-(i%2)*.4,44.35,.35,.35,.35)
     for(let i=0;i<4;i++) {
       const x=19+i*1.1, z=47.2
       wood.box(0x6a5a46,x,.3+(i%2)*.6,z,1,.6,.8)
       for(const s of [-.3,0,.3]) beam(0x2d2a24,x+s,.6+(i%2)*.6,z-.4,x+s,.6+(i%2)*.6,z+.4,.02)
+      art.quad('crate',x,.3+(i%2)*.6,z-.405,.94,.56,Math.PI)
     }
     box(0x2b3238,25.7,1.9,46,.12,.5,.12)
     glow(scene,25.6,2.35,46,0xffb05a,2.6)
@@ -338,7 +361,7 @@ export const harbour={
     box(0x7a2a22,16,SEA-.25,-32.5,56,.8,10.8)
     box(white,16,4.3,-37.8,55.6,.1,.4)
     for(const z of [-27.04,-37.96]) box(0x7a2a22,16,SEA+.3,z,55.6,.5,.02)
-    box(rust,16,3.1,-32.5,55.2,.2,10.3)
+    plate.box(rust,16,3.1,-32.5,55.2,.2,10.3)
     sign(scene,'CORVANE',36,1.6,-27.03,6.4,1.1,'#223845','#eef0ea')
     sign(scene,'CORVANE  /  ANSEL',-11.62,1.5,-32.5,5,.8,'#223845','#eef0ea').rotation.y=-Math.PI/2
     for(let i=0;i<6;i++) box(0xd5d9d6,46.5-i*.8,SEA+1.4+i*.4,-27.06,.4,.06,.02)
@@ -368,15 +391,86 @@ export const harbour={
     scan.finish()
     glow(scene,-6,16.2,-33,0xfff4dc,1.1)
     lights.push(glow(scene,-6,16.35,-33,0xff3a1f,1.6))
-    // Chart room interior.
-    box(0x3a2f27,-7.5,4.15,-35.6,3,.08,1)
-    for(const x of [-8.85,-6.15]) box(0x2d241d,x,3.67,-35.6,.1,.9,.9)
-    box(0xe9e4d4,-7.9,4.2,-35.5,.9,.02,.6)
-    box(0xd8cfb3,-7,4.22,-35.4,.5,.05,.35)
-    box(0xc23a24,-7.24,4.25,-35.4,.04,.07,.37)
-    box(0x2b3238,-10.2,3.75,-32.5,.8,1.1,2.4)
-    for(let i=0;i<3;i++) glass.box([0x46ffb0,0xffb347,0x46ffb0][i],-9.78,4.1,-33.3+i*.8,.03,.32,.55)
+    // Chart room: plank deck, beamed deckhead, chart table, instrument console and the crew's gear.
+    const D=DECK, trim=0x9aa2a8, teak=0x8a6a4a, enamel=0x2b3238
+    wood.box(0x8f7458,-7,D+.015,-32.925,7.4,.03,6.75)
+    // The deckhead bays darken toward the bulkheads. Beams and a conduit hang below them.
+    for(let i=0;i<5;i++) plate.box(i%4?0xaab2b4:0x848d90,-9.96+i*1.48,6.19,-32.925,1.48,.04,6.75)
+    for(let i=0;i<=5;i++) box(0x6f7a7e,-10.7+i*1.48,6.08,-32.925,.1,.2,6.75)
+    for(const z of [-36.2,-29.65]) box(0x6f7a7e,-7,6.1,z,7.4,.16,.1)
+    beam(0x3a4246,-10.6,6.03,-31,-3.4,6.03,-31,.03)
+    box(0x2a2f33,-7,6.1,-33,.34,.14,.34)
+    glass.box(0xffe6b8,-7,6,-33,.22,.1,.22)
+    art.shade('vignette',-7,6.165,-32.925,7.4,6.75,0,Math.PI/2)
     glow(scene,-7,5.8,-33,0xffd59a,3.4).material.opacity=.5
+    const chartLamp=new T.PointLight(0xffd9a0,14,9)
+    chartLamp.position.set(-7,5.5,-33)
+    scene.add(chartLamp)
+    // Chart table with drawers, the chart in use, the log and the manifest on its clipboard.
+    wood.box(teak,-7.5,D+.47,-35.6,2.9,.94,.94)
+    wood.box(0x9c7a54,-7.5,D+.975,-35.6,3.06,.07,1.06)
+    for(const [x,z,w,d] of [[-7.5,-36.11,3.06,.03],[-9.02,-35.6,.03,1.06],[-5.98,-35.6,.03,1.06]]) box(0x5a422e,x,D+1.03,z,w,.05,d)
+    for(let i=0;i<3;i++) for(let j=0;j<2;j++) {
+      const x=-8.45+i*.95, y=D+.7-j*.36
+      box(0x7a5c40,x,y,-35.118,.86,.28,.03)
+      box(0xc9a45a,x,y,-35.095,.22,.03,.03)
+    }
+    art.shade('shadow',-7.5,D+.035,-34.95,3.8,1.1,0,-Math.PI/2)
+    art.quad('chart',-7.75,D+1.016,-35.6,1.36,.92,0,-Math.PI/2)
+    for(const z of [-35.42,-35.52]) box(0x23282c,-7.3,D+1.024,z,.5,.012,.05,turn(0,1,0,.35))
+    beam(0xc9a45a,-8.1,D+1.024,-35.3,-7.95,D+1.024,-35.56,.008)
+    beam(0xc9a45a,-8.02,D+1.024,-35.3,-7.95,D+1.024,-35.56,.008)
+    box(0x2a3a4a,-6.5,D+1.03,-35.55,.36,.04,.5,turn(0,1,0,-.12))
+    art.quad('log',-6.5,D+1.054,-35.55,.32,.45,-.12,-Math.PI/2)
+    box(0x6a4a32,-8.62,D+1.018,-35.5,.3,.016,.42,turn(0,1,0,.2))
+    art.quad('manifest',-8.62,D+1.03,-35.5,.26,.37,.2,-Math.PI/2)
+    box(trim,-8.66,D+1.04,-35.68,.12,.02,.03,turn(0,1,0,.2))
+    b.shape(drum,0xd8d4c8,-6.15,D+1.06,-35.9,.09,.1,.09)
+    b.shape(drum,0x3a2a1c,-6.15,D+1.106,-35.9,.075,.01,.075)
+    b.shape(drum,0x2a2f33,-8.85,D+1.025,-35.95,.14,.03,.14)
+    beam(0x2a2f33,-8.85,D+1.02,-35.95,-8.85,D+1.4,-35.98,.012)
+    beam(0x2a2f33,-8.85,D+1.4,-35.98,-8.55,D+1.54,-35.78,.012)
+    b.shape(cone,0x2f4a55,-8.5,D+1.51,-35.75,.22,.14,.22)
+    glass.box(0xffe6b8,-8.5,D+1.47,-35.75,.05,.04,.05)
+    glow(scene,-8.5,D+1.44,-35.75,0xffd59a,.9)
+    // Pilot books and two windows on the sea above the table.
+    box(0x5a422e,-7.5,D+1.93,-36.2,1.8,.04,.2)
+    box(0x1c1814,-7.5,D+2.1,-36.24,1.7,.3,.1)
+    art.quad('books',-7.5,D+2.1,-36.186,1.7,.3)
+    for(const x of [-9.75,-5.25]) {
+      for(const [z,yaw] of [[-36.295,0],[-36.605,Math.PI]]) art.quad('port',x,D+1.85,z,.9,.68,yaw)
+      box(trim,x,D+1.47,-36.27,1,.04,.06)
+    }
+    for(const [x,yaw] of [[-3.305,-Math.PI/2],[-2.995,Math.PI/2]]) art.quad('port',x,D+1.85,-30.7,.9,.68,yaw)
+    // Instrument console under a bulkhead panel and the direction finder.
+    box(enamel,-10.2,D+.5,-32.5,.8,1,2.4)
+    box(enamel,-10.5,D+1.2,-32.5,.2,.44,2.4)
+    for(const z of [-33.68,-31.32]) box(enamel,-10.2,D+1.12,z,.8,.3,.04)
+    box(0x39424a,-10.14,D+1.16,-32.5,.56,.05,2.36,turn(0,0,1,-.55))
+    art.quad('fascia',-10.14+Math.sin(.55)*.03,D+1.16+Math.cos(.55)*.03,-32.5,2.26,.5,Math.PI/2,.55-Math.PI/2)
+    for(const z of [-33.1,-31.9]) art.quad('grille',-9.795,D+.56,z,.9,.52,Math.PI/2)
+    box(0x1a1e20,-9.79,D+.08,-32.5,.02,.16,2.4)
+    box(enamel,-10.66,D+1.92,-32.5,.08,.95,2.36)
+    art.quad('gauges',-10.616,D+1.92,-32.82,1.66,.83,Math.PI/2)
+    art.glow('scope',-10.616,D+1.98,-31.66,.5,.44,Math.PI/2)
+    for(const z of [-33.2,-31.8]) beam(0x3a4246,-10.66,D+2.4,z,-10.66,D+2.95,z,.02)
+    art.shade('shadow',-9.5,D+.035,-32.5,1.3,3,0,-Math.PI/2)
+    // Lockers, the watch board, oilskins and a life ring line the other bulkheads.
+    art.slab(b,0x8d9a96,'locker',-9.6,D+.98,-29.62,.9,1.9,Math.PI,.14)
+    art.slab(b,0x5a422e,'board',-4.6,D+1.75,-29.58,1.5,.94,Math.PI)
+    b.shape(drum,0xb5321c,-3.6,D+.75,-29.66,.16,.5,.16)
+    b.shape(drum,0x2a2f33,-3.6,D+1.04,-29.66,.06,.1,.06)
+    box(0x5a422e,-3.33,D+1.75,-35.1,.04,.08,1.3)
+    for(const [z,c] of [[-35.5,0xc9a02a],[-35,0xd9b23a]]) box(c,-3.37,D+1.25,z,.08,.95,.44)
+    b.shape(hoop,0xe56a2a,-3.36,D+1.45,-34.35,.26,.26,.26,turn(0,1,0,Math.PI/2))
+    // Weather doors hooked back against the house, with coamings round both openings.
+    art.slab(b,0xb9c0c2,'hatch',-2.97,D+1.2,-34.55,1,2.3,Math.PI/2,.06)
+    art.slab(b,0xb9c0c2,'hatch',-8.55,D+1.2,-29.22,1,2.3,0,.06)
+    for(const [x,z,along] of [[-7,-29.4,true],[-3.15,-33,false]]) {
+      for(const s of [-1,1]) box(trim,along?x+s*1.02:x,D+1.25,along?z:z+s*1.02,along?.06:.36,2.5,along?.36:.06)
+      box(trim,x,D+2.52,z,along?2.1:.36,.06,along?.36:2.1)
+      box(0x4f5a60,x,D+.02,z,along?2:.34,.04,along?.34:2)
+    }
     sign(scene,'CHART ROOM',-2.98,5.6,-33,1.6,.36,'#1f2d36','#e3e8e0').rotation.y=Math.PI/2
     // Hatches, kingposts, deck cargo and the bow winch.
     for(const x of [6,20]) {
@@ -476,7 +570,13 @@ export const harbour={
     }
     glass.shape(drum,0xfff1c4,-25,17.1,-32,2.2,1.6,2.2)
     box(0x1b2227,-25,1.1,-30.12,1,2.2,.1)
+    art.quad('tower',-25,1.1,-30.066,.94,2.14)
+    for(const s of [-1,1]) box(0x6d7378,-25+s*.56,1.15,-30.1,.12,2.3,.16)
+    box(0x6d7378,-25,2.36,-30.1,1.36,.14,.18)
+    box(0x6d7378,-25,.04,-29.95,1.3,.08,.4)
     box(0x2a3136,-24,1.3,-30,.6,.8,.3)
+    box(0xb5321c,-23.8,1.42,-29.82,.05,.2,.05)
+    beam(0x2a3136,-24.2,1.7,-30,-24.2,6,-30.42,.025)
     glass.box(0xff9b36,-24,1.45,-29.84,.3,.12,.03)
     sign(scene,'LAMP',-24,1.05,-29.84,.5,.2,'#1d2a33','#ffd27a')
     const beamMaterial=new T.MeshBasicMaterial({color:0xfff0c0,transparent:true,opacity:.09,blending:T.AdditiveBlending,depthWrite:false,side:T.DoubleSide})
@@ -490,18 +590,40 @@ export const harbour={
     // Customs house, two storeys of brick around the camera room.
     const ochre=0xc7b79c
     for(const [,x,z,w,d,h] of extra.filter(e=>e[0]==='brick')) brick.box(0xd59f86,x,h/2,z,w,h,d)
+    const customs=extra.filter(e=>e[0]==='brick' && e[1]>-23 && e[1]<-9 && Math.abs(e[2])<7)
+    for(const [,x,z,w,d] of customs) box(ochre,x,.35,z,w+.04,.7,d+.04)
     for(const [x,z,w,d] of [[-16,-6,12.4,.5],[-16,6,12.4,.5],[-22,0,.5,12.4],[-10,0,.5,12.4]]) {
-      box(ochre,x,.35,z,w+.06,.7,d+.06)
       box(ochre,x,3.9,z,w+.08,.25,d+.08)
       box(ochre,x,7.25,z,w+.3,.35,d+.3)
     }
     box(0x3a4246,-16,7.2,0,11.6,.1,11.6)
     box(0x2b3236,-16,3.9,0,11.4,.12,11.4)
+    // Plank floor, plastered ceiling bays that darken at the walls and joists below them.
+    wood.box(0x8a745c,-16,.012,0,11.6,.024,11.6)
+    for(let i=0;i<8;i++) lime.box(i%7?0xc9c4b6:0x9a968a,-21.075+i*1.45,3.83,0,1.45,.02,11.6)
+    for(let i=0;i<=8;i++) wood.box(0x5a4632,-21.8+i*1.45,3.72,0,.12,.22,11.6)
+    art.shade('vignette',-16,3.8,0,11.6,11.6,0,Math.PI/2)
+    const officeLamp=new T.PointLight(0xffd9a0,16,11)
+    officeLamp.position.set(-13,3.2,1)
+    scene.add(officeLamp)
     for(let i=0;i<5;i++) for(const [face,y] of [[0,2],[0,5.6],[1,2],[1,5.6]]) {
       const x=-20.6+i*2.4, z=face?6.21:-6.21
       if((face===0 && x>-14.5 && x<-11.5) || (face===1 && x>-20.5 && x<-17.5 && y<4)) continue
-      glass.box(rng()<.45?0xffcf86:0x2c3a42,x,y,z,1,1.5,.05)
+      const lit=rng()<.45
+      ;(lit?art.glow:art.quad)(lit?'lit':'window',x,y,face?6.206:-6.206,1.05,1.56,face?0:Math.PI)
+      if(y<4 && (face || Math.abs(x+16)>.7)) art.quad('window',x,y,face?5.794:-5.794,1.05,1.56,face?Math.PI:0)
       box(ochre,x,y+.85,z,1.3,.18,.12)
+      box(ochre,x,y-.84,z,1.3,.1,.2)
+    }
+    // Doors stand open against the brick. A timber frame and an open barred transom fill each doorway.
+    art.slab(b,0x5a3e2a,'door',-14.52,1.12,-6.25,1,2.2,Math.PI)
+    art.slab(b,0x5a3e2a,'door',-17.48,1.12,6.25,1,2.2,0)
+    art.slab(b,0x5a3e2a,'door',-9.75,1.12,3.52,1,2.2,Math.PI/2)
+    for(const [x,z,along] of [[-13,-6,true],[-19,6,true],[-10,2,false]]) {
+      for(const s of [-1,1]) box(0x4a3424,along?x+s*1.03:x,1.9,along?z:z+s*1.03,along?.08:.46,3.8,along?.46:.08)
+      box(0x4a3424,x,2.44,z,along?2.14:.46,.1,along?.46:2.14)
+      for(let k=-2;k<=2;k++) beam(0x1c2226,along?x+k*.34:x,2.5,along?z:z+k*.34,along?x+k*.34:x,3.78,along?z:z+k*.34,.022)
+      box(0x9a9488,x,.02,z,along?2:.4,.04,along?.4:2)
     }
     for(const [x,z,text,r] of [[-13,-6.24,'CUSTOMS  /  PORT ANSEL',Math.PI],[-19,6.24,'HARBOUR OFFICE',0]])
       sign(scene,text,x,3.2,z,3.6,.5,'#203440','#efe7d2').rotation.y=r
@@ -546,11 +668,32 @@ export const harbour={
     }),side:T.DoubleSide}),-11.9,16.3,-3)
     const cloth=flag.geometry.attributes.position, rest=cloth.array.slice()
     // Interior: counter, camera wall and fuse rack.
-    box(0x4d3b2c,-13,.52,2,4,1.05,.8)
-    box(0xe8e2d0,-13.6,1.07,2,.5,.04,.36)
-    for(const [x,z,w,d] of extra.filter(e=>e[0]==='partition').map(e=>e.slice(1))) b.box(0xb8b4a8,x,1.9,z,w,3.8,d)
+    // Counter: panelled front, worn top, a ledger, the day's clearances and a lamp.
+    wood.box(0x7a5a3e,-13,.5,2,4,1,.8)
+    wood.box(0xa07f5a,-13,1.03,2,4.12,.06,.92)
+    for(let i=0;i<5;i++) for(const s of [-1,1]) box(0x5f452f,-14.6+i*.8,.52,2+s*.406,.62,.7,.02)
+    art.shade('shadow',-13,.03,2,4.8,1.6,0,-Math.PI/2)
+    box(0x2a3a4a,-12.4,1.08,2,.5,.04,.36,turn(0,1,0,.1))
+    art.quad('log',-12.4,1.104,2,.32,.45,.1+Math.PI/2,-Math.PI/2)
+    art.quad('manifest',-13.6,1.066,2.02,.26,.37,-.3,-Math.PI/2)
+    art.quad('manifest',-13.95,1.064,1.9,.26,.37,.5,-Math.PI/2)
+    box(0x2a2f33,-14.5,1.1,2.1,.2,.08,.12)
+    b.shape(drum,0x2a2f33,-11.5,1.075,2.1,.14,.03,.14)
+    beam(0x2a2f33,-11.5,1.07,2.1,-11.5,1.46,2.1,.012)
+    b.shape(cone,0x4f7d58,-11.5,1.5,2.1,.26,.16,.26)
+    glass.box(0xffe6b8,-11.5,1.45,2.1,.05,.04,.05)
+    glow(scene,-11.5,1.42,2.1,0xffd59a,.9)
+    for(const [x,z,w,d] of extra.filter(e=>e[0]==='partition').map(e=>e.slice(1))) lime.box(0xd4cfc0,x,1.9,z,w,3.8,d)
+    art.slab(b,0x5a422e,'board',-16.15,1.9,-3.6,1.5,.94,-Math.PI/2)
+    art.slab(b,0x8d9a96,'locker',-17.2,.98,-1.2,.9,1.9,Math.PI,.14)
+    art.slab(b,0x5a422e,'chart',-10.23,1.95,-2.2,1.5,1.1,-Math.PI/2)
+    // Fuse rack: two boards of fuses under a header that carries the sign.
     box(0x1b2227,-21.4,1.1,-3.5,.7,2.2,2.4)
-    for(let i=0;i<12;i++) glass.box(i%4?0x48ffb4:0xff5b2e,-21.04,.5+(i%6)*.3,-4.3+(i>>1&1)*.6+(i>5?.9:0),.03,.07,.12)
+    box(0x22292e,-21.42,2.45,-3.5,.76,.5,1.7)
+    for(const z of [-4.1,-2.9]) art.quad('fuses',-21.044,1.16,z,1.1,1.5,Math.PI/2)
+    for(let i=0;i<4;i++) glass.box(i%3?0x48ffb4:0xff5b2e,-21.04,2.02,-4.4+i*.6,.02,.05,.1)
+    for(const x of [-19.78,-17.22]) box(0x1b2227,x,2.2,-5.76,.12,2.6,.12)
+    for(const y of [.94,3.46]) box(0x1b2227,-18.5,y,-5.76,2.68,.12,.12)
     const feeds=texture(256,(ctx,n)=>{
       ctx.fillStyle='#0b1216'
       ctx.fillRect(0,0,n,n)
@@ -579,7 +722,8 @@ export const harbour={
     for(const x of [3,23]) box(0x50626e,x,5,10,.2,1.2,5)
     sign(scene,'FISH HALL  02',13,3.7,17.25,4.2,.7,'#18323f','#f0e6c8')
     for(const [x,z] of extra.filter(e=>e[0]==='stall').map(e=>e.slice(1,3))) {
-      box(0x9aa6ac,x,.45,z,4,.9,1.4)
+      wood.box(0xb4c0c6,x,.45,z,4,.9,1.4)
+      for(const s of [-1,1]) for(const t of [-1,1]) art.quad('crate',x+s*1.1,.42,z+t*.704,1,.6,t>0?0:Math.PI)
       box(0xe8eef0,x,.93,z,3.8,.08,1.2)
       for(let i=0;i<7;i++) box(0xa9b6bb,x-1.5+i*.5,1.0,z-.3+(i%2)*.5,.42,.07,.13)
       for(const s of [-1,1]) b.box(0x2e6e9a,x+s*1.2,.3,z,.9,.6,.6)
@@ -600,6 +744,10 @@ export const harbour={
     box(0xb8352a,35,6.8,6.02,14,.4,.04)
     for(const x of [30,35,40]) {
       box(0x1b2227,x,1.6,6.05,3,3.2,.1)
+      // Roller door: ribbed slats, a bottom rail and a lock.
+      for(let k=0;k<10;k++) box(0x2c383f,x,.34+k*.3,6.105,2.94,.06,.02)
+      box(0x3a464c,x,.09,6.11,2.94,.18,.04)
+      box(0xc9a43a,x+1.2,1.3,6.12,.12,.2,.04)
       for(const s of [-1,1]) box(0x2a2f33,x+s*1.6,1.6,6.1,.25,3.4,.2)
       glass.box(0xffc46a,x,3.45,6.1,.6,.15,.05)
     }
@@ -625,6 +773,10 @@ export const harbour={
         sign(scene,z0===14?'W1':'W2',-28,4.5,zz,1.6,1.2,'#e3dccb','#2a2f33').rotation.y=r
     }
     box(0x24292d,-25,5.7,22,9.6,.1,15.6)
+    // Timber trusses and purlins under the roof of W1.
+    for(let z=15.3;z<29;z+=2.68) wood.box(0x5a4632,-25,5.5,z,9.6,.24,.16)
+    for(const x of [-27.4,-22.6]) wood.box(0x4a3a2c,x,5.34,22,.14,.12,15.6)
+    art.shade('vignette',-25,5.62,22,9.6,15.6,0,Math.PI/2)
     for(const z of [18,22,26]) box(0x1b2227,-25.6,.15,z,2,.3,1.2)
     glow(scene,-25,5,22,0xffc98a,4).material.opacity=.35
 
@@ -677,8 +829,11 @@ export const harbour={
     glow(tug,1.3,3.2,-1,0x29ff7a,.9)
 
     brick.finish(brickMap,2.6)
-    wood.finish(plankMap,3)
-    plate.finish(plateMap,6)
+    skin(wood,'planks')
+    skin(plate,'steel',{metres:1.5,sheen:.7})
+    skin(wet,'asphalt',{sheen:1})
+    skin(lime,'plaster')
+    art.finish()
 
     return (s,t)=>{
       ripple.offset.set(t*.012,t*.02)

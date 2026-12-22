@@ -20,9 +20,11 @@ test('field and weapon parts can be placed and animated independently',async()=>
     const {scene}=await loadModel('assets/'+file+'.glb')
     for(const name of names) {
       const part=scene.children.find(child=>child.name===name)
-      assert.ok(part?.isMesh,name)
-      const {color,position}=part.geometry.attributes
-      assert.equal(color?.count,position.count,name)
+      assert.ok(part,name)
+      // A part with several finishes loads as a group with one mesh for each finish.
+      const meshes=part.isMesh?[part]:part.children
+      assert.ok(meshes.length && meshes.every(mesh=>mesh.isMesh),name)
+      for(const {geometry:{attributes:{color,position}}} of meshes) assert.equal(color?.count,position.count,name)
     }
   }
 })

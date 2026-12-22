@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 const data=new Map()
 globalThis.localStorage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,String(v)),removeItem:k=>data.delete(k)}
-const { bests, compare, forget, items, order, record, store, write }=await import('../src/progress.js')
+const { bests, better, compare, forget, items, order, record, store, write }=await import('../src/progress.js')
 
 test('the newest copy of each save wins and a finished chapter stays finished',()=>{
   data.clear()
@@ -37,6 +37,8 @@ test('grade comes before time and only better results replace the best',()=>{
   assert.equal(record(1,{...quiet,time:299}),true)
   assert.equal(record(1,ghost),true)
   assert.deepEqual(bests()[1],ghost)
+  // Only results that the server does not have, or that are better than its copy, go out.
+  assert.deepEqual(better({1:ghost,2:quiet,3:loud},{1:quiet,2:quiet}),{1:ghost,3:loud})
   forget()
   assert.equal(data.size,0)
 })

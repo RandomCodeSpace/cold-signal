@@ -60,7 +60,7 @@ function choose(id) {
   key='cold-signal:checkpoint:'+id
   checkpoint=null
   try { checkpoint=JSON.parse(localStorage.getItem(key)) } catch {}
-  $('menu').dataset.location=chapter.key
+  document.documentElement.style.setProperty('--cover',`url(./assets/cover-${id}.webp)`)
   for(const {key,level} of campaign) $(key).setAttribute('aria-pressed',id===level.id)
   $('location').textContent=level.name
   $('chapters').firstChild.textContent='0'+id+' / '+level.name
@@ -162,6 +162,7 @@ addEventListener('error',e=>sendReport(e.message))
 addEventListener('unhandledrejection',e=>sendReport(e.reason?.message??e.reason))
 $('family').hidden=!family.available
 $('family').onclick=()=>family.page(panel,level.id,refresh)
+$('login').onclick=()=>family.page(panel,level.id,refresh,'',true)
 function guide() {
   const back=$('panel').hidden?home:$('resume').textContent==='Resume'?pause:()=>result(s.stage===5)
   panel('Field guide',
@@ -221,10 +222,12 @@ function refresh() {
   stale=false
   pick(localStorage.getItem('cold-signal:chapter'))
 }
-family.begin(()=>{
+const returning=family.begin(()=>{
   stale=true
   if(!active && !loading && !$('menu').hidden && $('panel').hidden) refresh()
-})?.then(()=>$('family').click(),()=>$('family').click())
+})
+if(returning) $('family').click()
+document.documentElement.className=''
 
 function lock() {
   if(!touch && !document.pointerLockElement) $('hud').requestPointerLock?.()?.catch(()=>{})

@@ -1,7 +1,7 @@
 // The only file with Firebase code. The game loads it when a player signs in or opens the family table.
 import { initializeApp } from 'firebase/app'
 import { initializeAuth, indexedDBLocalPersistence, browserPopupRedirectResolver, connectAuthEmulator, getRedirectResult, GoogleAuthProvider, signInWithRedirect, signInWithCredential, signOut } from 'firebase/auth'
-import { addDoc, collection, connectFirestoreEmulator, doc, getDoc, getDocs, getFirestore, limit, query, serverTimestamp, setDoc, where } from 'firebase/firestore/lite'
+import { addDoc, collection, connectFirestoreEmulator, doc, getDoc, getDocs, getFirestore, limit, query, serverTimestamp, setDoc, where, writeBatch } from 'firebase/firestore/lite'
 
 let auth,db
 // Firebase Hosting supplies the public settings. Keep a copy for a start without a network.
@@ -40,6 +40,20 @@ export function enter(email) {
   return signInWithRedirect(auth,google,browserPopupRedirectResolver)
 }
 export const leave=()=>signOut(auth)
+
+const place=folder=>doc(db,folder,auth.currentUser.email.toLowerCase())
+export async function role() {
+  const player=(await getDoc(place('family'))).data()
+  if(player) return player.role==='owner'?'owner':'player'
+  return (await getDoc(place('requests'))).exists()?'waiting':'guest'
+}
+export const ask=name=>setDoc(place('requests'),{name,at:serverTimestamp()})
+export const requests=async()=>(await getDocs(query(collection(db,'requests'),limit(20)))).docs.map(d=>({email:d.id,name:d.data().name}))
+export function decide(email,approve) {
+  const batch=writeBatch(db)
+  if(approve) batch.set(doc(db,'family',email),{})
+  return batch.delete(doc(db,'requests',email)).commit()
+}
 
 export async function pull() {
   const found=await getDoc(doc(db,'users',account().id))

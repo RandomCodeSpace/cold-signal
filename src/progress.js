@@ -48,6 +48,8 @@ export const order=(a,b)=>grade(a)-grade(b) || a.time-b.time
 export const clock=time=>Math.floor(time/60)+':'+String(Math.floor(time%60)).padStart(2,'0')
 
 export const bests=()=>parse('best')
+// The results of this device that the server does not have yet.
+export const better=(mine,theirs)=>Object.fromEntries(Object.entries(mine).filter(([chapter,best])=>!theirs[chapter] || order(best,theirs[chapter])<0))
 export function record(chapter,{time,alarms,kills}) {
   const best=bests(),result={time:Math.round(time*10)/10,alarms,kills}
   if(best[chapter] && order(result,best[chapter])>=0) return false
@@ -55,5 +57,5 @@ export function record(chapter,{time,alarms,kills}) {
   return write('best',JSON.stringify(best))
 }
 export function forget() {
-  for(const key of [...keys,'times','best','owner']) write(key,null)
+  for(const key of [...keys,'times','best','owner','name']) write(key,null)
 }

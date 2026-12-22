@@ -10,6 +10,14 @@
 <link rel="apple-touch-icon" href="./assets/icon-192.png">
 <link rel="icon" href="./assets/icon-192.png">
 <link rel="stylesheet" href="./style.css">
+<script>
+// Show the correct picture and page from the first moment.
+{
+  const page=document.documentElement,read=key=>{try{return localStorage.getItem('cold-signal:'+key)}catch{}}
+  page.style.setProperty('--cover','url(./assets/cover-'+(read('chapter')||1)+'.webp)')
+  if(read('login')) page.className='returning'
+}
+</script>
 </head>
 <body>
 <main id="menu">
@@ -26,7 +34,10 @@
   </div>
   <div id="updates">
     <div id="status" role="status"></div>
-    <button id="update" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg>Check for updates</button>
+    <div>
+      <button id="login" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4.5"/><path d="M3.5 21c.6-5 4-7 8.5-7s7.9 2 8.5 7"/></svg><span></span></button>
+      <button id="update" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg>Check for updates</button>
+    </div>
   </div>
 </main>
 <div id="hud" hidden>

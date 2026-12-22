@@ -8,7 +8,7 @@ const LOCAL=String(process.argv.includes('--local'))
 await build({entryPoints:['src/game.js','src/cloud.js'],bundle:true,external:['./cloud.js'],define:{LOCAL},format:'esm',target:'es2022',minify:true,outdir:'dist'})
 const files=['index.html','style.css','manifest.webmanifest',
   'assets/icon-192.png','assets/icon-512.png','assets/grit.png',
-  'assets/cover.webp','assets/ridge.webp','assets/rifle.glb','assets/guard.glb','assets/loadout.glb','assets/field.glb','assets/props.glb',
+  ...Array.from({length:8},(_,i)=>`assets/cover-${i+1}.webp`),'assets/ridge.webp','assets/rifle.glb','assets/guard.glb','assets/loadout.glb','assets/field.glb','assets/props.glb',
   'assets/hauler.glb','assets/watchtower.glb','assets/interceptor.glb','assets/hangar.glb','assets/aurel.glb',
   'assets/nature.glb','assets/branches.webp','assets/bark.webp',
   'assets/grove.glb','assets/foliage.webp','assets/sycamore.webp',

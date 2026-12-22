@@ -1,11 +1,19 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // The owner adds one document per player in the Firebase console: family/{email in lower case}.
+    // Any Google account can keep its saves here. The scores are for the family only:
+    // family/{email in lower case} exists for each member. The owner has {role: 'owner'} there.
+    function known() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function address() {
+      return request.auth.token.email.lower();
+    }
     function member() {
-      return request.auth != null
-        && request.auth.token.email_verified == true
-        && exists(/databases/$(database)/documents/family/$(request.auth.token.email.lower()));
+      return known() && exists(/databases/$(database)/documents/family/$(address()));
+    }
+    function owner() {
+      return member() && get(/databases/$(database)/documents/family/$(address())).data.get('role', '') == 'owner';
     }
     function isName(value) {
       return value is string && value.size() > 0 && value.size() <= 16;
@@ -17,12 +25,39 @@ service cloud.firestore {
       return score.alarms > 0 ? 2 : score.kills > 0 ? 1 : 0;
     }
 
-    match /users/{uid} {
-      allow get: if member() && request.auth.uid == uid;
-      allow create, update: if member() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['name', 'items'])
+    match /family/{email} {
+      allow get: if known() && email == address();
+      // The owner can add members, but only the Firebase console can make an owner.
+      allow create: if owner() && request.resource.data.keys().size() == 0;
+    }
+    // Any account can ask once. Only the owner sees the requests.
+    match /requests/{email} {
+      allow get: if known() && email == address();
+      allow create: if known() && !member() && email == address()
+        && request.resource.data.keys().hasOnly(['name', 'at'])
         && isName(request.resource.data.name)
-        && request.resource.data.get('items', {}) is map;
+        && request.resource.data.at == request.time;
+      allow list, delete: if owner();
+    }
+
+    match /users/{uid} {
+      allow get: if known() && request.auth.uid == uid;
+      allow create, update: if known() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'items', 'best'])
+        && isName(request.resource.data.name)
+        && isSaves(request.resource.data.get('items', {}))
+        && request.resource.data.get('best', '') is string && request.resource.data.get('best', '').size() <= 1000;
+      // A checkpoint has about 6000 characters. The limit keeps the free storage safe.
+      function isSaves(items) {
+        return items.keys().hasOnly(['chapter', 'checkpoint:1', 'checkpoint:2', 'checkpoint:3', 'checkpoint:4', 'checkpoint:5', 'checkpoint:6', 'checkpoint:7', 'checkpoint:8'])
+          && isSave(items, 'chapter') && isSave(items, 'checkpoint:1') && isSave(items, 'checkpoint:2')
+          && isSave(items, 'checkpoint:3') && isSave(items, 'checkpoint:4') && isSave(items, 'checkpoint:5')
+          && isSave(items, 'checkpoint:6') && isSave(items, 'checkpoint:7') && isSave(items, 'checkpoint:8');
+      }
+      function isSave(items, key) {
+        return !(key in items) || (items[key].keys().hasOnly(['data', 'at'])
+          && (items[key].data == null || items[key].data.size() <= 20000));
+      }
     }
 
     match /scores/{id} {

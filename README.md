@@ -71,7 +71,7 @@ GitHub Actions publishes the contents of `dist` to GitHub Pages on pushes to mai
 
 The game works without an account. At its Firebase address, players can sign in with Google to keep saves and best results on every device. `src/progress.js` stores them on the device first. `src/family.js` exchanges them with Firestore, and `src/cloud.js` contains all Firebase code. Other addresses hide the button.
 
-Only accounts with a document `family/{email in lower case}` in Firestore can use the data. Add these documents in the Firebase console. `firestore.rules` controls all access. Test the rules with the local emulators:
+Only accounts with a document `family/{email in lower case}` in Firestore can use the family scores. The owner has the field `role: "owner"` there. Add the owner in the Firebase console. Any other Google account can sign in and keep its saves. To see the scores, a player asks to join, and the owner approves the request on the scores page. `firestore.rules` controls all access. Test the rules with the local emulators:
 
 ```sh
 firebase emulators:exec --project demo-cold-signal --only firestore "node --test test/rules.test.js"

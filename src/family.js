@@ -1,9 +1,10 @@
 import { campaign } from './levels.js'
-import { bests, clock, compare, forget, grade, grades, items, order, read, record, store, write } from './progress.js'
+import { bests, better, clock, compare, forget, grade, grades, items, order, read, record, store, write } from './progress.js'
 
 // Google login needs the Firebase address of the game. Other addresses keep the offline game only.
 export const available=LOCAL || location.hostname.endsWith('.firebaseapp.com')
 let cloud,opening,name='',changed=()=>{},busy,again
+let role='',requests=[],redraw=()=>{} // Role: owner, player, waiting or guest. Only the owner gets requests.
 
 function open() {
   return opening??=(async()=>{
@@ -18,25 +19,39 @@ function open() {
   })
 }
 const account=()=>cloud?.account()
+const outside=()=>role==='guest' || role==='waiting'
+const member=()=>account() && !outside() // Without an answer from the server, show the last known results.
 const tidy=text=>text.replace(/\s+/g,' ').trim().slice(0,16)
 
 async function exchange() {
-  const {id,name:full}=account(),remote=await cloud.pull()
+  const {id,name:full}=account()
+  name||=tidy(full.split(' ')[0]) || 'Agent'
+  const before=role+requests.length
+  role=await cloud.role()
+  requests=role==='owner'?await cloud.requests():[]
+  const remote=await cloud.pull()
   // Another player of this device has a separate story.
   const owner=read('owner'),other=owner && owner!==id
   if(other) forget()
   write('owner',id)
-  name=remote.name || name || tidy(full.split(' ')[0]) || 'Agent'
+  name=remote.name || name
+  write('name',name)
+  label()
   const {pull,push}=compare(items(),remote.items??{})
   for(const [key,{data,at}] of Object.entries(pull)) store(key,data,at)
-  if(Object.keys(push).length || name!==remote.name) await cloud.push({name,items:push})
+  if(member()) await share()
+  const saved=JSON.parse(remote.best??'{}')
+  for(const [chapter,best] of Object.entries(saved)) record(chapter,best)
+  if(Object.keys(push).length || Object.keys(better(bests(),saved)).length || name!==remote.name) await cloud.push({name,items:push,best:JSON.stringify(bests())})
+  if(other || Object.keys(pull).length) changed()
+  if(before!==role+requests.length) redraw()
+}
+// The family table gets the best results of this device.
+async function share() {
   const sent=Object.fromEntries((await cloud.mine()).map(score=>[score.chapter,score]))
   for(const score of Object.values(sent)) record(score.chapter,score)
-  for(const [chapter,best] of Object.entries(bests())) {
-    const old=sent[chapter]
-    if(!old || order(best,old)<0 || old.name!==name) await cloud.submit(Number(chapter),name,best)
-  }
-  if(other || Object.keys(pull).length) changed()
+  const renamed=Object.values(sent).some(score=>score.name!==name)
+  for(const [chapter,best] of Object.entries(renamed?bests():better(bests(),sent))) await cloud.submit(Number(chapter),name,best)
 }
 // One exchange runs at a time. A change during an exchange starts one more.
 export async function sync() {
@@ -71,15 +86,26 @@ export function finish(chapter,result) {
   return best
 }
 export async function report(data) {
-  if(!account()) return
+  if(!member()) return
   const build=(await caches.keys()).at(-1)?.slice(-16) ?? ''
   cloud.report({...data,build,agent:navigator.userAgent.slice(0,300),screen:innerWidth+'x'+innerHeight+'@'+devicePixelRatio}).catch(()=>{})
 }
+// The menu button starts the login or shows the name of the player.
+function label() {
+  const button=document.getElementById('login')
+  button.hidden=!available
+  button.lastChild.textContent=read('owner')?read('name') || 'Signed in':'Sign in'
+  if(requests.length) button.dataset.count=requests.length
+  else delete button.dataset.count
+}
+// Returns true if the player comes back from the Google page. The game then opens the scores page at once.
 export function begin(onChange) {
   changed=onChange
+  label()
   if(!available) return
   addEventListener('online',quietly)
-  if(read('login')) return open().then(async()=>{if(account()) await exchange()})
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden) quietly()})
+  if(read('login')) return true
   quietly()
 }
 
@@ -90,13 +116,12 @@ function add(parent,tag,text='',className='') {
   parent.append(node)
   return node
 }
-const reason=error=>error.code==='permission-denied'?'This Google account is not on the family list.':
-  navigator.onLine?'The family table did not answer. Try again.':'Offline. Your results stay on this device.'
+const reason=()=>navigator.onLine?'The server did not answer. Try again.':'Offline. Your results stay on this device.'
 
 // The page shows results of this device first, then the family results when they arrive.
-export function page(panel,chapter,home) {
-  const user=account()
-  panel('Family scores','',user?'Back':'Sign in with Google',user?home:enter,true)
+export function page(panel,chapter,home,message,direct) {
+  const user=account(),returning=!user && read('login')
+  panel(member()?'Family scores':'Scores','',user?'Back':returning?'Signing in…':'Sign in with Google',user?home:returning?()=>{}:()=>connect(true),true)
   const root=document.getElementById('details'),exit=document.getElementById('exit')
   exit.hidden=!!user
   exit.onclick=home
@@ -123,34 +148,48 @@ export function page(panel,chapter,home) {
     const best=bests()[id]
     rows(best?[{...best,name:name||'You',uid:'me'}]:[],'me')
     note.textContent=best?'':'No result for '+campaign[id-1].level.name+' yet.'
-    if(!account()) return
+    if(!member()) return
     try {
       const scores=await cloud.table(id)
       if(shown!==id || !list.isConnected) return
       rows(scores,account()?.id)
       note.textContent=scores.length?'':'No result for '+campaign[id-1].level.name+' yet.'
-    } catch(error) { note.textContent=reason(error) }
+    } catch { note.textContent=reason() }
   }
-  async function enter() {
-    note.textContent='Opening Google…'
+  async function connect(ask) {
+    if(ask) note.textContent='Opening Google…'
+    let problem
     try {
       await open()
-      if(!account()) {
+      if(ask && !account()) {
         write('login','1')
         await cloud.enter(LOCAL && prompt('Test email'))
-        write('login',null)
       }
-      await exchange()
-      page(panel,shown,home)
-    } catch(error) {
-      write('login',null)
-      if(account()) await cloud.leave()
-      note.textContent=reason(error)
-    }
+      if(account()) await exchange()
+    } catch { problem=reason() }
+    write('login',null)
+    show.page(problem)
   }
+  const attempt=action=>async()=>{
+    try {
+      await action()
+      await exchange()
+    } catch { note.textContent=reason() }
+  }
+  // The player can leave this page before an answer arrives.
+  show.page=problem=>{if(!document.getElementById('panel').hidden && root.contains(list)) page(panel,shown,home,problem)}
+  redraw=()=>show.page()
   show(chapter)
+  if(message) note.textContent=message
+  if(returning) return connect(false)
+  for(const {email,name:who} of requests) {
+    const row=add(root,'div','','request')
+    add(row,'span',who+' / '+email)
+    for(const approve of [true,false]) add(row,'button',approve?'Approve':'Refuse').onclick=attempt(()=>cloud.decide(email,approve))
+  }
   if(!user) {
-    add(root,'p','Sign in to keep your story on every device and to join the family table. The game then also sends frame rate, load time and errors from this device.')
+    add(root,'p','Sign in to keep your story on every device. The family also has a score table.')
+    if(direct) connect(true)
     return
   }
   const form=add(root,'form'),field=add(form,'input')
@@ -160,6 +199,19 @@ export function page(panel,chapter,home) {
   add(form,'button','Save name')
   const out=add(form,'button','Sign out')
   out.type='button'
+  out.onclick=async()=>{
+    try {
+      // Send the last changes first. After that, the story of a player is only in the account.
+      await exchange()
+      await cloud.leave()
+      forget()
+      changed()
+      name=role=''
+      requests=[]
+      label()
+      page(panel,shown,home)
+    } catch { note.textContent=reason() }
+  }
   form.onsubmit=async event=>{
     event.preventDefault()
     const old=name
@@ -169,20 +221,18 @@ export function page(panel,chapter,home) {
       await cloud.push({name})
       await exchange()
       show(shown)
-    } catch(error) {
+    } catch {
       name=old
-      note.textContent=reason(error)
+      note.textContent=reason()
     }
   }
-  out.onclick=async()=>{
-    // Send the last changes first. After that, the story is only in the account.
-    try {
-      await exchange()
-      await cloud.leave()
-      forget()
-      name=''
-      changed()
-      page(panel,shown,home)
-    } catch(error) { note.textContent=reason(error) }
+  const reports=' frame rate, load time and errors from this device when a chapter ends.'
+  if(!outside()) add(root,'p','The game sends'+reports,'small')
+  else if(role==='waiting') add(root,'p','Your request to join the family table is sent. The owner must approve it.')
+  else {
+    const row=add(root,'div','','request')
+    add(row,'span','Family table')
+    add(row,'button','Ask to join').onclick=attempt(()=>cloud.ask(name))
+    add(root,'p','The owner sees your name and email address. For members, the game sends'+reports,'small')
   }
 }

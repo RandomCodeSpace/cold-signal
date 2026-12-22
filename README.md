@@ -2,35 +2,35 @@
 
 Start the story in a browser with WebGL 2. Tap the chapter name to select a chapter. Each chapter keeps its own checkpoint on this device. After extraction, continue to the next chapter or return to the title. You can replay any of the eight chapters.
 
-## [01 / Kestrel Pass](https://randomcodespace.github.io/cold-signal/?mission=1)
+## [01 / Kestrel Pass](https://cold-signal-826d7.firebaseapp.com/?mission=1)
 
 Find Mara's recorder on the near bank. Cross the bridge or take the ice below. Twenty-two guards cover the forest and communications station. Use either marker 2 to disable the cameras. Cut power at Security or disconnect the truck relay by the east fence. Copy the flight plan inside Operations, sabotage the radar and extract at the green flares.
 
-## [02 / Blackwing](https://randomcodespace.github.io/cold-signal/?mission=2)
+## [02 / Blackwing](https://cold-signal-826d7.firebaseapp.com/?mission=2)
 
 Leave the supply truck and intercept the dispatch in the container yard. Twenty-six guards patrol the yard and airfield. Pass through either gap in the west fence. Cut runway power at the west tower. Use the aircraft doors or rear exit to enter Hangar 02. Copy the flight codes and cross the runway. Follow the blue ramp into the bunker. Wiping the server gives you 90 seconds to escape to the northwest flares. Retrying the last checkpoint restores the escape window.
 
-## [03 / Silent Harbour](https://randomcodespace.github.io/cold-signal/?mission=3)
+## [03 / Silent Harbour](https://cold-signal-826d7.firebaseapp.com/?mission=3)
 
 Climb the slip beneath the docks in heavy rain. Cut the power at Customs and board the Corvane by the gangway or the bow ladder. Copy the manifest, flash the lighthouse and escape along the coast road.
 
-## [04 / The Informant](https://randomcodespace.github.io/cold-signal/?mission=4)
+## [04 / The Informant](https://cold-signal-826d7.firebaseapp.com/?mission=4)
 
 Leave the safe house in Orsa. Cut the telephone exchange and search the town hall for the arrest log. Free the clockmaker at the mill and meet the helicopter in the meadow.
 
-## [05 / Iron Valley](https://randomcodespace.github.io/cold-signal/?mission=5)
+## [05 / Iron Valley](https://cold-signal-826d7.firebaseapp.com/?mission=5)
 
 Leave the helicopter wreck with a V9 pistol. Reach the survey radio to pick up a rifle. Take the west ravine or the east ledge past the checkpoint. Stop the generator, inspect the cargo and open the ventilation shaft at the mine.
 
-## [06 / Underground](https://randomcodespace.github.io/cold-signal/?mission=6)
+## [06 / Underground](https://cold-signal-826d7.firebaseapp.com/?mission=6)
 
 Follow the intake duct into the cavern and tap the intercom. Cut camera power in the west tunnel. Copy the forged order in the recording lab and trace the master reel to the freight platform.
 
-## [07 / Dead Freight](https://randomcodespace.github.io/cold-signal/?mission=7)
+## [07 / Dead Freight](https://cold-signal-826d7.firebaseapp.com/?mission=7)
 
 Board the moving train at the rear ramp. Follow the numbers on the cars and use the side walkways to bypass cargo. Taking the master tape starts a 75-second countdown. Cut off the escort and reach the locomotive.
 
-## [08 / Last Transmission](https://randomcodespace.github.io/cold-signal/?mission=8)
+## [08 / Last Transmission](https://cold-signal-826d7.firebaseapp.com/?mission=8)
 
 Enter the fortress through either gate in the blizzard. Silence the jammer, collect the key and start the broadcast. Stay in the gold circle for 18 seconds. You can move, shoot and take cover. Leaving the circle pauses the broadcast. Escape through the northwest tunnel.
 
@@ -69,7 +69,7 @@ GitHub Actions publishes the contents of `dist` to GitHub Pages on pushes to mai
 
 ## Family scores
 
-The game works without an account. At its Firebase address, players can sign in with Google to keep saves and best results on every device. `src/progress.js` stores them on the device first. `src/family.js` exchanges them with Firestore, and `src/cloud.js` contains all Firebase code. Other addresses hide the button.
+The game works without an account. At its Firebase address, players can sign in with Google to keep saves and best results on every device. `src/progress.js` stores them on the device first. `src/family.js` exchanges them with Firestore, and `src/cloud.js` contains all Firebase code. Other addresses hide the button. The old address, https://randomcodespace.github.io/cold-signal/, sends players and their saves to the Firebase address. Without a network, it still starts the game.
 
 Only accounts with a document `family/{email in lower case}` in Firestore can use the family scores. The owner has the field `role: "owner"` there. Add the owner in the Firebase console. Any other Google account can sign in and keep its saves. To see the scores, a player asks to join, and the owner approves the request on the scores page. `firestore.rules` controls all access. Test the rules with the local emulators:
 

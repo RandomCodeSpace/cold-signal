@@ -41,6 +41,16 @@ export function compare(mine,theirs) {
   return {pull,push}
 }
 
+// Saves from the old address fill only the empty places. A link can contain any text, so accept only plain save data.
+export function adopt(text) {
+  let saves={}
+  try { saves=JSON.parse(atob(text)) ?? {} } catch {}
+  const plain=keys.filter(key=>typeof saves[key]==='string' && /^[\w\s".,:{}[\]+-]*$/.test(saves[key]))
+  const {pull}=compare(items(),Object.fromEntries(plain.map(key=>[key,{data:saves[key],at:1}])))
+  for(const [key,{data,at}] of Object.entries(pull)) store(key,data,at)
+  return Object.keys(pull).length
+}
+
 export const grades=['Ghost','Undetected','Compromised']
 export const grade=({alarms,kills})=>alarms?2:kills?1:0
 // A better grade always wins. The time decides between equal grades.

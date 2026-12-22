@@ -15,7 +15,17 @@
 {
   const page=document.documentElement,read=key=>{try{return localStorage.getItem('cold-signal:'+key)}catch{}}
   page.style.setProperty('--cover','url(./assets/cover-'+(read('chapter')||1)+'.webp)')
-  if(read('login')) page.className='returning'
+  const old=location.hostname==='randomcodespace.github.io'
+  if(old || read('login')) page.className='returning'
+  // The old address sends the player and the saves to the new address. Without a network, the game starts here.
+  if(old) {
+    const next='https://cold-signal-826d7.firebaseapp.com/',saves={}
+    fetch(next+'manifest.webmanifest',{mode:'no-cors',cache:'no-store'}).then(()=>{
+      if(performance.now()>6000) return // Do not interrupt a player after a slow answer.
+      for(const key of ['chapter',...Array.from({length:8},(_,i)=>'checkpoint:'+(i+1))]) saves[key]=read(key)
+      location.replace(next+location.search+'#saves='+btoa(JSON.stringify(saves)))
+    }).catch(()=>{})
+  }
 }
 </script>
 </head>

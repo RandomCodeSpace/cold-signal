@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 const data=new Map()
 globalThis.localStorage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,String(v)),removeItem:k=>data.delete(k)}
-const { bests, better, compare, forget, items, order, record, store, write }=await import('../src/progress.js')
+const { adopt, bests, better, compare, forget, items, order, record, store, write }=await import('../src/progress.js')
 
 test('the newest copy of each save wins and a finished chapter stays finished',()=>{
   data.clear()
@@ -41,4 +41,17 @@ test('grade comes before time and only better results replace the best',()=>{
   assert.deepEqual(better({1:ghost,2:quiet,3:loud},{1:quiet,2:quiet}),{1:ghost,3:loud})
   forget()
   assert.equal(data.size,0)
+})
+test('saves from the old address fill only empty places and contain no code',()=>{
+  data.clear()
+  const send=saves=>adopt(btoa(JSON.stringify(saves)))
+  const save='{"story":true,"stage":2,"player":{"x":-1.5e-7,"weapon":"SR4"}}'
+  store('checkpoint:2','{"stage":3}')
+  assert.equal(send({chapter:'2','checkpoint:1':save,'checkpoint:2':save,'checkpoint:3':null,owner:'x'}),2)
+  assert.deepEqual([localStorage.getItem('cold-signal:checkpoint:1'),localStorage.getItem('cold-signal:checkpoint:2')],[save,'{"stage":3}'])
+  assert.equal(localStorage.getItem('cold-signal:owner'),null)
+  assert.equal(send({'checkpoint:1':'{"stage":4}'}),0)
+  for(const bad of ['{"kills":"<img src=x onerror=alert(1)>"}','{"kills":"\\u003cimg\\u003e"}',5,{}]) assert.equal(send({'checkpoint:5':bad}),0)
+  assert.equal(adopt('not base64!'),0)
+  assert.equal(adopt(btoa('null')),0)
 })

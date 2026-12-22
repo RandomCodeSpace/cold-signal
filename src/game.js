@@ -5,6 +5,7 @@ import { createView } from './view.js'
 import { createPace } from './pace.js'
 import { audio, play } from './audio.js'
 import * as family from './family.js'
+import { adopt, read } from './progress.js'
 
 const $=id=>document.getElementById(id)
 let key
@@ -209,6 +210,9 @@ function briefing() {
 $('deploy').onclick=()=>checkpoint?start(checkpoint):briefing()
 $('new').onclick=()=>panel('Restart','Replace the '+level.name+' checkpoint and start the chapter again?','Start over',()=>start(null),true)
 $('new').addEventListener('click',()=>{$('exit').hidden=false})
+const moved=location.hash.startsWith('#saves=')
+const adopted=moved && adopt(location.hash.slice(7))
+if(moved) history.replaceState(null,'',location.pathname+location.search)
 let selected=new URLSearchParams(location.search).get('mission')
 try {
   selected??=localStorage.getItem('cold-signal:chapter') || (!localStorage.getItem('cold-signal:checkpoint:1') && localStorage.getItem('cold-signal:checkpoint:2')?'2':'1')
@@ -227,6 +231,13 @@ const returning=family.begin(()=>{
   if(!active && !loading && !$('menu').hidden && $('panel').hidden) refresh()
 })
 if(returning) $('family').click()
+else if(moved && (adopted || !read('owner'))) {
+  panel('New address',(adopted?'<p>Your saves are here now.</p>':'')+
+    '<p>1. Sign in. Your account then keeps your story, also for a new icon or a new phone.</p>'+
+    '<p>2. Add this page to your home screen. Then remove the old icon.</p>',
+    ...read('owner')?['Continue',refresh]:['Sign in with Google',()=>family.page(panel,level.id,refresh,'',true)],true)
+  $('exit').hidden=false
+}
 document.documentElement.className=''
 
 function lock() {

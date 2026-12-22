@@ -38,7 +38,9 @@ Enter the fortress through either gate in the blizzard. Silence the jammer, coll
 
 Kestrel starts with the suppressed SR4 rifle and a quiet V9 pistol. The SR4 starts with 12 rounds loaded and 60 in reserve. The recorder unlocks the K9 automatic. Blackwing starts with the V9 and K9. The dispatch unlocks the M12 shotgun. Each shell fires seven pellets. Each weapon has its own magazine and reserve. The swap button shows the next weapon.
 
-The map marks patrols in red, scouts in yellow and armoured guards in purple. Scouts see and hear farther. Armoured guards advance under fire and shoot in pairs. Break contact to recover up to 60 health. Use a medkit to recover another 60.
+The map marks patrols in red, scouts in yellow and armoured guards in purple. Scouts see and hear farther. Armoured guards advance under fire and shoot in pairs. Only medkits restore health. Each medkit restores 60. In chapter 1, use them manually. From chapter 2, a medkit applies itself when health drops to 40 or less.
+
+In chapter 1, reload every weapon manually. From chapter 2, the V9 and K9 reload when the magazine is empty. Always reload the SR4 and M12 manually.
 
 Green diamonds mark equipment on the ground and on fallen guards. Move within 2.4 metres and tap **Collect** or press **E**. A new weapon replaces the one in your hands. You keep your other weapons. If you already have the weapon, you get a spare magazine. An ammo box gives you ammunition for the weapon in your hands.
 

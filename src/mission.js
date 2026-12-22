@@ -13,10 +13,15 @@ const gearFor=i=>guardGear[i%guardGear.length]
 export const roleIndex=i=>gearFor(i).role
 export const guns={
   SR4:{name:'Suppressed rifle',size:12,reload:1.55,interval:.235,range:170,noise:14,kick:1,zoom:.27,sound:'fire'},
-  V9:{name:'Quiet pistol',size:10,reload:1.1,interval:.18,range:35,noise:6,kick:.62,zoom:.68,sound:'pistol'},
-  K9:{name:'Automatic',size:30,reload:1.85,interval:.095,range:92,noise:41,kick:.7,zoom:.56,sound:'burst'},
+  V9:{name:'Quiet pistol',size:10,reload:1.1,autoReload:true,interval:.18,range:35,noise:6,kick:.62,zoom:.68,sound:'pistol'},
+  K9:{name:'Automatic',size:30,reload:1.85,autoReload:true,interval:.095,range:92,noise:41,kick:.7,zoom:.56,sound:'burst'},
   M12:{name:'Shotgun',size:6,reload:2.2,interval:.76,range:26,noise:52,kick:2.2,zoom:.72,sound:'shotgun'}
 }
+// Automatic medkits and reloads start in this chapter.
+export const assistChapter=2
+// A medkit restores 60, so none of it is wasted at 40.
+const lowHealth=40
+export const autoReloads=id=>level.id>=assistChapter && !!guns[id].autoReload
 export const clamp = (n, min, max) => Math.max(min, Math.min(n, max))
 export const angle = n => Math.atan2(Math.sin(n), Math.cos(n))
 export const bearing = (a, b) => Math.atan2(b.x - a.x, a.z - b.z)
@@ -234,7 +239,7 @@ export function mission(stage=0) {
       hp:i>=posted?0:roleIndex(i)===2?4:2,reserve:i>=posted,index:1,suspicion:0,search:0,fire:0,plan:0})),
     cameras:cameras.map(c=>({...c,broken:false,suspicion:0})),
     pickups:level.pickups.map(([x,z,item])=>({x,z,item})),
-    open:[],looted:[],time:0,stage,alarm:0,alarms:0,shots:0,kills:0,hold:0,quiet:0
+    open:[],looted:[],time:0,stage,alarm:0,alarms:0,shots:0,kills:0,hold:0
   }
 }
 export function restore(saved) {
@@ -516,7 +521,6 @@ function grenade(s,dt,signal) {
   const p=s.player,d=Math.hypot(distance(p,f),eye(p)-f.y)
   if(d<6 && visible(f,f.y,p,eye(p),s.open)) {
     p.hp=Math.max(0,p.hp-Math.round(24*(6-d)))
-    s.quiet=0
     impulse(p,1.65,0,1)
     signal('damage',f)
   }
@@ -526,7 +530,7 @@ function shoot(s,signal,scope,triggerAim) {
   const p=s.player
   if (p.cool || p.reload) return
   const mag=p.guns[p.weapon],gun=guns[p.weapon]
-  if (!mag.ammo) return reload(p,signal)
+  if (!mag.ammo) return
   mag.ammo--
   p.cool=gun.interval
   s.shots++
@@ -613,7 +617,6 @@ function patrol(s,g,i,dt,noise,signal) {
       const force=d<10?1:.72
       impulse(p,-1.26*force,-side*force,side*1.8*force)
       p.hp=Math.max(0,p.hp-(scout?25:heavy?(d<15?14:8):d<10?17:11))
-      s.quiet=0
       signal('damage',g)
     } else if(heavy && d>5) {
       moveActor(g,Math.sin(g.yaw)*dt*2.4,-Math.cos(g.yaw)*dt*2.4,s.open)
@@ -666,11 +669,12 @@ export function tick(s,input,dt,signal) {
     s.player.hp=0
     return signal('dead')
   }
-  s.quiet+=dt
   s.alarm=Math.max(0,s.alarm-dt)
   const p=s.player
-  if (s.quiet>9 && p.hp<60) p.hp=Math.min(60,p.hp+dt*4)
+  if (level.id>=assistChapter && p.hp<=lowHealth && heal(p)) signal('heal')
   p.cool=Math.max(0,p.cool-dt)
+  // Let the last shot finish before the reload animation starts.
+  if (!p.cool && autoReloads(p.weapon) && !p.guns[p.weapon].ammo) reload(p,signal)
   if (p.reload) {
     p.reload=Math.max(0,p.reload-dt)
     if (!p.reload) {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mission, objectives, reload, sight, tick, bearing, ground, eye, distance, trace, cabins, interaction, collect, pickupName, nearbyPickup, restore, stance, swap, heal, throwGrenade } from '../src/mission.js'
+import { mission, objectives, reload, sight, tick, bearing, ground, eye, distance, trace, cabins, interaction, collect, pickupName, nearbyPickup, restore, stance, swap, heal, throwGrenade, selectMission } from '../src/mission.js'
 
 function advance(s,frames,input={},signal=()=>{}) {
   for(let i=0;i<frames;i++) tick(s,{x:0,z:0,...input},1/30,signal)
@@ -385,5 +385,59 @@ test('scouts hear more distant footsteps and heavy guards fire twice per burst',
     advance(s,44,{},kind=>{if(kind==='damage') shots.push(s.time)})
     assert.equal(shots.length,i===2?2:1)
     if(i===1) assert.equal(p.hp,75)
+  }
+})
+
+test('low health uses a medkit automatically only from chapter 2 and never recovers without one',t=>{
+  t.after(()=>selectMission(1))
+  for(const id of [1,2,8]) {
+    selectMission(id)
+    const s=mission(),p=s.player,events=[]
+    const log=kind=>events.push(kind)
+    s.guards=[]
+    s.cameras=[]
+    p.meds=1
+    p.hp=41
+    advance(s,600,{},log)
+    assert.equal(p.hp,41)
+    p.hp=40
+    advance(s,600,{},log)
+    assert.equal(p.hp,id<2?40:100)
+    assert.equal(p.meds,id<2?1:0)
+    assert.deepEqual(events,id<2?[]:['heal'])
+    p.meds=0
+    p.hp=20
+    advance(s,600)
+    assert.equal(p.hp,20)
+  }
+})
+
+test('only the V9 and K9 reload when empty, and only from chapter 2',t=>{
+  t.after(()=>selectMission(1))
+  for(const chapter of [1,2,8]) for(const id of ['V9','K9','SR4','M12']) {
+    selectMission(chapter)
+    const s=mission(),p=s.player,events=[]
+    s.guards=[]
+    s.cameras=[]
+    p.guns[id]={ammo:2,reserve:5}
+    p.weapon=id
+    advance(s,1,{fire:true})
+    advance(s,90)
+    // A partly used magazine never reloads by itself.
+    assert.equal(p.guns[id].ammo,1)
+    advance(s,1,{fire:true})
+    assert.equal(p.guns[id].ammo,0)
+    advance(s,90,{},kind=>events.push(kind))
+    const automatic=chapter>1 && (id==='V9' || id==='K9')
+    assert.deepEqual(events,automatic?['reload']:[])
+    assert.deepEqual(p.guns[id],automatic?{ammo:5,reserve:0}:{ammo:0,reserve:5})
+    // Holding fire on an empty manual gun must not reload it either.
+    if(!automatic) {
+      advance(s,90,{fire:true})
+      assert.equal(p.guns[id].ammo,0)
+      reload(p,()=>{})
+      advance(s,90)
+      assert.equal(p.guns[id].ammo,5)
+    }
   }
 })

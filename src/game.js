@@ -1,5 +1,5 @@
 import { campaign } from './levels.js'
-import { target, level, chapter, selectMission, mission, tick, reload, objectives, angle, bearing, distance, interaction, nearbyPickup, pickupName, collect, clamp, restore, stance, guns, nextGun, swap, heal, throwGrenade, sight } from './mission.js'
+import { target, level, chapter, selectMission, mission, tick, reload, objectives, angle, bearing, distance, interaction, nearbyPickup, pickupName, collect, clamp, restore, stance, guns, nextGun, swap, heal, assistChapter, autoReloads, throwGrenade, sight } from './mission.js'
 import { drawMap } from './map.js'
 import { createView } from './view.js'
 import { audio, play } from './audio.js'
@@ -154,7 +154,10 @@ function guide() {
     '<p>'+level.briefing+'</p>'+
     '<p><b>Stay low.</b> Crouch or go prone to move silently. Break sight behind solid cover until the search ends. Chain link offers no protection.</p>'+
     '<p><b>Collect gear.</b> Green diamonds mark items and weapons on fallen guards. Move close and '+(touch?'tap Collect':'press E')+'. New guns equip immediately. A second gun of the same type gives you ammo. Green crosses mark supply rooms. Open the door and loot the case inside.</p>'+
-    '<p><b>Equipment.</b> The V9 pistol is quiet. The SR4 rifle has a long scope. The K9 fires automatically and the M12 fires seven pellets per shell. Rest restores health up to 60. Medkits restore 60 more. Step away from thrown grenades.</p>'+
+    '<p><b>Equipment.</b> The V9 pistol is quiet. The SR4 rifle has a long scope. The K9 fires automatically and the M12 fires seven pellets per shell. '+
+    'Only medkits restore health. Each restores 60. '+
+    (level.id>=assistChapter?'A medkit applies itself when health drops to 40. The V9 and K9 reload when empty. Reload the SR4 and M12 yourself.':
+      'Use medkits and reload every weapon yourself. From chapter '+assistChapter+', medkits apply themselves at low health and the V9 and K9 reload when empty.')+' Step away from thrown grenades.</p>'+
     '<p><b>Enemies.</b> Patrols carry a K9 or a V9 with a medkit. Scouts with bedrolls carry an SR4. They hear you farther away and aim long shots. Armoured guards carry an M12 and a grenade. They close in and fire pairs. Aim for the head.</p>'+
     (touch?'<p>Tap the map to plan. Use the lying figure to crawl. Move with the left stick. Drag to look. Tap the sight to zoom, hold the bullet to fire and drag it to aim. Tap ammo to reload. Hold the action button to interact. Use the bottom buttons to switch weapons, heal or throw a grenade.</p>':
       '<p><b>WASD</b> move · <b>Mouse</b> look · <b>Left click</b> fire · <b>Right click</b> scope · <b>C</b> crouch · <b>Z</b> prone · <b>M</b> map · <b>F</b> swap · <b>H</b> medkit · <b>G</b> grenade · <b>R</b> reload · Hold <b>E</b> to interact · <b>Esc</b> pause</p>'),
@@ -217,6 +220,10 @@ async function start(saved) {
     delete s.player.recoil
     delete s.player.lastShot
     hurt=hit=message=steps=0
+    if(!saved && level.id===assistChapter) {
+      notify('Auto medkit + V9/K9 reload unlocked')
+      message=6
+    }
     resume()
   } catch(error) {
     audio(false)
@@ -243,6 +250,7 @@ function notify(text) {
 function signal(kind,data) {
   play(kind)
   if(kind==='impact') view.impact(data)
+  if(kind==='heal') notify('Medkit used automatically')
   if(kind==='broadcast') notify('Stay inside the gold ring / '+target(s).duration+' seconds')
   if(kind==='door') notify('Door open / Supplies inside')
   if(kind==='loot') {
@@ -450,7 +458,9 @@ function updateHUD(p,marker,dt) {
   $('health').lastChild.textContent=p.prone?'Prone':p.crouch?'Low':''
   $('health').style.setProperty('--hp',p.hp+'%')
   $('ammo').firstChild.textContent=touch?p.weapon:p.weapon+' / '+guns[p.weapon].name
-  $('ammo').children[1].textContent=p.reload?'•••':String(mag.ammo).padStart(2,'0')
+  $('ammo').classList.toggle('reloading',p.reload>0)
+  $('ammo').style.setProperty('--load',100*(1-p.reload/guns[p.weapon].reload)+'%')
+  $('ammo').children[1].textContent=p.reload?'':String(mag.ammo).padStart(2,'0')
   $('ammo').lastChild.textContent='/ '+mag.reserve
   const threats=s.guards.filter(g=>g.hp).concat(s.stage>=2?[]:s.cameras.filter(c=>!c.broken))
   const suspicion=Math.max(0,...threats.map(g=>g.suspicion))
@@ -464,7 +474,8 @@ function updateHUD(p,marker,dt) {
   $('shade').style.setProperty('--blood','rgba(210,30,0,'+Math.max(hurt,p.hp<30?.29:0)+')')
   $('bearing').style.display=hurt>0?'block':'none'
   if(hurt>0) $('bearing').style.transform='translate(-50%,-50%) rotate('+(bearing(p,attacker)-p.yaw)+'rad)'
-  if(message<=0) $('notice').textContent=p.reload?'Reloading':!mag.reserve&&!mag.ammo?'Out of ammo':''
+  if(message<=0) $('notice').textContent=p.reload?'Reloading':mag.ammo?'':!mag.reserve?'Out of ammo':
+    autoReloads(p.weapon)?'':touch?'Empty / Tap ammo to reload':'Empty / Press R to reload'
 }
 function frame(now) {
   if(!active) return

@@ -69,10 +69,10 @@ GitHub Actions publishes the contents of `dist` to GitHub Pages on pushes to mai
 
 ## Rebuild the models
 
-The game loads the exported models in `assets`. To rebuild the characters, field equipment and weapons with Blender 4.5, run the following commands at the repository root.
+The game loads the exported models in `assets`. To rebuild the characters, trees, rocks, field equipment and weapons with Blender 4.5, run the following commands at the repository root.
 
 ```sh
-for model in patrol field loadout rifle clockmaker; do
+for model in patrol field nature loadout rifle clockmaker; do
   blender -b --factory-startup -t 2 --python-exit-code 1 -P "tools/$model.py" || break
 done
 ```

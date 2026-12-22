@@ -44,13 +44,63 @@ export function batch(parent) {
     if(!parts.length) return null
     const geometry=mergeGeometries(parts)
     if(map) project(geometry,metres)
-    const model=mesh(parent,geometry,map?new T.MeshLambertMaterial({map,vertexColors:true}):matte)
+    if(map?.name==='concrete') {
+      // Vary weathering over several panels. Keep the formwork joints aligned.
+      const {position,normal,color}=geometry.attributes
+      for(let i=0;i<position.count;i++) {
+        if(Math.abs(normal.getY(i))>.65) continue
+        const x=position.getX(i),y=position.getY(i),z=position.getZ(i)
+        const shade=.82+.16*Math.min(1,Math.max(0,y)/3)+.12*Math.sin(.41*x+.32*z)
+        color.setXYZ(i,color.getX(i)*shade,color.getY(i)*shade,color.getZ(i)*shade)
+      }
+    }
+    const model=mesh(parent,geometry,map?surface(map):matte)
     model.castShadow=model.receiveShadow=true
     parts.length=0
     return model
   }
   return {box:shape.bind(null,cube),stone:shape.bind(null,rock),beam,shape,finish}
 }
+// Derive fine relief and wider grooves once per source. The ground and snow caps
+// share the pixels but use different UV transforms.
+const relief=new WeakMap()
+function surface(map,vertexColors=true) {
+  // The canyon strata and cave basalt are procedural maps without file names.
+  if(!map.name && level.id!==5 && level.id!==6) return new T.MeshLambertMaterial({map,vertexColors})
+  let normal=relief.get(map.source)
+  if(!normal) {
+    const width=Math.min(512,map.image.width),height=Math.min(512,map.image.height)
+    const canvas=document.createElement('canvas')
+    canvas.width=width
+    canvas.height=height
+    const ctx=canvas.getContext('2d')
+    ctx.drawImage(map.image,0,0,width,height)
+    const pixels=ctx.getImageData(0,0,width,height)
+    const data=pixels.data,grey=new Uint8Array(width*height)
+    for(let i=0;i<grey.length;i++) grey[i]=data[4*i+1]
+    const strength={granite:1.8,concrete:3.2,siding:2.65,snow:3.1,bark:1.55}
+    const depth=128/(strength[map.name]??1.25)
+    for(let y=0,i=0;y<height;y++) for(let x=0;x<width;x++,i++) {
+      const dx=Math.min(3,x,width-1-x),dy=width*Math.min(3,y,height-1-y)
+      const u=dx?grey[i-1]-grey[i+1]+.45*(grey[i-dx]-grey[i+dx]):0
+      const v=dy?grey[i+width]-grey[i-width]+.45*(grey[i+dy]-grey[i-dy]):0
+      const k=127/Math.sqrt(u*u+v*v+depth*depth)
+      data[4*i]=128+u*k
+      data[4*i+1]=128+v*k
+      data[4*i+2]=128+depth*k
+      data[4*i+3]=255
+    }
+    ctx.putImageData(pixels,0,0)
+    normal=new T.CanvasTexture(canvas)
+    normal.wrapS=map.wrapS
+    normal.wrapT=map.wrapT
+    relief.set(map.source,normal)
+  }
+  const normalMap=normal.clone()
+  normalMap.repeat.copy(map.repeat)
+  return new T.MeshLambertMaterial({map,normalMap,vertexColors})
+}
+
 function texture(size,draw,height=size) {
   const canvas=document.createElement('canvas')
   canvas.width=size
@@ -80,7 +130,7 @@ const flare=texture(128,ctx=>{
   ctx.fillRect(0,0,128,128)
 })
 export function glow(parent,x,y,z,color,size) {
-  const sprite=new T.Sprite(new T.SpriteMaterial({map:flare,color,blending:T.AdditiveBlending,depthWrite:false,fog:false}))
+  const sprite=new T.Sprite(new T.SpriteMaterial({toneMapped:false,map:flare,color,blending:T.AdditiveBlending,depthWrite:false,fog:false}))
   parent.add(sprite)
   sprite.position.set(x,y,z)
   sprite.scale.setScalar(size)
@@ -138,14 +188,65 @@ function groundShading(wide,deep,cx,cz) {
   return shading
 }
 
-function terrain(scene,rng,map,branches) {
+function indoors(x,z) {
+  if(level===kestrel && x>=2 && x<=12 && z>=-7 && z<=1) return true
+  return cabins.some(c=>Math.abs(x-c.x)<=c.w/2 && Math.abs(z-c.z)<=c.d/2)
+}
+
+// Low banks share the terrain UVs and shadows, outside the movement and cover meshes.
+function drifts(wide,deep,cx,cz) {
+  const points=[],uv=[],colors=[],indices=[]
+  function vertex(x,z,h,shade) {
+    points.push(x,ground(x,z)+h,z)
+    uv.push(.5+(x-cx)/wide,.5-(z-cz)/deep)
+    colors.push(.84*shade,.92*shade,shade)
+  }
+  function bank(x,z,dx,dz,height,i) {
+    const t=.78+.18*Math.sin(x*3+z)+.15*Math.cos(z*4-x)
+    const n=points.length/3
+    vertex(x,z,height*t,.28)
+    vertex(x+dx*.4*t,z+dz*.4*t,height*t*.67,.77)
+    vertex(x+dx*t,z+dz*t,-.085,.9)
+    if(i) for(let j=n;j<n+2;j++) indices.push(j-3,j,j-2,j,j+1,j-2)
+  }
+  for(const {kind,x,z,w,d} of blocks) {
+    if(kind==='pine' || kind==='rock') {
+      const tree=kind==='pine',count=tree?10:24
+      for(let i=0;i<=count;i++) {
+        const angle=2*Math.PI*i/count,u=Math.cos(angle),v=Math.sin(angle)
+        const r=tree?.39:.44
+        bank(x+u*w*r,z+v*d*r,u*(tree?.88:w*.3+.75),v*(tree?.88:d*.3+.75),tree?.31:.39,i)
+      }
+    } else if(['wall','building','fort','barrier'].includes(kind)) {
+      for(const side of [-1,1]) for(const alongX of [true,false]) {
+        if(kind==='wall' && indoors(x+(alongX?0:side*(w/2+.1)),z+(alongX?side*(d/2+.1):0))) continue
+        const len=alongX?w:d,n=Math.ceil(len/.85)
+        for(let i=0;i<=n;i++) {
+          const a=(.5-i/n)*side
+          if(alongX) bank(x+a*w,z+side*d/2,0,side*.67,.23,i)
+          else bank(x+side*w/2,z-a*d,side*.67,0,.23,i)
+        }
+      }
+    }
+  }
+  const geo=new T.BufferGeometry()
+  geo.setIndex(indices)
+  geo.setAttribute('position',new T.Float32BufferAttribute(points,3))
+  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+  geo.computeVertexNormals()
+  return geo
+}
+
+function terrain(scene,rng,map,branches,nature,bark,sprays) {
   const wide=level.east+111,deep=level.south+118,cx=(level.east-31)/2,cz=(level.south-38)/2
   const geo=new T.PlaneGeometry(wide,deep,wide,deep).rotateX(-Math.PI/2).translate(cx,0,cz)
   const pos=geo.attributes.position, colors=[]
   for(let i=0;i<pos.count;i++) {
     const x=pos.getX(i),z=pos.getZ(i)
     const rough=Math.min(8,Math.max(0,x-level.east,-x-31,z-level.south,-z-38))
-    const ripple=level!==kestrel && (level!==blackwing || z<22)?0:Math.sin(x*1.2+z*.6)*.035+Math.cos(z*1.8-x*.61)*.03
+    const roughSnow=level===kestrel ? !indoors(x,z) : level===blackwing && z>=22
+    const ripple=!roughSnow?0:Math.sin(x*1.2+z*.6)*.035+Math.cos(z*1.8-x*.61)*.03
     pos.setY(i,ground(x,z)+rough*(Math.sin(x*.2+z*.1)*.24+rng()*.13)+ripple)
     const road=level===blackwing?x>29 || Math.abs(x)<7:
       level!==kestrel?false:z>50?Math.abs(x-3*Math.sin(z*.09))<2.9:Math.min(Math.abs(x),Math.abs(z-5),Math.abs(z+12))<3 && z<25 && z> -25 && Math.abs(x)<25
@@ -156,7 +257,9 @@ function terrain(scene,rng,map,branches) {
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   geo.computeVertexNormals()
   map.repeat.set(wide/5,deep/5)
-  const material=new T.MeshLambertMaterial({map,aoMap:groundShading(wide,deep,cx,cz),emissive:level===blackwing?0x151f31:0x434c56,vertexColors:true})
+  const material=surface(map)
+  material.aoMap=groundShading(wide,deep,cx,cz)
+  material.emissive.set(level===blackwing?0x151f31:0x434c56)
   if(level.id===3) {
     material.color.set(0x687782)
     material.emissive.set(0x111c24)
@@ -165,18 +268,36 @@ function terrain(scene,rng,map,branches) {
     material.color.set(0xe5a561)
     material.emissive.set(0x62321a)
   }
-  mesh(scene,geo,material).receiveShadow=true
-  if(level.id===5 || level.id===3) return
-  // Each crossed pair shares one of three silhouettes in the same texture.
-  const trees=[]
+  if(nature) material.color.set(0xe3e9ed)
+  const land=nature?mergeGeometries([geo,drifts(wide,deep,cx,cz)]):geo
+  mesh(scene,land,material).receiveShadow=true
+  if(!nature) return
+  // Use real trunks in the play area and the first four metres beyond it.
+  // Consume the same random values for both forms to preserve the level layout.
+  const trees=[],near={Trunk:[],Spruce0:[],Spruce1:[],Stump:[]}
+  const pose=new T.Object3D()
   function spruce(x,z,h) {
-    const y=ground(x,z)-.75
+    const y=ground(x,z)
     const rotation=rng()*Math.PI,variant=Math.floor(rng()*3)
+    const widths=[.4+rng()*.14,.4+rng()*.14]
+    const distance=Math.max(-31-x,x-level.east,-38-z,z-level.south)
+    if(distance<4) {
+      const stump=distance>1 && h<8
+      const name=stump?'Stump':rotation<Math.PI/2?'Spruce0':'Spruce1'
+      pose.position.set(x,y,z)
+      pose.rotation.y=rotation*2
+      pose.scale.set(1,stump?1:Math.max(.88,h/13),1)
+      pose.updateMatrix()
+      const matrix=pose.matrix.clone()
+      near[name].push(matrix)
+      if(!stump) near.Trunk.push(matrix)
+      return
+    }
     for (let j=0;j<2;j++) {
-      const tree=new T.PlaneGeometry(h*(.4+rng()*.14),h)
+      const tree=new T.PlaneGeometry(h*widths[j],h)
       const uv=tree.attributes.uv
       for(let k=0;k<uv.count;k++) uv.setX(k,(variant+.025+uv.getX(k)*.95)/3)
-      trees.push(tree.rotateY(rotation+j*Math.PI/2).translate(x,y+h/2,z))
+      trees.push(tree.rotateY(rotation+j*Math.PI/2).translate(x,y-.75+h/2,z))
     }
   }
   for(let i=0;i<(level===blackwing?850:1900);i++) {
@@ -185,15 +306,28 @@ function terrain(scene,rng,map,branches) {
     spruce(x,z,6+rng()*14)
   }
   for(const block of blocks) if(block.kind==='pine') spruce(block.x,block.z,10+rng()*8)
+  const wood=surface(bark,false)
+  wood.color.set(0xd3c9bc)
+  sprays.anisotropy=2
+  const needles=new T.MeshLambertMaterial({map:sprays,side:T.DoubleSide,alphaTest:.4})
+  for(const [name,poses] of Object.entries(near)) {
+    if(!poses.length) continue
+    const material=name.startsWith('Spruce')?needles:wood
+    const model=new T.InstancedMesh(nature[name].geometry,material,poses.length)
+    poses.forEach((pose,i)=>model.setMatrixAt(i,pose))
+    model.castShadow=model.receiveShadow=true
+    scene.add(model)
+  }
   const forest=mesh(scene,mergeGeometries(trees),new T.MeshBasicMaterial({map:branches,color:level===blackwing?0x344361:0x93a3ad,side:T.DoubleSide,alphaTest:.34}))
   forest.castShadow=true
 }
 
-function gravel(stone,rng,{x,z,w,d}) {
+function gravel(stone,rng,{x,z,w,d},chip) {
   for(let i=0;i<26;i++) {
     const a=rng()*Math.PI*2,r=.08+rng()**3*.53
     const u=x+Math.cos(a)*w*.52,v=z+Math.sin(a)*d*.53
-    stone.stone(0xabb2b8,u,ground(u,v),v,r,r*.78,r*1.2)
+    if(chip) stone.shape(chip,0xabb2b8,u,ground(u,v),v,r,r*.78,r*1.2,new T.Quaternion().setFromAxisAngle(up,a))
+    else stone.stone(level.id===5?0xf8ad7a:0xabb2b8,u,ground(u,v),v,r,r*.78,r*1.2)
   }
 }
 
@@ -502,25 +636,30 @@ function airbase(scene,b,glass,cement,rng) {
 export async function scenery(scene) {
   const first=level===kestrel,second=level===blackwing
   const models=new GLTFLoader()
-  const [props,contact]=await Promise.all([
+  const snowy=first || second || level.id===8
+  const loader=new T.TextureLoader()
+  const textures=['ridge','spruce','snow','granite','concrete','siding']
+  if(snowy) textures.push('bark','branches')
+  const [props,contact,woods,maps]=await Promise.all([
     models.loadAsync('./assets/field.glb'),level.id===4 && models.loadAsync('./assets/aurel.glb'),
+    snowy && models.loadAsync('./assets/nature.glb'),
+    Promise.all(textures.map(name=>loader.loadAsync('./assets/'+name+'.webp'))),
     installModels(scene,path=>models.loadAsync(path))
   ])
   const field=Object.fromEntries(props.scene.children.map(part=>[part.name,part]))
   if(contact) field.Aurel=contact.scene
+  const nature=woods?Object.fromEntries(woods.scene.children.map(part=>[part.name,part])):null
   let seed=second?4517:1238
   const rng=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
-  const loader=new T.TextureLoader()
-  const [skyMap,trees,powder,granite,concrete,siding]=await Promise.all(
-    ['ridge','spruce','snow','granite','concrete','siding'].map(async name=>{
-      const map=await loader.loadAsync('./assets/'+name+'.webp')
-      map.colorSpace=T.SRGBColorSpace
-      if(name!=='ridge' && name!=='spruce') {
-        map.wrapS=map.wrapT=T.MirroredRepeatWrapping
-        map.anisotropy=4
-      }
-      return map
-    }))
+  const [skyMap,trees,powder,granite,concrete,siding,bark,sprays]=maps
+  for(const [i,map] of maps.entries()) {
+    map.name=textures[i]
+    map.colorSpace=T.SRGBColorSpace
+    if(!['ridge','spruce','branches'].includes(map.name)) {
+      map.wrapS=map.wrapT=T.RepeatWrapping
+      map.anisotropy=4
+    }
+  }
   const wear=texture(512,ctx=>{
     ctx.fillStyle='#fff'
     ctx.fillRect(0,0,512,512)
@@ -529,7 +668,7 @@ export async function scenery(scene) {
     ctx.globalAlpha=.15
     ctx.drawImage(granite.image,0,0,512,512)
   })
-  wear.wrapS=wear.wrapT=T.MirroredRepeatWrapping
+  wear.wrapS=wear.wrapT=T.RepeatWrapping
   wear.anisotropy=4
   for(const part of props.scene.children) {
     project(part.geometry,1.27)
@@ -546,7 +685,7 @@ export async function scenery(scene) {
     new T.MeshBasicMaterial({map:skyMap,side:T.BackSide,fog:false}))
   scene.background=new T.Color(0x5f758c)
   scene.fog=new T.FogExp2(0x94aabc,.0118)
-  const ambient=new T.HemisphereLight(0xc9e0fc,0x97afc7,second?.96:1.95)
+  const ambient=new T.HemisphereLight(0xc9e0fc,first?0x798a9c:0x97afc7,second?.96:1.95)
   scene.add(ambient)
   const sun=new T.DirectionalLight(0xfff0df,1.69)
   sun.position.set(35,44,-26)
@@ -590,12 +729,14 @@ export async function scenery(scene) {
   scene.add(sun,sun.target)
   const ice=batch(scene),stone=batch(scene),cement=batch(scene),metal=batch(scene)
   for(const [i,rock] of rocks.entries()) {
-    const surface=i%2?ice:stone
-    surface.shape(rock.geometry,0xffffff,0,0,0,1,1,1)
+    const layer=snowy && i%2?ice:stone
+    const tint=level.id===5?0xffad70:0xffffff
+    layer.shape(rock.geometry,tint,0,0,0,1,1,1)
   }
   const frost=powder.clone()
-  if(!level.skipTerrain) terrain(scene,rng,level.id===3?concrete.clone():powder,trees)
+  if(!level.skipTerrain) terrain(scene,rng,level.id===3?concrete.clone():powder,trees,nature,bark,sprays)
   const b=batch(scene), glass=batch(scene), {box,beam}=b
+  const cap=snowy?ice:metal,capColor=snowy?0xffffff:0x939ea9
   const lights=[]
   const wire=texture(64,ctx=>{
     ctx.strokeStyle='#253743'
@@ -636,9 +777,7 @@ export async function scenery(scene) {
       beam(black,x+.6,y+1,z,x+.6,y+2.25,z,.03)
       glow(scene,x+.6,y+2.24,z,0xff5c24,2.9)
       sign(scene,level.radio??(second?'DISPATCH':'REC  /  07'),x,y+.68,z+.413,1.34,.35)
-    } else if(kind==='pine') {
-      beam(0x312820,x,y-.38,z,x,y+9,z,.25)
-    } else if(['rail','container','trailer','cab'].includes(kind)) continue
+    } else if(['pine','rail','container','trailer','cab'].includes(kind)) continue
     else if (kind==='fence') {
       const len=Math.max(w,d),side=w<d,n=Math.ceil(len/3)
       const panel=new T.PlaneGeometry(len,h)
@@ -660,7 +799,7 @@ export async function scenery(scene) {
     } else if(kind==='cabin'||kind==='building') {
       if(kind==='building') cement.box(0xb9c7ce,x,h*.5,z,w,h,d)
       box(black,x,h,z,w+.45,.24,d+.45)
-      ice.box(0xffffff,x,h+.18,z,w+.53,.18,d+.53)
+      cap.box(capColor,x,h+.18,z,w+.53,.18,d+.53)
       for(let j=-w/2;j<=w/2;j+=.65) box(steel,x+j,h*.5,z-d/2-.15,.05,h,.06)
       for(let j=-d/2;j<=d/2;j+=1.45) {
         for(const side of [-1,1]) box(steel,x+side*(w/2+.14),h*.5,z+j,.075,h,.12)
@@ -680,17 +819,17 @@ export async function scenery(scene) {
         box(steel,x+w*.25,h*.59-.55,front+side*.14,w*.39,.08,.22)
       }
       box(steel,x-1,h+.66,z,2.3,.83,1.65)
-      ice.box(0xffffff,x-1,h+1.12,z,2.36,.14,1.7)
+      cap.box(capColor,x-1,h+1.12,z,2.36,.14,1.7)
       for(let j=0;j<6;j++) box(black,x-1,h+.4+j*.1,z+.84,2,.045,.05)
     } else if(kind==='crate') {
       for(let i=0;i<Math.round(h/1.3);i++) {
         cases.setMatrixAt(index++,new T.Matrix4().makeTranslation(x,y+i*1.24+.62,z))
       }
     } else if(kind==='rock') {
-      gravel(stone,rng,{x,z,w,d})
+      gravel(stone,rng,{x,z,w,d},nature?.Chip.geometry)
     } else if(kind==='barrier') {
       cement.box(0xdbdddf,x,.54,z,w,1.08,d)
-      ice.box(0xffffff,x,1.15,z,w+.04,.16,d+.04)
+      cap.box(capColor,x,1.15,z,w+.04,.16,d+.04)
       for(let j=-w/2+.25;j<w/2;j+=.65) box(paint,x+j,.87,z,.31,.23,d+.03)
     } else if(kind==='desk') {
       box(steel,x,y+.48,z,w,h,d)
@@ -707,6 +846,7 @@ export async function scenery(scene) {
     box(black,x,1.55,z+.43,1.24,.83,.16)
     sign(scene,'CCTV  /  LINK',x,1.62,z+.34,1.12,.48,'#16424b','#70ffdd').rotation.y=Math.PI
     for(let i=-1;i<=1;i++) glass.box(0xff9b36,x+.26*i,1.29,z+.34,.15,.06,.03)
+    cement.box(0x9ca3a6,7,0,-3,10,.06,8)
     box(steel,7,3.68,-3,10.7,.28,8.7)
     ice.box(0xffffff,7,3.88,-3,10.76,.14,8.76)
     box(black,7,3.08,1,2.1,1,.3)
@@ -760,9 +900,13 @@ export async function scenery(scene) {
   const panes=glass.finish()
   if(panes) panes.material=new T.MeshBasicMaterial({vertexColors:true})
   stone.finish(granite,3)
-  ice.finish(frost,5)?.material.emissive.set(level.id===5?0x4c2b19:0x4c545e)
+  ice.finish(frost,5)?.material.emissive.set(0x414a55)
   cement.finish(concrete)
   metal.finish(siding,2.6)
   b.finish()
+  // Keep authored display colours, sky and additive lights independent of exposure.
+  scene.traverse(({material})=>{
+    if(material?.isMeshBasicMaterial || material?.isSpriteMaterial) material.toneMapped=false
+  })
   return {sky,lights,rooms,runway,aircraft,animate,wear,pickups:pickupView(scene,field),dish:first?radar(scene):null}
 }

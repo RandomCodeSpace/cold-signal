@@ -52,6 +52,8 @@ function debris(scene) {
 
 export async function createView(state) {
   const renderer=new T.WebGLRenderer({antialias:true,alpha:false})
+  renderer.toneMapping=T.ReinhardToneMapping
+  renderer.toneMappingExposure=[1.36,1.55,1.4,1.22,1.22,1.65,1.24,1.48][level.id-1]
   renderer.shadowMap.enabled=true
   renderer.shadowMap.autoUpdate=false
   renderer.shadowMap.needsUpdate=true

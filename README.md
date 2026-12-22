@@ -67,6 +67,18 @@ Use Node.js 24 or later. Run `npm ci`, `npm test` and `npm run build`. Serve the
 
 GitHub Actions publishes the contents of `dist` to GitHub Pages on pushes to main. The build bundles Three.js and the Latin subset of Anton. Their licenses ship with the game.
 
+## Family scores
+
+The game works without an account. At its Firebase address, players can sign in with Google to keep saves and best results on every device. `src/progress.js` stores them on the device first. `src/family.js` exchanges them with Firestore, and `src/cloud.js` contains all Firebase code. Other addresses hide the button.
+
+Only accounts with a document `family/{email in lower case}` in Firestore can use the data. Add these documents in the Firebase console. `firestore.rules` controls all access. Test the rules with the local emulators:
+
+```sh
+firebase emulators:exec --project demo-cold-signal --only firestore "node --test test/rules.test.js"
+```
+
+`node build.js --local` makes a build that uses the local emulators.
+
 ## Rebuild the models
 
 The game loads the exported models in `assets`. Run these Blender commands at the repository root. The vehicle and building exports were made with Blender 5.3.1. The other exports used Blender 4.5.

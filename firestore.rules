@@ -1,0 +1,56 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // The owner adds one document per player in the Firebase console: family/{email in lower case}.
+    function member() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/family/$(request.auth.token.email.lower()));
+    }
+    function isName(value) {
+      return value is string && value.size() > 0 && value.size() <= 16;
+    }
+    function isCount(value) {
+      return value is int && value >= 0 && value <= 999;
+    }
+    function grade(score) {
+      return score.alarms > 0 ? 2 : score.kills > 0 ? 1 : 0;
+    }
+
+    match /users/{uid} {
+      allow get: if member() && request.auth.uid == uid;
+      allow create, update: if member() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'items'])
+        && isName(request.resource.data.name)
+        && request.resource.data.get('items', {}) is map;
+    }
+
+    match /scores/{id} {
+      allow read: if member();
+      allow create: if member() && score(request.resource.data, id);
+      // A result never gets worse. An equal result can have a new name.
+      allow update: if member() && score(request.resource.data, id)
+        && (grade(request.resource.data) < grade(resource.data)
+          || (grade(request.resource.data) == grade(resource.data) && request.resource.data.time <= resource.data.time));
+      function score(data, id) {
+        return data.keys().hasOnly(['uid', 'name', 'chapter', 'time', 'alarms', 'kills'])
+          && data.uid == request.auth.uid
+          && data.chapter is int && data.chapter >= 1 && data.chapter <= 8
+          && id == string(data.chapter) + '_' + request.auth.uid
+          && isName(data.name)
+          && data.time is number && data.time >= 20 && data.time <= 86400
+          && isCount(data.alarms) && isCount(data.kills);
+      }
+    }
+
+    // Phones can add reports. Only the owner reads them, in the console.
+    match /reports/{id} {
+      allow create: if member()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.at == request.time
+        && request.resource.data.keys().hasOnly(['uid', 'at', 'build', 'agent', 'screen', 'chapter', 'load', 'time', 'fps', 'slow', 'worst', 'detail', 'error'])
+        && request.resource.data.agent is string && request.resource.data.agent.size() <= 300
+        && request.resource.data.get('error', '') is string && request.resource.data.get('error', '').size() <= 300;
+    }
+  }
+}

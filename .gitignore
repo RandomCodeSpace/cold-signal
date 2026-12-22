@@ -1,3 +1,5 @@
 node_modules/
 dist/
 tools/__pycache__/
+firestore-debug.log
+.firebase/

@@ -4,11 +4,12 @@ import { drawMap } from './map.js'
 import { createView } from './view.js'
 import { createPace } from './pace.js'
 import { audio, play } from './audio.js'
+import * as family from './family.js'
 
 const $=id=>document.getElementById(id)
 let key
 let s,view,active=false,loading=false,updatePending=false,checkpoint,sound=true,touch=navigator.maxTouchPoints>0
-let frameId,pace,nextMap=0,message=0,hurt=0,attacker,hit=0,steps=0,warm=3
+let frameId,pace,nextMap=0,message=0,hurt=0,attacker,hit=0,steps=0,warm=3,stats
 const input={x:0,z:0,scope:false,fire:false,use:false},keys=new Set()
 const fingers=new Map(), stick={x:0,z:0}
 const rotated=matchMedia('(orientation: portrait)')
@@ -19,10 +20,7 @@ try {
 } catch {}
 function save(value) {
   checkpoint=value
-  try {
-    if (value) localStorage.setItem(key,JSON.stringify(value))
-    else localStorage.removeItem(key)
-  } catch { notify('Storage unavailable') }
+  if(!family.keep('checkpoint:'+level.id,value && JSON.stringify(value))) notify('Storage unavailable')
 }
 function soundIcon() {
   $('waves').setAttribute('d',sound?'M15 8q4 4 0 8m3-11q7 7 0 14':'m16 9 6 6m0-6-6 6')
@@ -100,6 +98,7 @@ function panel(title,details,label,action,guide=false) {
   $('sound').hidden=guide
   $('panel').scrollTop=0
   document.querySelector('#panel h2').textContent=title
+  $('details').className=''
   $('details').innerHTML=details
   $('resume').textContent=label
   $('resume').onclick=action
@@ -136,7 +135,9 @@ function result(won) {
   if(won) {
     save(null)
     remember(next?.id??1)
+    family.finish(level.id,s)
   }
+  sendReport()
   const time=Math.floor(s.time/60)+':'+String(Math.floor(s.time%60)).padStart(2,'0')
   const rank=s.alarms?'Compromised':s.kills?'Undetected':'Ghost'
   const expired=s.deadline && s.time>=s.deadline
@@ -149,6 +150,18 @@ function result(won) {
   if(next) $('exit').onclick=()=>choose(next.id)
   else if(won) $('exit').hidden=true
 }
+// One report for each loaded chapter, after at least 20 seconds of play.
+function sendReport(error) {
+  if(!stats || stats.sent || stats.time<20000 && !error) return
+  stats.sent=true
+  const {load,time,frames,slow,worst,detail}=stats
+  family.report({chapter:level.id,load:Math.round(load),time:Math.round(time/1000),fps:Math.round(frames*1000/Math.max(1,time)),
+    slow:Math.round(slow/Math.max(1,frames)*1000)/1000,worst:Math.round(worst),detail,...error && {error:String(error).slice(0,300)}})
+}
+addEventListener('error',e=>sendReport(e.message))
+addEventListener('unhandledrejection',e=>sendReport(e.reason?.message??e.reason))
+$('family').hidden=!family.available
+$('family').onclick=()=>family.page(panel,level.id,refresh)
 function guide() {
   const back=$('panel').hidden?home:$('resume').textContent==='Resume'?pause:()=>result(s.stage===5)
   panel('Field guide',
@@ -179,7 +192,7 @@ $('chapters').onclick=()=>{
 }
 $('pause').onclick=pause
 function remember(id) {
-  try { localStorage.setItem('cold-signal:chapter',id) } catch {}
+  family.keep('chapter',id)
   const url=new URL(location.href)
   if(url.searchParams.has('mission') && Number(url.searchParams.get('mission'))!==id) {
     url.searchParams.delete('mission')
@@ -199,7 +212,19 @@ let selected=new URLSearchParams(location.search).get('mission')
 try {
   selected??=localStorage.getItem('cold-signal:chapter') || (!localStorage.getItem('cold-signal:checkpoint:1') && localStorage.getItem('cold-signal:checkpoint:2')?'2':'1')
 } catch {}
-choose(campaign.find(({level})=>String(level.id)===selected)?.level.id??1)
+const pick=id=>choose(campaign.find(({level})=>String(level.id)===id)?.level.id??1)
+pick(selected)
+// Progress from another device changes the menu, but never a running chapter.
+let stale=false
+function refresh() {
+  if(!stale) return home()
+  stale=false
+  pick(localStorage.getItem('cold-signal:chapter'))
+}
+family.begin(()=>{
+  stale=true
+  if(!active && !loading && !$('menu').hidden && $('panel').hidden) refresh()
+})?.then(()=>$('family').click(),()=>$('family').click())
 
 function lock() {
   if(!touch && !document.pointerLockElement) $('hud').requestPointerLock?.()?.catch(()=>{})
@@ -211,12 +236,17 @@ async function start(saved) {
   $('panel').hidden=true
   $('menu').hidden=false
   $('menu').inert=true
+  const pressed=performance.now()
   try {
     audio(sound,level.id)
     s=restore(saved)
-    if(!view) {
+    const fresh=!view
+    if(fresh) {
       view=await createView(s)
-      pace=createPace(view.detail)
+      pace=createPace(value=>{
+        stats.detail=value
+        view.detail(value)
+      })
     }
     if(!saved && checkpoint) save(null)
     remember(level.id)
@@ -238,6 +268,7 @@ async function start(saved) {
       calm=now-last<34?calm+1:0
       last=now
     }
+    if(fresh) stats={load:performance.now()-pressed,time:0,frames:0,slow:0,worst:0,detail:1}
     resume()
   } catch(error) {
     $('hud').hidden=true
@@ -501,6 +532,10 @@ function frame(now) {
     frameId=requestAnimationFrame(frame)
     return
   }
+  stats.frames++
+  stats.time+=elapsed
+  stats.worst=Math.max(stats.worst,elapsed)
+  if(elapsed>25) stats.slow++
   const dt=clamp(elapsed/1000,0,.12)
   input.x=stick.x+keys.has('KeyD')-keys.has('KeyA')
   input.z=stick.z+keys.has('KeyW')-keys.has('KeyS')

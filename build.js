@@ -3,7 +3,9 @@ import { mkdir, copyFile, readFile, readdir, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 
 await mkdir('dist/assets',{recursive:true})
-await build({entryPoints:['src/game.js'],bundle:true,format:'esm',target:'es2022',minify:true,outfile:'dist/game.js'})
+// `node build.js --local` uses the Firebase emulators on this computer.
+const LOCAL=String(process.argv.includes('--local'))
+await build({entryPoints:['src/game.js','src/cloud.js'],bundle:true,external:['./cloud.js'],define:{LOCAL},format:'esm',target:'es2022',minify:true,outdir:'dist'})
 const files=['index.html','style.css','manifest.webmanifest',
   'assets/icon-192.png','assets/icon-512.png','assets/grit.png',
   'assets/cover.webp','assets/ridge.webp','assets/rifle.glb','assets/guard.glb','assets/loadout.glb','assets/field.glb','assets/props.glb',
@@ -21,7 +23,7 @@ await copyFile('node_modules/@fontsource/anton/LICENSE','dist/anton-license.txt'
 await copyFile('node_modules/three/LICENSE','dist/three-license.txt')
 await copyFile('node_modules/three-mesh-bvh/LICENSE','dist/three-mesh-bvh-license.txt')
 
-const assets=[...files,'game.js','assets/anton.woff2']
+const assets=[...files,'game.js','cloud.js','assets/anton.woff2']
 const hash=createHash('sha256')
 for (const file of assets) hash.update(await readFile('dist/'+file))
 const worker=await readFile('src/sw.js','utf8')

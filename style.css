@@ -64,6 +64,16 @@ h2{font-size:clamp(36px,8dvmin,80px);line-height:1.12;margin:2.5dvmin 0}
 #details{line-height:1.48;font-size:clamp(14px,2dvmin,18px);color:#c8d5de;margin-bottom:3dvmin}
 #details b{color:white}
 #details p{margin:.6em 0}
+#details.family button{min-height:38px;margin:0;padding:0 11px;background:#0c1f2dd9;letter-spacing:.06em}
+.family .tabs,.family form{display:flex;gap:5px;margin-bottom:10px}
+#details.family .tabs button{flex:1;padding:0;border-bottom:2px solid #758289}
+#details.family .tabs [aria-pressed=true]{border-color:var(--red);color:white}
+.family ol{margin:0;padding:0;list-style:none;font:13px var(--mono);counter-reset:place}
+.family li{display:grid;grid-template-columns:2em 1fr 8.5em 4em;padding:5px 8px;border-bottom:1px solid #ffffff1c;counter-increment:place}
+.family li:before{content:counter(place)}
+.family li span:last-child{text-align:right}
+.family .own{background:#ff532f2e;color:white}
+.family input{flex:1;min-width:0;padding:0 10px;border:1px solid #758289;background:#07121d;color:white;font:16px var(--mono);user-select:text;-webkit-user-select:text}
 article button:not(.primary){margin-top:.8dvmin;display:inline-flex;margin-right:2em;font-size:11px}
 @media(max-height:490px),(max-width:490px){
   #home{--u:min(.82dvmin,.6dvmax)}

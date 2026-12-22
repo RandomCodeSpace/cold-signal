@@ -165,7 +165,7 @@ export const harbour={
     c.fillRect(28,39.3,16,11.4)
     c.fillRect(-45,57,110,8)
   },
-  build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,lights}) {
+  build({scene,T,shaft,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,lights}) {
     let seed=7331
     const rng=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
     const tile=(size,draw)=>{
@@ -579,10 +579,10 @@ export const harbour={
     beam(0x2a3136,-24.2,1.7,-30,-24.2,6,-30.42,.025)
     glass.box(0xff9b36,-24,1.45,-29.84,.3,.12,.03)
     sign(scene,'LAMP',-24,1.05,-29.84,.5,.2,'#1d2a33','#ffd27a')
-    const beamMaterial=new T.MeshBasicMaterial({color:0xfff0c0,transparent:true,opacity:.09,blending:T.AdditiveBlending,depthWrite:false,side:T.DoubleSide})
+    const beamMaterial=shaft(0xfff0c0,.3)
     const lamp=group(scene,-25,17.1,-32)
     for(const s of [-1,1]) {
-      const cone=mesh(lamp,new T.CylinderGeometry(.35,6,70,16,1,true),beamMaterial,s*35,0,0)
+      const cone=mesh(lamp,new T.CylinderGeometry(.35,6,70,32,1,true),beamMaterial,s*35,0,0)
       cone.rotation.z=s*Math.PI/2
     }
     const lampGlow=glow(lamp,0,0,0,0xfff0c0,7)
@@ -850,7 +850,7 @@ export const harbour={
       ropes.scale.y=1+drop*7.2
       lamp.rotation.y=s.stage>=4?t*.4:t*.9
       const signal=s.stage>=4?(Math.sin(t*9)>0 && t%3<1.8?1:.15):1
-      beamMaterial.opacity=.09*signal
+      beamMaterial.uniforms.opacity.value=.3*signal
       lampGlow.material.opacity=.4+.6*signal
       for(const [i,pivot] of lamps.entries()) {
         pivot.rotation.x=Math.sin(t*1.7+i)*.09

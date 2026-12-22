@@ -37,9 +37,9 @@ export const fortress={
     [51,55,14,11,11],[35,48,10,8,5],[16,43,10,10,6],[-5,46,9,8,4],
     [-25,45,9,12,7],[6,34,8,7,3],[25,31,6,7,3],[59,34,8,9,5]],
   extra:[['wreck',-8,71,7.9,3.3,3.5],...bulwarks.map(wall=>['fort',...wall]),...stations.map(([x,z])=>['desk',x,z,2.2,1,1]),
-    ['mast',10,-26.6,2,1.6,16],['pine',-8,73,.6,.6,13],['pine',-6,86,.6,.6,12],
+    ['mast',10,-26.6,2,1.6,16],['pine',-13,78,.6,.6,13],['pine',-3.4,87,.6,.6,12],
     ['pine',0,67,.6,.6,9],['pine',-19,69,.6,.6,12],['pine',7,47,.6,.6,12],
-    ['pine',-20,50,.6,.6,14],['pine',13,57,.6,.6,10],['pine',29,56,.6,.6,14]],
+    ['pine',-20,50,.6,.6,14],['pine',14,55.2,.6,.6,10],['pine',29,56,.6,.6,14]],
   roofs:[[-13.5,21,9.1,4.5,5.5,8],[40.5,21,11.1,4.5,5.5,8]],
   ground(x,z) {
     return -.26*Math.min(29,Math.max(0,z-29))+Math.max(0,-31-x,x-63,-38-z,z-99)*.57
@@ -58,9 +58,9 @@ export const fortress={
   ],
   build({scene,T,b,metal,glass,cement,ice,field,glow,sign,tower,lights,ground,batch,wear}) {
     const iron=0x333e4a,black=0x1c242d,oxide=0xb63f25
-    // The radio lies beside an abandoned transport on the pass.
-    field.Hauler.position.set(-8,ground(-8,71),71)
-    field.Hauler.rotation.set(0,.15,-.13)
+    // The radio lies beside an abandoned transport. Its wheels have sunk into the snow.
+    field.Hauler.position.set(-8,ground(-8,71)-.2,71)
+    field.Hauler.rotation.set(.03,.15,-.05)
     scene.add(field.Hauler)
     const steel=batch(scene),stone=batch(scene),cloth=batch(scene),rust=batch(scene)
     const frost=new T.ConeGeometry(1,1,5,1,true).rotateX(Math.PI)

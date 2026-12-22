@@ -720,6 +720,32 @@ function airbase(scene,b,glass,cement,rng,place) {
   return lamps
 }
 
+// A light beam that fades at its outline and with distance. The narrow end of the cone has v=1.
+function shaft(color,opacity) {
+  return new T.ShaderMaterial({
+    uniforms:{color:{value:new T.Color(color)},opacity:{value:opacity}},
+    transparent:true,blending:T.AdditiveBlending,depthWrite:false,side:T.DoubleSide,
+    vertexShader:`varying vec3 n,eye;
+      varying float reach;
+      void main() {
+        vec4 view=modelViewMatrix*vec4(position,1.);
+        n=normalMatrix*normal;
+        eye=view.xyz;
+        reach=uv.y;
+        gl_Position=projectionMatrix*view;
+      }`,
+    fragmentShader:`uniform vec3 color;
+      uniform float opacity;
+      varying vec3 n,eye;
+      varying float reach;
+      void main() {
+        float facing=abs(dot(normalize(n),normalize(eye)));
+        gl_FragColor=vec4(color,opacity*facing*facing*reach*smoothstep(0.,2.,length(eye)));
+        #include <colorspace_fragment>
+      }`
+  })
+}
+
 export async function scenery(scene) {
   const first=level===kestrel,second=level===blackwing
   const models=new GLTFLoader()
@@ -977,7 +1003,7 @@ export async function scenery(scene) {
     }
   }
   const grove=level.id===4 && {...named(woods),bark,sprays,sycamore}
-  const animate=level.build?.({scene,T,grove,surface,b,metal,glass,cement,ice,field,granite,trees,wear,glow,group,mesh,sign,batch,tower,texture,rng,lights,ground,blocks,sky,sun,ambient})
+  const animate=level.build?.({scene,T,grove,surface,shaft,b,metal,glass,cement,ice,field,granite,trees,wear,glow,group,mesh,sign,batch,tower,texture,rng,lights,ground,blocks,sky,sun,ambient})
   finish()
   const panes=glass.finish()
   if(panes) panes.material=new T.MeshBasicMaterial({vertexColors:true})

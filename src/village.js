@@ -145,7 +145,7 @@ export const village={
     c.arc(41,62,4,0,Math.PI*2)
     c.stroke()
   },
-  build({scene,T,grove,surface,b,glass,field,glow,group,mesh,sign,batch,texture}) {
+  build({scene,T,grove,surface,shaft,b,glass,field,glow,group,mesh,sign,batch,texture}) {
     let seed=4242
     const rng=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
     const tile=(size,draw)=>{
@@ -709,7 +709,7 @@ export const village={
     for(const x of [1.9,8.1]) beam(0x2a2a2a,x,0,57.5,x,2.8,57.5,.06)
     for(let k=0;k<5;k++) beam(k%2?0xe8e2d0:0xb8352a,2+k*.6,1.1+k*.66,57.5,2.6+k*.6,1.76+k*.66,57.5,.06)
     const search=group(scene,-2,7.2,66)
-    mesh(search,new T.CylinderGeometry(.2,3.6,26,12,1,true).translate(0,-13,0),new T.MeshBasicMaterial({color:0xfff2c8,transparent:true,opacity:.07,blending:T.AdditiveBlending,depthWrite:false,side:T.DoubleSide})).rotation.x=-1.2
+    mesh(search,new T.CylinderGeometry(.2,3.6,26,32,1,true).translate(0,-13,0),shaft(0xfff2c8,.22)).rotation.x=-1.2
     for(const [x,z] of [[36,56],[37,59.5],[45,64]]) b.shape(drum,0xd9b860,x,.7,z,1.6,1.6,1.4,turn(1,0,0,Math.PI/2))
     for(let k=0;k<8;k++) {
       const a=k*Math.PI/4

@@ -195,7 +195,7 @@ function sandstone(T,rock,rng) {
   rock.shape(geo,null,0,0,0,1,1,1)
 }
 
-function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,tower,texture,rng,lights,granite,sun,ambient}) {
+function build({scene,T,shaft,b,metal,glass,cement,field,glow,group,mesh,sign,batch,tower,texture,rng,lights,granite,sun,ambient}) {
   const {box,beam}=b
   const steel=0x39424a,black=0x15191c,rust=0x8f4d2c,olive=0x55603d,ochre=0xc49a4a,ore=0x6e2f22
   const turn=(y,x=0,z=0)=>new T.Quaternion().setFromEuler(new T.Euler(x,y,z,'YXZ'))
@@ -444,8 +444,8 @@ function build({scene,T,b,metal,glass,cement,field,glow,group,mesh,sign,batch,to
   const fumes=cloud(0x2a2622,.35)
   const lamp=group(scene,19.5,8.6,58.6)
   lamp.rotation.order='YXZ'
-  const cone=new T.ConeGeometry(3.4,30,16,1,true).translate(0,-15,0).rotateX(Math.PI/2)
-  mesh(lamp,cone,new T.MeshBasicMaterial({color:0xffe6ac,opacity:.075,transparent:true,blending:T.AdditiveBlending,depthWrite:false,side:T.DoubleSide,fog:false}))
+  const cone=new T.ConeGeometry(3.4,30,32,1,true).translate(0,-15,0).rotateX(Math.PI/2)
+  mesh(lamp,cone,shaft(0xffe6ac,.25))
   glow(lamp,0,0,-.2,0xfff0c4,3.4)
 
   // Truck yard: tents, the open cargo and a fuel bowser.

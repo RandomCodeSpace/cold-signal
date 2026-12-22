@@ -463,8 +463,8 @@ function updateHUD(p,marker,dt) {
   $('health').style.setProperty('--hp',p.hp+'%')
   $('ammo').firstChild.textContent=touch?p.weapon:p.weapon+' / '+guns[p.weapon].name
   $('ammo').classList.toggle('reloading',p.reload>0)
-  $('ammo').style.setProperty('--load',100*(1-p.reload/guns[p.weapon].reload)+'%')
-  $('ammo').children[1].textContent=p.reload?'':String(mag.ammo).padStart(2,'0')
+  $('ammo').style.setProperty('--load',100*(1-p.reload/guns[p.weapon].reload))
+  $('ammo').children[1].firstChild.data=p.reload?'':String(mag.ammo).padStart(2,'0')
   $('ammo').lastChild.textContent='/ '+mag.reserve
   const threats=s.guards.filter(g=>g.hp).concat(s.stage>=2?[]:s.cameras.filter(c=>!c.broken))
   const suspicion=Math.max(0,...threats.map(g=>g.suspicion))

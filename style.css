@@ -109,7 +109,11 @@ article button:not(.primary){margin-top:.8dvmin;display:inline-flex;margin-right
 #ammo{right:var(--edge);gap:7px;align-items:baseline;letter-spacing:0}
 #ammo small{display:block;font:700 10px var(--mono);letter-spacing:.04em;margin-right:6px}
 #ammo strong{font:400 28px Anton}
-#ammo.reloading strong{width:.86em;height:.86em;margin:.285em 0 .36em;border-radius:50%;background:conic-gradient(#ff6946 var(--load),#f5ffff40 0);mask:radial-gradient(closest-side,transparent 58%,#000 64%)}
+#ammo.reloading strong{width:.86em;height:.86em;margin:.285em 0 .36em}
+/* An SVG ring. The first conic gradient stops the game for 0.15 s while the browser prepares it. */
+#ammo svg{display:none;width:100%;height:100%;transform:rotate(-90deg);stroke:#f5ffff40;stroke-width:4}
+#ammo.reloading svg{display:block}
+#ammo circle+circle{stroke:#ff6946;stroke-linecap:butt;stroke-dasharray:var(--load) 100}
 #ammo span{font:700 13px var(--mono);color:#b1c6d0}
 #notice{max-width:55dvmax;line-height:1.4;bottom:24%;padding:8px 12px;background:#091821cc;letter-spacing:.06em;pointer-events:none}
 #touch{pointer-events:none;--pad:clamp(46px,12dvmin,76px)}

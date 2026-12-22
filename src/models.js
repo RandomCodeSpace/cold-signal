@@ -1,21 +1,19 @@
 import * as T from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { blocks, covers, level } from './mission.js'
 
-// Bake each Sculta assembly once. Repeated aircraft and towers share one geometry.
-function assemble(root) {
-  const parts=[]
-  root.updateMatrixWorld(true)
-  root.traverse(part=>{
-    if(!part.isMesh) return
-    const geo=part.geometry.index?part.geometry.toNonIndexed():part.geometry.clone()
-    geo.applyMatrix4(part.matrixWorld)
-    const rgb=part.material.color, colors=new Float32Array(geo.attributes.position.count*3)
-    for(let i=0;i<colors.length;i+=3) rgb.toArray(colors,i)
-    geo.setAttribute('color',new T.BufferAttribute(colors,3))
-    parts.push(geo)
-  })
-  return mergeGeometries(parts)
+// Blender exports one indexed mesh per file. Project the chipped paint in
+// local space so rotated trucks share the same geometry and vertex shading.
+function weather(geometry) {
+  const {position:p,normal:n}=geometry.attributes
+  const uv=new T.BufferAttribute(new Float32Array(p.count*2),2)
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
+    const top=Math.abs(n.getY(i))>.65
+    const side=!top && Math.abs(n.getX(i))>Math.abs(n.getZ(i))
+    uv.setXY(i,(side?z:x)*.72,(top?-z:y)*.72)
+  }
+  geometry.setAttribute('uv',uv)
+  return geometry
 }
 
 export async function installModels(scene,load) {
@@ -24,9 +22,17 @@ export async function installModels(scene,load) {
   const models={}
   await Promise.all(names.map(async name=>{
     const file=await load('./assets/'+name+'.glb')
-    models[name]=assemble(file.scene)
+    models[name]=weather(file.scene.children[0].geometry)
   }))
   const paint=new T.MeshStandardMaterial({vertexColors:true,metalness:.19,roughness:.7})
+  if(typeof document!=='undefined') {
+    const grit=new T.TextureLoader().load('./assets/grit.png')
+    grit.colorSpace=T.SRGBColorSpace
+    grit.wrapS=grit.wrapT=T.RepeatWrapping
+    grit.anisotropy=4
+    paint.map=grit
+    paint.color.setScalar(1.45)
+  }
   function place(name,x,z,yaw=0) {
     const mesh=new T.Mesh(models[name],paint)
     mesh.position.set(x,0,z)

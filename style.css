@@ -43,6 +43,8 @@ h1{font-size:calc(17.5*var(--u));line-height:.99;margin:calc(4*var(--u)) 0 calc(
 #sound,#pause{position:absolute;right:var(--edge);top:var(--top);width:44px;background:#0a182588;border:1px solid #effbff52;border-radius:50%}
 #updates{position:absolute;bottom:var(--bottom);right:var(--edge);display:grid;justify-items:end;gap:5px;text-align:right}
 #status{max-width:40dvmax;font:bold 10px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:#cedae3}
+#turn{max-width:34dvmax;padding:4px 6px;background:#07121dc9;font:bold 10px/1.4 var(--mono);color:#cedae3}
+@media(orientation:landscape){#turn{display:none}}
 #status:not(:empty){padding:4px 6px;background:#07121dc9}
 /* The open chapter list needs this space. */
 #menu:has(#chapters[hidden]) #updates{visibility:hidden}

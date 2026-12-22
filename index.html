@@ -17,14 +17,18 @@
   page.style.setProperty('--cover','url(./assets/cover-'+(read('chapter')||1)+'.webp)')
   const old=location.hostname==='randomcodespace.github.io'
   if(old || read('login')) page.className='returning'
+  window.installed=['standalone','fullscreen','minimal-ui'].some(mode=>matchMedia('(display-mode: '+mode+')').matches) || !!navigator.standalone
   // The old address sends the player and the saves to the new address. Without a network, the game starts here.
   if(old) {
     const next='https://cold-signal-826d7.firebaseapp.com/',saves={}
-    fetch(next+'manifest.webmanifest',{mode:'no-cors',cache:'no-store'}).then(()=>{
-      if(performance.now()>6000) return // Do not interrupt a player after a slow answer.
+    window.move=()=>{
       for(const key of ['chapter',...Array.from({length:8},(_,i)=>'checkpoint:'+(i+1))]) saves[key]=read(key)
-      location.replace(next+location.search+'#saves='+btoa(JSON.stringify(saves)))
-    }).catch(()=>{})
+      location.assign(next+location.search+'#saves='+btoa(JSON.stringify(saves)))
+    }
+    // Do not interrupt a player after a slow answer.
+    window.ready=fetch(next+'manifest.webmanifest',{mode:'no-cors',cache:'no-store'}).then(()=>performance.now()<6000,()=>false)
+    // An installed app opens another address in a browser window, so it asks the player first.
+    if(!installed) ready.then(yes=>{if(yes) move()})
   }
 }
 </script>
@@ -43,6 +47,7 @@
     <button id="family" hidden><svg viewBox="0 0 24 24"><path d="M5 21v-7h5v7m0 0V8h5v13m0 0V12h5v9M3 21h19"/></svg>Scores</button>
   </div>
   <div id="updates">
+    <div id="turn" hidden>To hide the battery bar, unlock the rotation and turn the phone</div>
     <div id="status" role="status"></div>
     <div>
       <button id="login" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4.5"/><path d="M3.5 21c.6-5 4-7 8.5-7s7.9 2 8.5 7"/></svg><span></span></button>

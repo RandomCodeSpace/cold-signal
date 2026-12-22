@@ -20,7 +20,7 @@ const apple=/iPhone|iPad/.test(userAgent) || (platform==='MacIntel' && navigator
 const safari=apple && /Version\/.+Safari\//.test(userAgent) && !/CriOS|FxiOS|EdgiOS|OPT\/|OPiOS|GSA\/|DuckDuckGo|YaBrowser/.test(userAgent)
 // Large Android tablets can use the name of a Linux computer.
 const mobile=apple || /Android/.test(userAgent) || (/Linux/.test(platform) && touch && matchMedia('(pointer: coarse)').matches)
-const installed=['standalone','fullscreen','minimal-ui'].some(mode=>matchMedia('(display-mode: '+mode+')').matches) || navigator.standalone
+const {installed,move,ready}=window // index.html sets these before the first picture.
 const blocked=family.available && mobile && !installed
 const rotated=matchMedia('(orientation: portrait)')
 if(touch) screen.orientation?.lock?.('landscape').catch(()=>{}) // CSS rotates the game if refused.
@@ -267,6 +267,15 @@ else if(moved && (adopted || !read('owner'))) {
   if(blocked) installSteps('New address',adopted?'Your saves are here now.':'The game moved to this address.','Remove the old icon only when you see your story.')
   else if(adopted) panel('New address','<p>The game moved to this address. Your saves are here now.</p>','Continue',refresh,true)
 }
+ready?.then(yes=>{
+  if(!yes || !installed || active || loading) return
+  panel('New address','<p>Cold Signal has a new address. Your saves go with you.</p>'+
+    '<p>1. Tap the button. The new address opens in a browser window.</p>'+
+    '<p>2. Follow the steps there to sign in and to add the new icon.</p>'+
+    '<p>3. Use only the new icon. Remove the old icon when you see your story in the new one.</p>','Open the new address',move,true)
+})
+// The iPhone shows its battery bar above each web app in portrait. The game cannot hide it.
+$('turn').hidden=!installed || !/iPhone/.test(userAgent)
 document.documentElement.className=''
 
 function lock() {

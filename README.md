@@ -72,7 +72,7 @@ GitHub Actions publishes the contents of `dist` to GitHub Pages on pushes to mai
 The game loads the exported models in `assets`. Run these Blender commands at the repository root. The vehicle and building exports were made with Blender 5.3.1. The other exports used Blender 4.5.
 
 ```sh
-for model in patrol field nature props loadout rifle clockmaker vehicles; do
+for model in patrol field nature grove props loadout rifle clockmaker vehicles; do
   blender -b --factory-startup -t 2 --python-exit-code 1 -P "tools/$model.py" || break
 done
 ```

@@ -729,9 +729,10 @@ export async function scenery(scene) {
   const horizon={2:'airbase',3:'harbour',4:'village',5:'canyon',7:'freight',8:'fortress'}[level.id]
   const textures=[horizon?'sky/'+horizon:'ridge','spruce','snow','granite','concrete','siding']
   if(snowy) textures.push('bark','branches')
+  if(level.id===4) textures.push('bark','foliage','sycamore')
   const [props,terminals,contact,woods,maps]=await Promise.all([
     models.loadAsync('./assets/field.glb'),models.loadAsync('./assets/props.glb'),level.id===4 && models.loadAsync('./assets/aurel.glb'),
-    snowy && models.loadAsync('./assets/nature.glb'),
+    (snowy || level.id===4) && models.loadAsync('./assets/'+(snowy?'nature':'grove')+'.glb'),
     Promise.all(textures.map(name=>loader.loadAsync('./assets/'+name+'.webp'))),
     installModels(scene,path=>models.loadAsync(path)),loadSurfaces(level.surfaces)
   ])
@@ -739,10 +740,10 @@ export async function scenery(scene) {
   const field=named(props),parts=named(terminals)
   thaw(field.Crate.geometry)
   if(contact) field.Aurel=contact.scene
-  const nature=woods?named(woods):null
+  const nature=snowy?named(woods):null
   let seed=second?4517:1238
   const rng=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
-  const [skyMap,trees,powder,granite,concrete,siding,bark,sprays]=maps
+  const [skyMap,trees,powder,granite,concrete,siding,bark,sprays,sycamore]=maps
   for(const [i,map] of maps.entries()) {
     map.name=textures[i]
     map.colorSpace=T.SRGBColorSpace
@@ -975,7 +976,8 @@ export async function scenery(scene) {
       beam(0x48524d,a,y-.08,c,a+rng()*.5,y+rng()*.76,c+.1,.018)
     }
   }
-  const animate=level.build?.({scene,T,b,metal,glass,cement,ice,field,granite,trees,wear,glow,group,mesh,sign,batch,tower,texture,rng,lights,ground,blocks,sky,sun,ambient})
+  const grove=level.id===4 && {...named(woods),bark,sprays,sycamore}
+  const animate=level.build?.({scene,T,grove,surface,b,metal,glass,cement,ice,field,granite,trees,wear,glow,group,mesh,sign,batch,tower,texture,rng,lights,ground,blocks,sky,sun,ambient})
   finish()
   const panes=glass.finish()
   if(panes) panes.material=new T.MeshBasicMaterial({vertexColors:true})

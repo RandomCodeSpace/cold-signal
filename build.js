@@ -9,6 +9,7 @@ const files=['index.html','style.css','manifest.webmanifest',
   'assets/cover.webp','assets/ridge.webp','assets/rifle.glb','assets/guard.glb','assets/loadout.glb','assets/field.glb','assets/props.glb',
   'assets/hauler.glb','assets/watchtower.glb','assets/interceptor.glb','assets/hangar.glb','assets/aurel.glb',
   'assets/nature.glb','assets/branches.webp','assets/bark.webp',
+  'assets/grove.glb','assets/foliage.webp','assets/sycamore.webp',
   'assets/spruce.webp','assets/snow.webp','assets/granite.webp','assets/concrete.webp','assets/siding.webp','assets/ripstop.webp']
 for (const folder of ['assets/sky','assets/tex']) {
   await mkdir('dist/'+folder,{recursive:true})

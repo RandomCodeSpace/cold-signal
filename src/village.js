@@ -58,7 +58,8 @@ for(const z of [-35,-32.5,-30,-27.5,-25,-22.5]) solid('vines',-25.5,z,9,.5,1.2)
 const olives=[[38,-34],[41,-34.5],[38,-12],[41,-8],[47,-12],[37,-3],[47,0],[40,3],[47,6],[8,-8],[47.3,27],[47.3,35],[47.3,43]]
 for(const x of [38.5,42.5]) for(const z of [25,29,33,37,41,45]) olives.push([x,z])
 for(const [x,z] of olives) solid('olive',x,z,.6,.6,3)
-for(const [x,z] of [[-3,27],[7.5,41]]) solid('plane',x,z,.7,.7,4)
+const planes=[[-3,27],[7.5,41]]
+for(const [x,z] of planes) solid('plane',x,z,.7,.7,4)
 solid('fountain',2,34,4,4,1.1)
 for(const z of [31.5,36.5]) solid('cafe',-2.5,z,.9,.9,.8)
 solid('memorial',0,-11,2,2,3)
@@ -143,7 +144,7 @@ export const village={
     c.arc(41,62,4,0,Math.PI*2)
     c.stroke()
   },
-  build({scene,T,b,glass,field,glow,group,mesh,sign,batch,texture}) {
+  build({scene,T,grove,surface,b,glass,field,glow,group,mesh,sign,batch,texture}) {
     let seed=4242
     const rng=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
     const tile=(size,draw)=>{
@@ -160,7 +161,7 @@ export const village={
     }
     const gable=flat(new T.CylinderGeometry(1,1,1,3).rotateZ(Math.PI/2).rotateX(-Math.PI/2).translate(0,.5,0).scale(1,1/1.5,1/1.732))
     const spire=flat(new T.ConeGeometry(Math.SQRT1_2,1,4).rotateY(Math.PI/4).translate(0,.5,0))
-    const drum=new T.CylinderGeometry(.5,.5,1,14), cone=new T.ConeGeometry(.5,1,10), cypress=new T.ConeGeometry(.5,1,6)
+    const drum=new T.CylinderGeometry(.5,.5,1,14), cone=new T.ConeGeometry(.5,1,10)
     const {box,beam,stone}=b
     const noise=(ctx,n,base,spots,count,size)=>{
       ctx.fillStyle=base
@@ -678,41 +679,29 @@ export const village={
       box(0x2a2a2a,x,cy+1.1,z,w,.02,.02)
       for(let k=0;k<w;k++) stone(rng()<.15?0x5a3a5a:0x5f7f3a,x-w/2+.5+k,cy+.8+rng()*.25,z,.6,.4,.32)
     }
-    // Cross two sprays of leaves over each branch. All trees use one draw call.
-    const leaves=texture(256,ctx=>{
-      for(let k=0;k<96;k++) {
-        const a=rng()*Math.PI*2,r=100*Math.sqrt(rng())
-        const x=128+Math.cos(a)*r,y=128+Math.sin(a)*r
-        for(let i=0;i<52;i++) {
-          ctx.fillStyle=['#39483a','#536347','#798355','#a7ab67'][Math.min(3,Math.floor((1-y/256)*2+rng()*2))]
-          ctx.beginPath()
-          ctx.ellipse(x+40*rng()-20,y+42*rng()-21,6,2.8,rng()*Math.PI,0,2*Math.PI)
-          ctx.fill()
-        }
-      }
-    })
-    const crowns=new T.InstancedMesh(new T.PlaneGeometry(),new T.MeshLambertMaterial({
-      map:leaves,alphaTest:.45,side:T.DoubleSide
-    }),(olives.length+2)*12)
-    const twig=new T.Object3D()
-    let index=0
-    for(const [x,z,scale=1] of [...olives,[-3,27,1.82],[7.5,41,1.82]]) {
-      const y=ground(x,z),u=x+rng()*.5-.25,v=y+scale*1.6
-      beam(0x605044,x,y,z,u,v,z,.14*scale)
-      for(let k=0;k<6;k++) {
-        const a=k*2.4+rng()*.4,r=(k<5?1.1:.2)*scale
-        twig.position.set(u+Math.cos(a)*r,v+(.6+rng()*.64)*scale,z+Math.sin(a)*r)
-        beam(0x574639,u,v-.48,z,...twig.position.toArray(),.065*scale)
-        twig.scale.set(2.88*scale,2*scale,1)
-        for(let j=0;j<2;j++) {
-          twig.rotation.set(.25-rng()*.6,a+j*Math.PI/2,.22-rng()*.44,'YXZ')
-          twig.updateMatrix()
-          crowns.setMatrixAt(index++,twig.matrix)
-        }
+    // Turn and size each tree differently. One draw call covers all trunks or crowns of a kind.
+    const {bark,sprays,sycamore}=grove
+    sprays.anisotropy=4
+    const leaf=new T.MeshLambertMaterial({map:sprays,color:0xffedc4,alphaTest:.4})
+    const pose=new T.Object3D()
+    const pale=surface(sycamore,false),rough=surface(bark,false)
+    rough.color.set(0xc9c2b4)
+    for(const [kind,wood,places] of [['Plane',pale,planes],['Olive',rough,olives]]) {
+      const parts=[[kind+'Trunk',wood],[kind+'Crown',leaf]].map(([name,material])=>{
+        const part=new T.InstancedMesh(grove[name].geometry,material,places.length)
+        part.castShadow=part.receiveShadow=true
+        scene.add(part)
+        return part
+      })
+      for(const [i,[x,z]] of places.entries()) {
+        const size=.92+rng()*.16
+        pose.position.set(x,ground(x,z),z)
+        pose.rotation.y=rng()*2*Math.PI
+        pose.scale.set(size,size,size)
+        pose.updateMatrix()
+        for(const part of parts) part.setMatrixAt(i,pose.matrix)
       }
     }
-    crowns.castShadow=true
-    scene.add(crowns)
 
     // Checkpoint, depot signs and the meadow landing zone.
     sign(scene,'HALT  /  CHECKPOINT 3',5,2.4,57.4,2.8,.6,'#5b1f1a','#f2e6c8').rotation.y=Math.PI
@@ -739,13 +728,20 @@ export const village={
     }
     for(let k=0;k<7;k++) hills.stone(0x8a96a8,-120+k*45,-10,-230-rng()*30,60,70+rng()*40,40)
     for(let k=0;k<5;k++) hills.stone(0xeef2f6,-120+k*45+rng()*8,40+rng()*12,-232,22,14,18)
+    const cypresses=new T.InstancedMesh(grove.Cypress.geometry,new T.MeshLambertMaterial({map:sprays,color:0x7d8a5c,alphaTest:.4}),70)
     for(let k=0;k<70;k++) {
       const side=k%4, u=rng()
       const x=side===0?-34-rng()*30:side===1?51+rng()*30:-31+u*79
       const z=side===2?-41-rng()*30:side===3?73+rng()*30:-38+u*108
       const y=ground(Math.max(-31,Math.min(48,x)),Math.max(-38,Math.min(70,z)))
-      hills.shape(cypress,0x3f5a3a,x,y+4,z,1.2+rng()*.4,8+rng()*4,1.2+rng()*.4)
+      const spread=1.1+rng()*.4
+      pose.position.set(x,y,z)
+      pose.rotation.y=rng()*2*Math.PI
+      pose.scale.set(spread,1+rng()*.5,spread)
+      pose.updateMatrix()
+      cypresses.setMatrixAt(k,pose.matrix)
     }
+    scene.add(cypresses)
     hills.finish()
 
     // The helicopter arrives after Aurel is free and settles on the landing zone.

@@ -228,8 +228,19 @@ async function start(saved) {
       notify('Auto medkit + V9/K9 reload unlocked')
       message=6
     }
+    // Play the first frames under the menu until they are smooth. The browser then prepares the controls during loading.
+    $('hud').hidden=false
+    $('touch').hidden=!touch
+    const began=performance.now()
+    for(let calm=0,last=began;calm<4 && last-began<1500;) {
+      updateHUD(s.player,view.render(s,input,0),0)
+      const now=await new Promise(requestAnimationFrame)
+      calm=now-last<34?calm+1:0
+      last=now
+    }
     resume()
   } catch(error) {
+    $('hud').hidden=true
     audio(false)
     console.error(error)
     home()

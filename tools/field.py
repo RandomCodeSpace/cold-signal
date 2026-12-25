@@ -457,17 +457,20 @@ def curtains(side):
 
 
 def roll(x, side):
-    """The rolled top edge sags between the posts. Both ends tuck into the curtain."""
+    """The top edge rolls tightly at the posts. Slack cloth hangs lower in the middle."""
+    phase = x*.004+side
     rows = []
-    for j,(z,depth,shade) in enumerate(((3045,-6,"4f513f"),(3094,32,"6b6b52"),(3185,44,canvas),
-                                       (3292,32,"a59d7b"),(3336,-6,"76775b"))):
+    for z,depth,shade in ((-82,-6,"454936"),(-58,26,"5a5d46"),(-19,45,"77765b"),
+                          (39,32,"99926f"),(73,-6,"65674e")):
         row = []
-        for u in (0,.06,.27,.49,.73,.94,1):
-            bend = sin(15*u+.51*j+x*.004+side)
-            y = -6 if u in (0,1) or depth < 0 else depth+7*bend
-            drop = sin(tau*u/2)*(12+8*cos(x*.005)+8*bend)
-            p = V((x-side*994*(u-.5),side*(1588+y),z-drop))
-            row.append((p,blend(shade,"474e3c",.16*(1-bend))))
+        for u in (0,.05,.19,.37,.56,.77,.95,1):
+            sag = sin(tau*u/2)
+            fold = sin(13*u+phase+.009*z)+.45*sin(22*u-phase)
+            drop = sag*(23+11*cos(phase)+10*fold)+9*(2*u-1)*sin(phase)
+            y = -6 if u in (0,1) or depth < 0 else depth+6*fold
+            h = 3260+z*(.77+.23*sag+.07*fold)-drop
+            p = V((x-side*994*(u-.5),side*(1588+y),h))
+            row.append((p,blend(shade,"454c38",.15*(1.45-fold))))
         rows.append(row)
     fabric(rows)
 
@@ -488,11 +491,44 @@ def headlamp(side):
         kit.colors[i] = tuple(c/255 for c in bytes.fromhex(color)) + (1,)
 
 
+def mudguard(x, side, half):
+    """The steel wing crowns above the tyres and turns down at both ends."""
+    a, b = half-38, half-174
+    profile = [(-half,1105),(-b,1128),(0,1136),(b,1128),(half,1105),
+               (half,1166),(a,1200),(b,1226),(0,1240),(-b,1226),(-a,1200),(-half,1166)]
+    kit.chamfer(profile,1427.5,1762.5,iron,15,(X,Z,side*Y),(x,0,0),worn(iron),soft=True)
+
+
+def chassis():
+    """The folded side of the bed rolls into the darker underside."""
+    rim = [(1506,335),(1535,366),(1553,503),(1555,742),(1549,908),(1511,968.5)]
+    first = len(kit.verts)
+    kit.chamfer(rim+[(-y,z) for y,z in reversed(rim)],-2520,2520,iron,28,wear=worn(iron),soft=True)
+    for i, p in enumerate(kit.verts[first:],first):
+        light = .75+.31*min(1,max(0,(p.z-.34)/.21))-.17*max(0,(p.z-.7)/.27)
+        kit.colors[i] = tuple(c*light for c in kit.colors[i][:3])+(1,)
+
+
+def cab_panel(p, size, color, bevel, taper):
+    """The two skins taper away from their shared shoulder."""
+    first = len(kit.verts)
+    box(p,size,color,bevel)
+    for i, v in enumerate(kit.verts[first:],first):
+        n = kit.normals[i]
+        if abs(n.y) < .99:
+            continue
+        u = 2*(1000*v.x-p[0])/size[0]
+        h = 2*(1000*v.z-p[2])/size[2]
+        v.y -= n.y*max(0,taper*h)
+        kit.normals[i] = (n+X*(.12*u)+Z*(.22*h)).normalized()
+        kit.colors[i] = tuple(c*(1+.075*h) for c in kit.colors[i][:3])+(1,)
+
+
 # Truck bed faces west. Its origin is below the center of the cargo floor.
-box((0,0,641),(5040,3110,655),iron,44)
+chassis()
 box((0,0,3730),(5100,3240,163),olive,47)
-box((3941,0,1300),(2890,3016,1391),olive,65)
-box((3860,0,2290),(2585,3000,2309),green,45)
+cab_panel((3941,0,1300),(2890,3016,1391),olive,65,-.010)
+cab_panel((3860,0,2290),(2585,3000,2309),green,45,.011)
 # A slight bow in the windows catches the sky above the belt line.
 pane = [(1494,2594),(1516,2617),(1523,2928),(1524,3000),(1523,3072),(1515,3427),(1494,3450)]
 glazing(plate,pane+[(-y,z) for y,z in reversed(pane)],2641,5079,glass)
@@ -509,7 +545,9 @@ for side in sides:
         box((0,y*.95,z),(5052,77,74),iron,8)
         box((0,y*.92,z+17),(5052,18,16),steel)
     for x in (-2440,-1245,0,1245,2440):
-        box((x,y,2316),(132,355,2748),iron,16)
+        # End the two posts over the rear wheels inside the crown of the wing.
+        bottom = 1170 if x in (-1245,0) else 942
+        box((x,y,(3690+bottom)/2),(132,355,3690-bottom),iron,16)
         box((x,y*.88,2324),(88,33,2593),steel,7)
         for z in (1310,2045,2808,3240):
             cylinder((x,y*.87,z),-side*Y,22,26,rubber,8)
@@ -534,21 +572,39 @@ for side in sides:
         pad((x,side*1596,1210),(990,111,44),olive,12,(-side*X,Z,side*Y))
         roll(x,side)
     # An odd number of facets puts a flat section of tread on the road.
-    facets = 19
-    axle = 554*cos(tau/(2*facets))
+    facets = 25
+    axle = 554*cos(tau/38)  # Keep the original hub centres.
     for x in (-1420,41,4375):
         first = len(kit.verts)
-        turn((x,side*1220,axle),Y*side,[(0,436),(77,554,"171d20"),(376,554,"21272b"),
-             (425,488,"272d30"),(447,354,steel),(466,333,"465544"),(451,154)],rubber,facets)
+        turn((x,side*1220,axle),Y*side,[(0,436),(77,554,"171d20"),(376,554),(425,488),
+             (451,420,"272d30"),(447,354,steel),(466,333,"465544"),(451,154)],rubber,facets)
         for i in range(first,len(kit.verts)):
-            light = min(1,.46+2.5*kit.verts[i].z)
+            p = kit.verts[i]
+            radial = X*(1000*p.x-x)+Z*(1000*p.z-axle)
+            r = radial.length
+            # The static tread spreads on the road. The lower sidewall bows out.
+            load = max(0,1-p.z/.22)
+            if r > 400:
+                if p.z < .01:
+                    p.x = x*.001+(.129 if radial.x > 0 else -.129)
+                    p.z = 0
+                else:
+                    p.z -= .014*load
+                if side*p.y > 1.59:
+                    if r < 550:
+                        p.y += side*.023*load
+                    a = .0075*(r-404)-.15*load
+                    kit.normals[i] = Y*(side*cos(a))+radial.normalized()*sin(a)
+                    shade = blend("1a2023","2b3133",max(0,1-abs(r-470)/90))
+                    kit.colors[i] = tuple(c/255 for c in bytes.fromhex(shade))+(1,)
+            light = min(1,.46+2.5*p.z)
             kit.colors[i] = tuple(c*light for c in kit.colors[i][:3]) + (1,)
         cylinder((x,side*1666,axle),side*Y,71,131,iron,12)
         for j in range(8):
             a=j*tau/8
             cylinder((x+251*cos(a),side*1673,axle+251*sin(a)),Y*side,51,34,steel,6)
-    for x in (-684,4375):
-        box((x,side*1595,1173),(2704 if x<0 else 1370,335,103),iron,22)
+    mudguard(-684,side,1352)
+    mudguard(4375,side,685)
     # Mirror brackets, door seams and service panels.
     for x in (2711,5040):
         box((x,side*1501,2728),(54,67,1327),rubber)
@@ -563,7 +619,7 @@ for side in sides:
     for t in (-1035,1057):
         box((t,y*.735,1034),(142,222,40),iron,8)
     box((4185,y,3032),(102,99,896),iron)
-    pad((3950,y,2105),(968,243,20),rubber,7,(-side*X,Z,side*Y))
+    pad((3950,side*1511,2105),(968,243,48),rubber,7,(-side*X,Z,side*Y))
     box((3900,y*1.012,2134),(408,47,58),steel,8)
     for x in (-2401,2401):
         for z in (1778,1918,2058,2198):

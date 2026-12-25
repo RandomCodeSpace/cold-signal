@@ -298,7 +298,7 @@ export const freight={
           }
           for(const y of [.13,h-.12]) {
             frame.box(dark,x,y,z+s*d/2,w,.18,.19)
-            rust.box(0xd5b098,x+s*w/2,y,z,.1,.18,d)
+            rust.box(0xd5b098,x+s*w/2,y,z,.12,.18,d) // Wider than the ribs.
           }
           const wall=x+s*w/2
           for(let j=.2;j<d;j+=.62) frame.box(paint,wall,h/2,z-d/2+j,.1,h-.32,.12)

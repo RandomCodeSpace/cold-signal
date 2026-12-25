@@ -2,7 +2,7 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { installModels, thaw } from './models.js'
-import { finishes, loadSurfaces, reflectSky, weathered } from './surfaces.js'
+import { finishes, loadSurfaces, project, reflectSky, weathered } from './surfaces.js'
 import { weld } from './rocks.js'
 import { kestrel, blackwing } from './levels.js'
 import { blocks, cabins, ground, rocks, level, objectives } from './mission.js'
@@ -240,6 +240,13 @@ export function glow(parent,x,y,z,color,size) {
   sprite.scale.setScalar(size)
   return sprite
 }
+// A light just above the ground. The ground would cut a large sprite in a hard line, so a flat disc carries the light there.
+export function burn(scene,x,z,height,color,size) {
+  const y=ground(x,z),disc=new T.PlaneGeometry(size,size,4,4).rotateX(-Math.PI/2),{position}=disc.attributes
+  for(let i=0;i<position.count;i++) position.setY(i,ground(x+position.getX(i),z+position.getZ(i))-y+.06)
+  mesh(scene,disc,new T.MeshBasicMaterial({map:flare,color,blending:T.AdditiveBlending,transparent:true,opacity:.5,depthWrite:false,fog:false}),x,y,z)
+  return glow(scene,x,y+height,z,color,height*3)
+}
 
 // Each kind of fixture is one instanced draw. Its lamps join the unshaded batch.
 function fixtures(scene,parts,glass) {
@@ -259,18 +266,6 @@ function fixtures(scene,parts,glass) {
     }
   }
   return {place,finish}
-}
-
-// Project in world metres so adjacent wall sections share the same texture scale.
-export function project(geo,metres) {
-  const {position:p,normal:n}=geo.attributes
-  const uv=new T.BufferAttribute(new Float32Array(p.count*2),2)
-  for(let i=0;i<p.count;i++) {
-    const top=Math.abs(n.getY(i))>.65
-    const u=!top && Math.abs(n.getX(i))>Math.abs(n.getZ(i))?p.getZ(i):p.getX(i)
-    uv.setXY(i,u/metres,(top?-p.getZ(i):p.getY(i))/metres)
-  }
-  geo.setAttribute('uv',uv)
 }
 
 function groundShading(wide,deep,cx,cz) {
@@ -312,6 +307,12 @@ function groundShading(wide,deep,cx,cz) {
   return shading
 }
 
+// No snow or rain falls at these places.
+export function covered(x,z) {
+  return level.roofs?.some(([cx,cz,w,d])=>Math.abs(x-cx)<w/2 && Math.abs(z-cz)<d/2) ||
+    level.hangars.some(([hx,hz])=>Math.abs(hx-x)<8 && Math.abs(hz-z)<8) ||
+    cabins.some(c=>Math.abs(x-c.x)<c.w/2 && Math.abs(z-c.z)<c.d/2) || level===blackwing && ground(x,z)<-2.9
+}
 function indoors(x,z) {
   if(level===kestrel && x>=2 && x<=12 && z>=-7 && z<=1) return true
   return cabins.some(c=>Math.abs(x-c.x)<=c.w/2 && Math.abs(z-c.z)<=c.d/2)
@@ -342,13 +343,23 @@ function drifts(wide,deep,cx,cz) {
         bank(x+u*w*r,z+v*d*r,u*(tree?.88:w*.3+.75),v*(tree?.88:d*.3+.75),tree?.31:.39,i)
       }
     } else if(['wall','building','fort','barrier'].includes(kind)) {
+      const outside=(u,v)=>kind!=='wall' || !indoors(x+u*(w/2+.1),z+v*(d/2+.1))
       for(const side of [-1,1]) for(const alongX of [true,false]) {
-        if(kind==='wall' && indoors(x+(alongX?0:side*(w/2+.1)),z+(alongX?side*(d/2+.1):0))) continue
+        if(!outside(alongX?0:side,alongX?side:0)) continue
         const len=alongX?w:d,n=Math.ceil(len/.85)
         for(let i=0;i<=n;i++) {
           const a=(.5-i/n)*side
           if(alongX) bank(x+a*w,z+side*d/2,0,side*.67,.23,i)
           else bank(x+side*w/2,z-a*d,side*.67,0,.23,i)
+        }
+      }
+      // A quarter of a cone joins two sides. Beside an open doorway the bank ends at the wall.
+      for(const u of [-1,1]) for(const v of [-1,1]) {
+        const [atX,atZ]=[outside(u,0),outside(0,v)],turn=u*v>0
+        if(!atX && !atZ) continue
+        for(let i=0;i<=4;i++) {
+          const angle=(turn?i:4-i)*Math.PI/8,size=.67*(atX?1:Math.sin(angle))*(atZ?1:Math.cos(angle))
+          bank(x+u*w/2,z+v*d/2,u*Math.cos(angle)*size,v*Math.sin(angle)*size,.23,i)
         }
       }
     }
@@ -448,6 +459,11 @@ function terrain(scene,rng,map,branches,nature,bark,sprays) {
   wood.color.set(0xd3c9bc)
   sprays.anisotropy=2
   const needles=new T.MeshLambertMaterial({map:sprays,side:T.DoubleSide,alphaTest:.4})
+  // A spray seen from its edge shows only grey streaks, so it fades out before that.
+  needles.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <alphatest_fragment>',
+      'diffuseColor.a*=smoothstep(.05,.25,abs(dot(normalize(vNormal),normalize(vViewPosition))));\n#include <alphatest_fragment>')
+  }
   for(const [name,poses] of Object.entries(near)) {
     if(!poses.length) continue
     const material=name.startsWith('Spruce')?needles:wood
@@ -633,7 +649,7 @@ function river(scene,b,glass,wood,{Kite,Rotor,Fan}) {
       b.beam(0x9c3a26,a,y-.08,z,a+side*.05,y+.36,z+.03,.035)
       b.beam(0xe6e0d0,a+side*.036,y+.24,z+.02,a+side*.042,y+.29,z+.024,.039)
       glass.box(0xffd9b0,a+side*.054,y+.39,z+.032,.05,.07,.05)
-      glow(scene,a+side*.06,y+.46,z+.03,0xff4f20,3)
+      burn(scene,a+side*.06,z+.03,.46,0xff4f20,3)
     }
   }
   // A departing utility helicopter marks the drop site.
@@ -733,7 +749,7 @@ function airbase(scene,b,glass,cement,rng,place) {
     for(let z=-37;z<21;z+=3.6) {
       box(steel,side*6.78,.13,z,.19,.2,.19)
       bulbs.box(0x96eeff,side*6.78,.28,z,.16,.16,.16)
-      glow(lamps,side*6.78,.33,z,0x26bfff,1.85)
+      glow(lamps,side*6.78,.33,z,0x26bfff,1.1)
     }
   }
   bulbs.finish().material=new T.MeshBasicMaterial({vertexColors:true})
@@ -952,7 +968,7 @@ export async function scenery(scene,rest) {
     ambient.intensity=fill
   }
   sun.castShadow=true
-  const reach=level.id===5?100:84
+  const reach=level.id===5?100:first?112:84 // Chapter 1 starts 106 m from the middle.
   Object.assign(sun.shadow.camera,{left:-reach,right:reach,bottom:-104,top:104,near:.5,far:335})
   sun.shadow.mapSize.set(1536,1536)
   sun.shadow.bias=-.00035
@@ -988,11 +1004,16 @@ export async function scenery(scene,rest) {
   if(second) freight(scene,b,glass,metal,field.Hauler)
   const rooms=cabins.map(c=>supplyRoom(scene,c,b,glass,cement,field.Supplies,place,parts))
   const crates=blocks.filter(o=>o.kind==='crate')
-  const stacks=crates.reduce((n,o)=>n+Math.round(o.h/1.3),0)
-  const cases=new T.InstancedMesh(field.Crate.geometry,field.Crate.material,stacks)
-  cases.castShadow=cases.receiveShadow=true
-  scene.add(cases)
-  let index=0
+  // Crates in a building have no snow.
+  const [cases,dry]=[false,true].map(inside=>{
+    const stacks=crates.reduce((n,o)=>n+(!!covered(o.x,o.z)===inside?Math.round(o.h/1.3):0),0)
+    if(!stacks) return
+    const model=new T.InstancedMesh(inside?thaw(field.Crate.geometry.clone(),0x46513f):field.Crate.geometry,field.Crate.material,stacks)
+    model.castShadow=model.receiveShadow=true
+    model.userData.next=0
+    scene.add(model)
+    return model
+  })
   for(const {x,y,z,w,h,d,kind} of [...blocks,...cabins]) {
     if(['door','cache','hangar','jet','hauler','watchtower'].includes(kind)) continue
     if(kind==='radio') {
@@ -1042,7 +1063,8 @@ export async function scenery(scene,rest) {
         shine.scale.setScalar(w*.65)
         shine.material.opacity=.38
         shine.scale.y*=.58
-        box(steel,x+w*.25,h*.59-.55,front+side*.14,w*.39,.08,.22)
+        // Not deeper than the glass: the eyes of the player come very close to this wall.
+        box(steel,x+w*.25,h*.59-.55,front+side*.09,w*.39,.08,.09)
       }
       box(steel,x-1,h+.66,z,2.3,.83,1.65)
       cap.box(capColor,x-1,h+1.12,z,2.36,.14,1.7)
@@ -1051,7 +1073,8 @@ export async function scenery(scene,rest) {
       // On a slope, no corner stands above the ground.
       const low=Math.min(...[-1,1].flatMap(u=>[-1,1].map(v=>ground(x+u*w/2,z+v*d/2))))
       for(let i=0;i<Math.round(h/1.3);i++) {
-        cases.setMatrixAt(index++,new T.Matrix4().makeTranslation(x,low+i*1.24+.62,z))
+        const model=covered(x,z)?dry:cases
+        model.setMatrixAt(model.userData.next++,new T.Matrix4().makeTranslation(x,low+i*1.24+.62,z))
       }
     } else if(kind==='rock') {
       gravel(rubble,rng,{x,z,w,d},nature?.Chip.geometry)
@@ -1088,8 +1111,8 @@ export async function scenery(scene,rest) {
       place('Cabinet',x,0,z,.86)
       sign(scene,text,x,1.95,z+.297,.95,.34)
     }
-    sign(scene,'SECURITY',-11.3,2.98,11.7,2.35,.61,'#af4028')
-    sign(scene,'07',15,2.1,15.19,1.71,1.62)
+    sign(scene,'SECURITY',-11.7,2.98,11.7,2.35,.61,'#af4028')
+    sign(scene,'07',14.7,2.1,15.19,1.71,1.62)
     // The pedestal of the radar stays clear of the dish. The turntable carries it.
     b.shape(new T.CylinderGeometry(.34,.62,3.1,10),0x5d6b74,-11,4.2,-18,1,1,1)
     b.shape(new T.CylinderGeometry(1,1,1,16),steel,-11,2.8,-18,1.05,.3,1.05)

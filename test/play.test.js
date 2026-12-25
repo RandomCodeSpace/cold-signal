@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { campaign } from '../src/levels.js'
-import { blocked, blocks, checkpoint, distance, ground, level, mission, restore, selectMission, swap, tick, trace } from '../src/mission.js'
+import { blocked, blocks, cabins, checkpoint, distance, ground, level, mission, objectives, restore, selectMission, swap, tick, trace } from '../src/mission.js'
 
 const still={x:0,z:0}
 function open(id) {
@@ -159,4 +159,26 @@ test('a damaged save or a save of a different chapter starts the chapter again',
   const s=restore({...good,player:{...good.player,x,z}})
   assert.equal(s.stage,2)
   assert.deepEqual([s.player.x,s.player.z],[level.spawn.x,level.spawn.z])
+})
+
+test('the player can walk from the start to every task, item and patrol point',()=>{
+  for(const {level:{id}} of campaign) {
+    selectMission(id)
+    const doors=cabins.map((_,i)=>i),free=(x,z)=>!blocked(x,z,.38,doors),seen=new Set(),queue=[]
+    const visit=(x,z)=>{
+      const key=x+','+z
+      if(seen.has(key) || !free(x,z)) return
+      seen.add(key)
+      queue.push([x,z])
+    }
+    const around=(x,z)=>[0,1].flatMap(i=>[0,1].map(j=>[Math.floor(x)+i,Math.floor(z)+j]))
+    for(const [x,z] of around(level.spawn.x,level.spawn.z)) visit(x,z)
+    for(const [x,z] of queue) for(const [u,v] of [[1,0],[-1,0],[0,1],[0,-1]]) visit(x+u,z+v)
+    const places=[...objectives.map(o=>[o.x,o.z,o.radius??2.4]),...level.pickups.map(([x,z])=>[x,z,2]),...level.routes.flat().map(([x,z])=>[x,z,1])]
+    for(const [x,z,reach] of places) {
+      const near=[]
+      for(let u=Math.floor(x-reach);u<=x+reach;u++) for(let v=Math.floor(z-reach);v<=z+reach;v++) if(Math.hypot(u-x,v-z)<=reach) near.push(u+','+v)
+      assert(near.some(key=>seen.has(key)),level.name+' at '+[x,z])
+    }
+  }
 })

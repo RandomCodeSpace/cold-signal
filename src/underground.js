@@ -388,14 +388,14 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
   }
   box(teal,8.5,.012,17.5,72,.02,.25)
   for(const [x,text] of [[6,'VOICE LAB'],[20,'BOOTHS 3-4'],[35,'ARCHIVE'],[-14,'SCRIPTS']]) {
-    for(const side of [-1.54,1.54]) box(steel,x+side,1.5,15.48,.12,3,.14)
+    for(const side of [-1.54,1.54]) box(steel,x+side,1.5,15.48,.12,3,.18)
     box(steel,x,3.04,15.48,3.24,.12,.14)
     sign(scene,text,x,3.62,15.53,2.4,.46,'#1a2228','#cfd8dc')
   }
   sign(scene,'RAIL DOCK  >',-22,3.5,19.47,2.6,.5,'#8f2f1a').rotation.y=Math.PI
   cement.box(0xc3c9cc,13,.525,15,9,1.05,1)
   box(steel,13,2.88,15,9,.24,.3)
-  pane.box(0xffffff,13,1.9,15,9,1.72,.05)
+  pane.box(0xffffff,13,1.9,15,9.04,1.74,.05)
   for(const z of [21,26]) {
     glass.box(0xffc27a,-27.44,3,z,.06,.25,.5)
     glass.box(0xf2fbff,19,4.37,z-.5,.5,.05,2)
@@ -462,8 +462,8 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
     const out=x<13?1:-1
     for(const [a,c,w,d] of [[0,-1.6,3.4,.2],[0,1.6,3.4,.2],[out*1.6,0,.2,3.4]]) {
       cement.box(0xc3c9cc,x+a,.525,z+c,w,1.05,d)
-      // The panes end at the corner posts, so they never overlap.
-      pane.box(0xffffff,x+a,1.8,z+c,w>d?3.14:.04,1.5,w>d?.04:3.14)
+      // The panes end at the corner posts, so they never overlap. Their upper and lower edges are inside the frame.
+      pane.box(0xffffff,x+a,1.8,z+c,w>d?3.14:.04,1.52,w>d?.04:3.14)
     }
     for(const side of [-1,1]) box(dark,x+out*1.6,1.8,z+side*1.6,.07,1.5,.07)
     box(black,x,2.61,z,3.5,.12,3.5)
@@ -590,11 +590,12 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
       art.light('wash',x+4,5.2,-13.51,6.6,7,Math.PI)
     }
   }
-  for(const x of [-20,2,20]) {
+  const hall=[-20,2,20].map(x=>{
     const lamp=new T.PointLight(0xffc890,70,30)
     lamp.position.set(x,6.2,-26.5)
     scene.add(lamp)
-  }
+    return lamp
+  })
   art.slab(b,dark,'board',10,2.1,-13.56,2.4,1.5,Math.PI,.06)
   for(const x of [-12,26]) art.quad('hazard',x,2,-13.505,1.2,.6,Math.PI)
   sign(scene,'FORTRESS LINE     20:10',10,6.2,-26,8,.9,'#101418','#ffb45c')
@@ -611,7 +612,7 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
     cement.box(0xc3c9cc,x,.525,z,w,1.05,d)
     // Stop the panes at the posts that carry the roof.
     const near=z===-17?.2:z===-18.6?.1:0
-    pane.box(0xffffff,x,1.75,z+near,w>d?5.88:.05,1.4,w>d?.05:d-.3)
+    pane.box(0xffffff,x,1.75,z+near,w>d?5.92:.05,1.42,w>d?.05:d-.3)
   }
   for(const [x,z] of [[24,-20],[30,-20],[24,-13.8],[30,-17.06]]) box(dark,x,1.94,z,.12,1.78,.12)
   box(black,27,2.9,-16.85,6.7,.14,6.8)
@@ -727,7 +728,7 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
       for(let k=0;k<5;k++) g.box(0x2a1a17,c-.9+i*1.4,1+k*.28,z+1.125,1,.07,.02)
       g.box(0xc9ced0,c-.42+i*1.4,1.6,z+1.13,.05,.2,.03)
     }
-    label(g,c+5,2.2,z+1.11,.6,.3)
+    label(g,c+5,2.2,z+1.14,.6,.3)
     // Sun visors, window bars and a ladder to the cab.
     for(const side of [-1,1]) {
       g.box(0x20272c,c-3.6+side*.7,3.2,z+1.5,1.16,.05,.24)
@@ -768,6 +769,8 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
   pane.finish().material=new T.MeshBasicMaterial({color:0x9fe8ff,opacity:.14,transparent:true,depthWrite:false,side:T.DoubleSide})
 
   return (s,t,dt)=>{
+    // These lamps have no shadow. The first one fades out while the player is in the supply room behind the wall.
+    hall[0].intensity=70*(1-.8*Math.max(0,Math.min(1,3.5-Math.abs(s.player.x+16),2.5-Math.abs(s.player.z+19))))
     intake.rotation.x=t*4.6
     exhaust.rotation.x=-t*.9
     wheels.forEach((wheel,i)=>wheel.rotation.x=t*(3.2+i))

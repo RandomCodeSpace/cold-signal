@@ -17,7 +17,7 @@ for(const x of [-2.54,2.54]) {
 }
 
 export const kestrel={
-  name:'Kestrel Pass', id:1, bridgeRails,
+  name:'Kestrel Pass', id:1, bridgeRails, roofs:[[7,-3,10.7,8.7,3.54,3.95]],
   spawn:{x:3,z:176,yaw:-.08,pitch:-.01}, east:31, south:184,
   pickups:[[.95,170.6,'medkit'],[4,157,'M12'],[-4,136,'ammo'],[1.1,93,'grenade'],[-4,65,'medkit'],[8,24,'ammo'],[14,-8,'medkit']],
   time:'16:40', title:'The last call',

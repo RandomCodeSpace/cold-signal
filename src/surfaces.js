@@ -86,7 +86,7 @@ uniform vec2 beds;
 void main() {
   vec4 diffuseColor=vec4(diffuse,opacity);
   float gleam=polish.y;
-  // The top uses x and -z and the sides use one horizontal axis and y. This agrees with \`project\` in scenery.js.
+  // The top uses x and -z and the sides use one horizontal axis and y. This agrees with \`project\` below.
   #ifdef ROCK
     // Blend the two planes that face the surface most. The third plane always has no weight.
     // The true face of the triangle has a share in the choice, so a smooth normal cannot stretch the texture.
@@ -95,15 +95,25 @@ void main() {
     bool topA=flank.x<flank.y && flank.x<flank.z,topB=!topA && flank.z<flank.y;
     vec3 share=saturate((flank-.5773)*2.366);
     float a=topA?share.y:share.x,b=topB?share.y:share.z,k=(a+1e-4)/(a+b+2e-4);
+    // Most of the rock needs only one plane. The graphics card then reads half of the textures.
+    k=k>.98?1.:k<.02?0.:k;
     vec2 ua=topA?vec2(at.x,-at.z):at.zy,ax=topA?vec2(gx.x,-gx.z):gx.zy,ay=topA?vec2(gy.x,-gy.z):gy.zy;
     vec2 ub=topB?vec2(at.x,-at.z):at.xy,bx=topB?vec2(gx.x,-gx.z):gx.xy,by=topB?vec2(gy.x,-gy.z):gy.xy;
-    diffuseColor.rgb*=mix(textureGrad(map,ub,bx,by).rgb,textureGrad(map,ua,ax,ay).rgb,k);
+    vec3 skin=vec3(0.),ta=vec3(0.),tb=vec3(0.);
+    if(k>0.) {
+      skin+=k*textureGrad(map,ua,ax,ay).rgb;
+      ta=textureGrad(normalMap,ua,ax,ay).xyz*2.-1.;
+    }
+    if(k<1.) {
+      skin+=(1.-k)*textureGrad(map,ub,bx,by).rgb;
+      tb=textureGrad(normalMap,ub,bx,by).xyz*2.-1.;
+    }
+    diffuseColor.rgb*=skin;
     bool first=k>.5;
     float close=GRAIN/tile;
     vec4 fine=textureGrad(grain,(first?ua:ub)*close,(first?ax:bx)*close,(first?ay:by)*close);
     vec4 broad=texture2D(grain,vSpot.xz*beds.x+vSpot.y*vec2(.04,beds.y));
     vec2 grit=(fine.xy*2.-1.)*stain.z;
-    vec3 ta=textureGrad(normalMap,ua,ax,ay).xyz*2.-1.,tb=textureGrad(normalMap,ub,bx,by).xyz*2.-1.;
     ta.xy=ta.xy*normalScale+grit;
     tb.xy=tb.xy*normalScale+grit;
     vec3 bump=facing*mix(tb.z,ta.z,k)+k*(topA?vec3(ta.x,0.,-ta.y):vec3(0.,ta.y,ta.x))+(1.-k)*(topB?vec3(tb.x,0.,-tb.y):vec3(tb.xy,0.));
@@ -185,11 +195,15 @@ void main() {
       vec3 to=pointLights[i].position+vViewPosition;
       float far=dot(to,to),end=pointLights[i].distance,edge=end>0.?far/(end*end):0.;
       if(edge<1. && pointLights[i].color.r>0.) {
-        to*=inversesqrt(far);
-        edge=1.-edge*edge;
-        vec3 ray=pointLights[i].color*(edge*edge*saturate(dot(normal,to))/max(pow(far,.5*pointLights[i].decay),.01));
-        light+=ray;
-        glint+=ray*exp2(lobe*(dot(normal,normalize(to+eye))-1.));
+        float front=dot(normal,to);
+        if(front>0.) {
+          float near=inversesqrt(far);
+          to*=near;
+          edge=1.-edge*edge;
+          vec3 ray=pointLights[i].color*(edge*edge*front*near/max(pow(far,.5*pointLights[i].decay),.01));
+          light+=ray;
+          glint+=ray*exp2(lobe*(dot(normal,normalize(to+eye))-1.));
+        }
       }
     }
   #endif
@@ -263,6 +277,50 @@ export function weathered(material,{stain=[.16,.14,.16,0],polish=[.04,.3,0],rock
   material.onBeforeCompile=patch
   material.customProgramCacheKey=cacheKey
   return material
+}
+
+// Project in world metres so adjacent wall sections share the same texture scale.
+// Each triangle uses one plane. On round parts, two triangles that use different planes get separate corners.
+export function project(geo,metres) {
+  const {position:p,normal:n}=geo.attributes,order=geo.index && Uint32Array.from(geo.index.array)
+  const count=order?order.length:p.count,planes=new Int8Array(p.count).fill(-1),twins=new Map(),extra=[]
+  for(let i=0;i<count;i+=3) {
+    let x=0,y=0,z=0
+    for(let k=i;k<i+3;k++) {
+      const j=order?order[k]:k
+      x+=n.getX(j)
+      y+=n.getY(j)
+      z+=n.getZ(j)
+    }
+    const plane=Math.abs(y)>.65*Math.sqrt(x*x+y*y+z*z)?0:Math.abs(x)>Math.abs(z)?1:2
+    for(let k=i;k<i+3;k++) {
+      const j=order?order[k]:k
+      if(planes[j]<0) planes[j]=plane
+      if(planes[j]===plane) continue
+      const key=j*3+plane
+      if(!twins.has(key)) {
+        twins.set(key,p.count+extra.length)
+        extra.push([j,plane])
+      }
+      order[k]=twins.get(key)
+    }
+  }
+  if(extra.length) {
+    geo.setIndex(new T.BufferAttribute(p.count+extra.length>65535?order:Uint16Array.from(order),1))
+    for(const [name,old] of Object.entries(geo.attributes)) {
+      const {itemSize:size,array,normalized}=old,longer=new array.constructor((p.count+extra.length)*size)
+      longer.set(array)
+      extra.forEach(([j],k)=>{for(let c=0;c<size;c++) longer[(p.count+k)*size+c]=array[j*size+c]})
+      geo.setAttribute(name,new T.BufferAttribute(longer,size,normalized))
+    }
+  }
+  const at=geo.attributes.position,uv=new Float32Array(at.count*2)
+  for(let i=0;i<at.count;i++) {
+    const plane=i<p.count?planes[i]:extra[i-p.count][1]
+    uv[i*2]=(plane===1?at.getZ(i):at.getX(i))/metres
+    uv[i*2+1]=(plane?at.getY(i):-at.getZ(i))/metres
+  }
+  geo.setAttribute('uv',new T.BufferAttribute(uv,2))
 }
 
 // Metres for each tile, then a gain that keeps dark images readable at night.

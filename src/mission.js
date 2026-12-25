@@ -140,7 +140,6 @@ export function selectMission(id) {
     solids.push({...bounds(74.5,7,5,3.2),bottom:3.65,y:0,h:3.82})
   }
   else if(level===kestrel) {
-    solids.push({...bounds(7,-3,10.7,8.7),bottom:3.54,y:0,h:3.95})
     // The continuous edge blocks walking. Only the metalwork blocks shots and sight.
     for(const [,x,y,z,w,h,d] of level.bridgeRails) {
       solids.push({...bounds(x,z,w,d),kind:'bridgeRail',bottom:y-h/2,y:0,h:y+h/2})

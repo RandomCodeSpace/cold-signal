@@ -59,6 +59,11 @@ solid('cargo',27,-17,2.44,6.1,5.2)
 solid('store',35,0,14,12,7.5)
 solid('lighthouse',-25,-32,3.6,3.6,18)
 solid('booth',6.6,-9.6,1.6,1.8,2.6)
+// Mooring bollards. They keep the walkways to both gangways open. The east row leaves room for the patrol.
+for(const x of [-30,-22.5,-15,-7.5,1,15,22.5,28,42.2]) solid('bollard',x,-26.6,.45,.45,.7)
+for(let z=-24;z<66;z+=8) if(z<38 || z>52) solid('bollard',43.8,z,.45,.45,.7)
+// Two stacks of fish crates in the net shed.
+solid('fish',19.69,47.2,2.38,.8,1.2)
 // Customs house with the camera room in its north-west corner.
 wall('brick',-22,-6,-10,-6,7.2,[[-14,-12]],.4)
 wall('brick',-22,6,-10,6,7.2,[[-20,-18]],.4)
@@ -108,7 +113,7 @@ export const harbour={
     {x:24.5,z:18.5,yaw:-2.3},{x:43.5,z:-13,yaw:-2.7}
   ],
   cabins:[[-4,-20,7,5,3.4],[8,32,7,5,3.4]],
-  fences:[[-25,-12,6,.25],[-22,-9,.25,6],[-10,-9,.25,6],[-5,-12,10,.25],[22,-12,34,.25],[42.5,-12,3,.25],
+  fences:[[-25,-12,6,.25],[-22,-9.1,.25,5.8],[-10,-9.1,.25,5.8],[-5,-12,10,.25],[22,-12,34,.25],[42.5,-12,3,.25],
     [-27,56,8,.25],[2,56,38,.25]],
   barriers:[[1.5,-9.5,2.6,1],[3.8,-14.5,2.6,1],[-21.5,58.5,3,1],[-18.5,54.2,3,1]],
   crates:[[6,-15,2.5],[7.6,-15,1.3],[-14,-16,1.3],[26,-23.5,2.5],[11,5,1.3],[17,15.2,1.3],[-24,19,2.6],
@@ -271,8 +276,13 @@ export const harbour={
       cement.box(coping,x,(SEA-1)/2,z,w,-SEA+1,d)
       box(0xb7a23a,x,.04,z,w+.02,.06,d+.02)
     }
-    for(let x=-30;x<44;x+=7.5) box(0x2d3338,x,.35,-26.6,.45,.7,.45)
-    for(let z=-24;z<66;z+=8) if(z<38 || z>52) box(0x2d3338,43.4,.35,z,.45,.7,.45)
+    // Cast bollards on a foot plate, with a mooring lip.
+    for(const [kind,x,z,w] of extra) if(kind==='bollard') {
+      box(0x2d3338,x,.03,z,w,.06,w)
+      b.shape(drum,0x39424a,x,.3,z,.3,.56,.3)
+      b.shape(drum,0x39424a,x,.61,z,.45,.1,.45)
+      b.shape(drum,0xb7a23a,x,.68,z,.36,.05,.36)
+    }
     // Earlier puddles used these random values. Skip them, so that the houses keep their places.
     for(let i=0;i<160;i++) rng()
     for(const [x,z] of harbour.lamps) art.light('pool',x,.03,z+.4,6.4,6.4,0,-Math.PI/2)
@@ -348,7 +358,8 @@ export const harbour={
     }
     for(const [i,x] of [18.8,19.5,20.2,20.9,23.3,24,24.7,25.4].entries()) b.shape(ball,[0xe5622b,0xf2c64a,0xe5622b][i%3],x,2.45-(i%2)*.4,44.35,.35,.35,.35)
     for(let i=0;i<4;i++) {
-      const x=19+i*1.1, z=47.2
+      // Two stacks of two crates.
+      const x=19+(i>>1)*1.3+(i%2)*.08, z=47.2
       wood.box(0x6a5a46,x,.3+(i%2)*.6,z,1,.6,.8)
       for(const s of [-.3,0,.3]) beam(0x2d2a24,x+s,.6+(i%2)*.6,z-.4,x+s,.6+(i%2)*.6,z+.4,.02)
       art.quad('crate',x,.3+(i%2)*.6,z-.405,.94,.56,Math.PI)
@@ -373,7 +384,7 @@ export const harbour={
     plate.box(navy,16,-.15,-27.2,55.6,6.7,.3)
     for(const [x0,x1] of [[-11.8,9.5],[11.5,29.5],[31.5,43.8]]) {
       plate.box(navy,(x0+x1)/2,3.75,-27.2,x1-x0,1.1,.3)
-      box(white,(x0+x1)/2,4.3,-27.2,x1-x0,.1,.4)
+      box(white,(x0+x1)/2,4.3,-27.2,x1-x0+.04,.1,.4)
     }
     plate.box(navy,16,.35,-37.8,55.6,7.7,.3)
     plate.box(navy,-11.8,.35,-32.5,.4,7.7,11)
@@ -491,7 +502,7 @@ export const harbour={
       box(trim,x,D+2.52,z,along?2.1:.36,.06,along?.36:2.1)
       box(0x4f5a60,x,D+.02,z,along?2:.34,.04,along?.34:2)
     }
-    sign(scene,'CHART ROOM',-2.98,5.6,-33,1.6,.36,'#1f2d36','#e3e8e0').rotation.y=Math.PI/2
+    sign(scene,'CHART ROOM',-2.95,5.6,-33,1.6,.36,'#1f2d36','#e3e8e0').rotation.y=Math.PI/2
     // Hatches, kingposts, deck cargo and the bow winch.
     for(const x of [6,20]) {
       plate.box(0x2f4a3d,x,3.85,-32.5,8,1.3,6)

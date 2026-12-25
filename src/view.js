@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { batch, group, glow, scenery, project } from './scenery.js'
+import { batch, burn, covered, group, glow, scenery } from './scenery.js'
+import { project } from './surfaces.js'
 import { level, target, ground, eye, objectives, clamp, sight, cabins, guns } from './mission.js'
 
 import { createEffects, createSplashes, flakeTexture, flashTexture, smokeTexture } from './effects.js'
@@ -227,7 +228,7 @@ async function build(state,rest,renderer,scene,fore,signal) {
     scene.add(puff)
     return puff
   })
-  const flare=glow(scene,exit.x,ground(exit.x,exit.z)+.3,exit.z,0x37efa8,2.4)
+  const flare=burn(scene,exit.x,exit.z,.3,0x37efa8,3.4)
   const fresh=new T.Color(0x3df0a4),stale=new T.Color(0x8fb3a6)
   const effects=createEffects(scene)
   const flash=new T.Sprite(new T.SpriteMaterial({toneMapped:false,map:flashTexture(),color:0xffc27a,blending:T.AdditiveBlending,depthWrite:false}))
@@ -268,9 +269,6 @@ async function build(state,rest,renderer,scene,fore,signal) {
   }
   resize()
   addEventListener('resize',resize,{signal})
-  const covered=(x,z)=>level.roofs?.some(([cx,cz,w,d])=>Math.abs(x-cx)<w/2 && Math.abs(z-cz)<d/2) ||
-    level.hangars.some(([hx,hz])=>Math.abs(hx-x)<8 && Math.abs(hz-z)<8) ||
-    cabins.some(c=>Math.abs(x-c.x)<c.w/2 && Math.abs(z-c.z)<c.d/2)
   const splash=rain && createSplashes(scene,covered)
   // The camera can be above the muzzle, so start slightly low and to the right.
   function impact(hit) {
@@ -326,7 +324,7 @@ async function build(state,rest,renderer,scene,fore,signal) {
       m.material.opacity=Math.min(1,f*9)*(1-f)**1.4*.95
       m.material.rotation=i*2.4+t*(i%2?.12:-.12)
     })
-    flare.scale.setScalar(2.2+.5*Math.sin(t*31)*Math.sin(t*17))
+    flare.scale.setScalar(.95+.2*Math.sin(t*31)*Math.sin(t*17))
     cameras.forEach(({body,lamp},i)=>{
       const c=s.cameras[i]
       body.position.set(c.x,3.6,c.z)
@@ -353,7 +351,7 @@ async function build(state,rest,renderer,scene,fore,signal) {
       }
       // Keep flakes outside the near plane and out of the covered rooms.
       const x=flakes[i],z=flakes[i+2]
-      if((x-p.x)**2+(z-p.z)**2<1 || (world.runway && (ground(x,z)<-2.9 || (x>=72 && x<80 && Math.abs(z-7)<1.7))) ||
+      if((x-p.x)**2+(z-p.z)**2<1 || (world.runway && x>=72 && x<80 && Math.abs(z-7)<1.7) ||
         covered(x,z)) {
         flakes[i+1]=eye(p)+17
       }

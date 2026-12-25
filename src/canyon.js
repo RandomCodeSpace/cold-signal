@@ -88,7 +88,7 @@ for(let z=-38;z<=south;z++) for(let x=-31;x<=east;x++) {
 // The lowest beds follow the exposed cell faces. Higher beds recede into
 // the terrain. Neighbouring faces share a profile at each half-metre corner.
 function sandstone(T,rock,rng) {
-  const positions=[],colors=[],corners=new Map()
+  const positions=[],colors=[],corners=new Map(),tips=[]
   function triangle(a,b,c) {
     for(const [x,y,z,light] of [a,b,c]) {
       positions.push(x,y,z)
@@ -101,8 +101,9 @@ function sandstone(T,rock,rng) {
       if(b[i-1]!==b[i]) triangle(b[i-1],b[i],a[i])
     }
   }
-  function profile(x,z) {
-    const key=x+z*columns
+  // `cliff` is true for a face of a tall cliff. A low wall at the same corner has its own profile.
+  function profile(x,z,cliff) {
+    const key=(x+z*columns)*2+cliff
     if(corners.has(key)) return corners.get(key)
     let dx=0,dz=0,floor=Infinity,limit=40,tall=0
     // Estimate the slope across several cells so the upper beds do not
@@ -115,10 +116,12 @@ function sandstone(T,rock,rng) {
         if(near) floor=Math.min(floor,at(x+i,z+j))
       } else {
         const peak=cells[(z+j+38)*columns+x+i+31]||40
-        if(near) limit=Math.min(limit,peak)
+        if(near && !cliff) limit=Math.min(limit,peak)
         if(peak===40) tall=Math.max(tall,near?.85:Math.abs(i)<2 && Math.abs(j)<2?.3:0)
       }
     }
+    // Behind a low wall there is no open cell, so the face starts at the lowest cell beside the corner.
+    if(floor===Infinity) floor=Math.min(...[-.5,.5].flatMap(i=>[at(x+i,z-.5),at(x+i,z+.5)]))
     const length=Math.hypot(dx,dz)||1
     dx/=length
     dz/=length
@@ -129,7 +132,8 @@ function sandstone(T,rock,rng) {
     // A low wall that starts beside a tall cliff tapers off below its cover height.
     const crown=low?Math.max(ground(x+dx*1.45,z+dz*1.45)-.55,ground(x+dx*2.1,z+dz*2.1)-.75,tall?limit*tall:-9):rim(x,z)+1.15+wave+rng()*.58
     const height=Math.max(0,crown-floor)
-    const step=clamp((height-2)/9,0,1)
+    // A low wall also needs some thickness.
+    const step=Math.max(clamp((height-2)/9,0,1),low?Math.min(.2,height*.12):0)
     const joint=rng()<.16,crack=joint?.25+rng()*.32:0
     const shade=(.93+rng()*.18+.13*wave)*(joint?.69:1)
     const ledge=.32+.055*Math.sin(x*.23-z*.16)+rng()*.012
@@ -158,15 +162,20 @@ function sandstone(T,rock,rng) {
     point(height,1.93+.35*wave+rng()*.36,1.29)
     // Close the back of a low wall down to the sand. The player can see it from both sides.
     point(low?-.9:height*.76,3.75,.88)
+    if(low && height>0 && height<2.4) tips.push([x+dx*.3,floor,z+dz*.3,height])
     corners.set(key,row)
     return row
   }
-  for(const [x,z] of edges) {
+  // A tall cliff also has a face behind a low wall.
+  const wall=(x,z)=>x>=-31 && x<=east && z>=-38 && z<=south?cells[(z+38)*columns+x+31]:40
+  for(let z=-38;z<=south;z++) for(let x=-31;x<=east;x++) {
+    const own=wall(x,z)
+    if(!own) continue
     for(const [dx,dz] of [[1,0],[0,1],[-1,0],[0,-1]]) {
-      if(!open(x+dx,z+dz)) continue
+      const next=wall(x+dx,z+dz)
+      if(next && (own<40 || next===40)) continue
       const u=x+dx*.5,v=z+dz*.5
-      const a=profile(u-dz*.5,v+dx*.5),b=profile(u+dz*.5,v-dx*.5)
-      join(a,b)
+      join(profile(u-dz*.5,v+dx*.5,own===40),profile(u+dz*.5,v-dx*.5,own===40))
     }
   }
 
@@ -206,6 +215,9 @@ function sandstone(T,rock,rng) {
   geo.setAttribute('position',new T.Float32BufferAttribute(positions,3))
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   rock.shape(weld(geo),null,0,0,0,1,1,1)
+  // Boulders cover the thin ends of the low walls.
+  const boulder=weld(new T.IcosahedronGeometry(1,1)),tone=new T.Color(.86,.84,.82)
+  tips.forEach(([x,y,z,h],i)=>rock.shape(boulder,tone,x,y+h*.3,z,.62,.3+h*.36,.58,new T.Quaternion().setFromAxisAngle(new T.Vector3(.2,1,.1).normalize(),i*2.3)))
 }
 
 // Rebuild a model as loose triangles [x,y,z, normal, colour]. A hole is [curl,[z,y] corners] and goes
@@ -767,8 +779,10 @@ function build({scene,T,shaft,b,stone:rock,metal,glass,cement,field,glow,group,m
   paint.box(0x8f3a22,18.86,.44,21.9,.3,.3,.7)
   beam(0xb7bdb8,18.9,.84,20.3,18.9,.5,20.3,.04)
   b.shape(drum,0xb5321c,18.86,.6,20.3,.09,.03,.09,turn(0,0,Math.PI/2))
-  for(const z of [22.25,22.55]) beam(steel,18.72,.62,z,18.98,2.32,z,.018)
-  for(let i=0;i<5;i++) beam(steel,18.74+i*.045,.78+i*.32,22.25,18.74+i*.045,.78+i*.32,22.55,.014)
+  // The rails follow the side of the tank to the top.
+  const rail=[[18.62,.62],...[0,.35,.7,1.05,1.4].map(a=>[19.57-.94*Math.cos(a),1.64+.94*Math.sin(a)])]
+  for(const z of [22.25,22.55]) for(let i=1;i<rail.length;i++) beam(steel,...rail[i-1],z,...rail[i],z,.018)
+  for(const [x,y] of [[18.62,.72],[18.62,1.02],[18.62,1.32],...rail.slice(1)]) beam(steel,x,y,22.25,x,y,22.55,.014)
   paint.box(steel,18.67,1.64,21,.08,.66,1.58)
   sign(scene,'FUEL',18.62,1.64,21,1.5,.6,'#b5321c').rotation.y=-Math.PI/2
   for(const [x,z,c,r] of [[21.6,24.78,rust,.3],[22.4,24.98,0x4f6a78,.3],[21.9,25.5,rust,.3],[-3,28,0x3b3f41,.36]]) {
@@ -895,7 +909,7 @@ function build({scene,T,shaft,b,stone:rock,metal,glass,cement,field,glow,group,m
   for(let z=-31;z<-12;z+=.8) wood.box(0xbc9c7a,2,.04,z,1.5,.07,.2)
   for(const z of [-21,-18.6]) {
     oxide.box(0xceb198,2,.85,z,1.3,.8,2)
-    box(steel,2,.4,z,1.1,.14,1.7)
+    box(steel,2,.4,z,1.04,.14,1.7)
     for(const side of [-1,1]) for(const end of [-1,1]) b.shape(drum,black,2+side*.5,.22,z+end*.6,.22,.1,.22,turn(0,0,Math.PI/2))
     for(let i=0;i<4;i++) b.stone(ore,2+Math.sin(i*4+z)*.3,1.28,z-.6+i*.4,.4,.24,.36,turn(i))
   }

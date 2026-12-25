@@ -628,8 +628,15 @@ export const village={
     }
 
     // Square: fountain, cafe and two plane trees.
-    masonry.shape(new T.CylinderGeometry(2,2.1,.8,8),0xbfb5a3,2,.4,34,1,1,1)
-    b.shape(new T.CylinderGeometry(1.8,1.8,.05,8),0x6fa7b8,2,.72,34,1,1,1)
+    masonry.shape(flat(new T.CylinderGeometry(2,2.1,.8,8)),0xbfb5a3,2,.4,34,1,1,1)
+    // A raised rim holds the water.
+    const rim=[[2.05,.76],[2.05,.97],[1.78,.97],[1.78,.76]].map(([r,y])=>new T.Vector2(r,y))
+    masonry.shape(flat(new T.LatheGeometry(rim,8)),0xcfc5b2,2,0,34,1,1,1)
+    const still=waterMap.clone()
+    still.repeat.set(1.2,1.2)
+    const pool=surface(still,false,{projected:true,stain:[.2,.1,.2,0],polish:[.06,.85,0]})
+    pool.color.set(0x9fcbd6)
+    mesh(scene,new T.CircleGeometry(1.8,8).rotateX(-Math.PI/2),pool,2,.85,34)
     masonry.shape(drum,0xbfb5a3,2,1.3,34,.5,1.8,.5)
     masonry.shape(drum,0xbfb5a3,2,2.25,34,1.2,.15,1.2)
     // The jet rises in a thin column, breaks at the top and falls in threads from the bowl to the basin.
@@ -931,10 +938,17 @@ export const village={
       bell.setAttribute('color',new T.BufferAttribute(fields,3))
       return bell
     }
+    const border=[] // Measured from the middle of the village.
+    for(let t=-1;t<=1;t+=.1) for(const u of [-1,1]) border.push([t*39.5,u*54],[u*39.5,t*54])
     for(let k=0;k<26;k++) {
-      const a=k/26*Math.PI*2, r=120+rng()*40
-      hills.shape(hill(k),null,8+Math.cos(a)*r,-1,16+Math.sin(a)*r,40+rng()*20,12+rng()*17,42+rng()*12,turn(0,1,0,Math.PI-a))
+      const a=k/26*Math.PI*2,c=Math.cos(a),s=Math.sin(a),far=120+rng()*40,wide=40+rng()*20,high=12+rng()*17,deep=42+rng()*12
+      // Move a hill away until its foot is outside the play area.
+      const covers=r=>border.some(([x,z])=>Math.hypot((x*c+z*s-r)/wide,(z*c-x*s)/deep)<1.26)
+      let r=far
+      while(covers(r)) r+=3
+      hills.shape(hill(k),null,8+c*r,-1,16+s*r,wide,high,deep,turn(0,1,0,Math.PI-a))
     }
+    const slopes=hills.finish(),plumb=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0))
     const cypresses=new T.InstancedMesh(grove.Cypress.geometry,new T.MeshLambertMaterial({map:sprays,color:0x7d8a5c,alphaTest:.4,vertexColors:true}),70)
     const soft=texture(64,(ctx,n)=>{
       const fade=ctx.createRadialGradient(n/2,n/2,0,n/2,n/2,n/2)
@@ -949,7 +963,8 @@ export const village={
       const side=k%4, u=rng()
       const x=side===0?-34-rng()*30:side===1?51+rng()*30:-31+u*79
       const z=side===2?-41-rng()*30:side===3?73+rng()*30:-38+u*108
-      const y=ground(Math.max(-31,Math.min(48,x)),Math.max(-38,Math.min(70,z)))
+      plumb.ray.origin.set(x,60,z)
+      const [slope]=plumb.intersectObject(slopes),y=Math.max(ground(Math.max(-31,Math.min(48,x)),Math.max(-38,Math.min(70,z))),slope?slope.point.y:-1)
       const spread=1.1+rng()*.4
       pose.position.set(x,y,z)
       pose.rotation.y=rng()*2*Math.PI
@@ -957,10 +972,9 @@ export const village={
       pose.updateMatrix()
       cypresses.setMatrixAt(k,pose.matrix)
       shadows.setMatrixAt(k,pose.matrix)
-      hills.beam(0x4d4034,x,y-.05,z,x,y+.65,z,.17)
+      b.beam(0x4d4034,x,y-.4,z,x,y+1.7,z,.17) // The trunk ends inside the crown.
     }
     scene.add(cypresses,shadows)
-    hills.finish()
 
     // The helicopter arrives after Aurel is free and settles on the landing zone.
     const heli=group(scene)
@@ -993,6 +1007,7 @@ export const village={
 
     return (s,t)=>{
       waterMap.offset.y=-t*.25
+      still.offset.set(Math.sin(t*.4)*.06,t*.05)
       threads.offset.y=t*.9
       sheet.offset.y=t*.9
       fall.material.opacity=.85+Math.sin(t*7)*.05

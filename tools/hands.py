@@ -33,13 +33,13 @@ NAILS = dict(thumb=(-.62, -.33, .71), index=(.05, .1, 1), middle=(.1, .1, 1), ri
 # Grips. Fingers have spread, knuckle, middle joint and end joint in degrees. The thumb has across, down, twist and
 # two joints. `at` is the wrist, `along` points to the knuckles and `back` out of the back of the hand.
 GRIPS = dict(
-    Support=dict(side=-1, t=478, thumb=(14, 23, -6, -1, -9), index=(20, 3, 5, 48), middle=(5, 10, 39, 29),
-                 ring=(-9, 25, 20, 29), little=(-14, 21, 29, 12), cup=20, wrist=(-27, 10), reach=300,
-                 at=(-87.1, -25.2, -37.7), along=(0.73, 0.674, -0.116), back=(-0.338, 0.208, -0.918)),
-    Right=dict(side=1, t=416, thumb=(29, 54, -15, -10, -15), index=(20, 10, 15, 20), middle=(9, 19, 35, 59),
-               ring=(0, 17, 33, 45), little=(-16, 10, 22, 41), cup=3, wrist=(-26, 30), reach=290,
-               at=(6.5, -123.8, -104), along=(.297, .951, .082), back=(.926, -.308, .217)),
-    Left=dict(side=-1, t=416, thumb=(17, -15, 8, -3, -15), index=(17, 4, 34, 14), middle=(7, 9, 41, 22),
+    Support=dict(side=-1, t=478, thumb=(22, 32, -6, -14, -24), index=(22, 4, 8, 49), middle=(6, 13, 41, 32),
+                 ring=(-8, 28, 22, 30), little=(-5, 24, 36, 16), cup=22, wrist=(-31, 13), reach=300,
+                 at=(-85.7, -25.2, -36.8), along=(0.73, 0.674, -0.116), back=(-0.338, 0.208, -0.918)),
+    Right=dict(side=1, t=416, thumb=(38, 55, -18, -12, -24), index=(8, 6, 22, 24), middle=(10, 17, 33, 56),
+               ring=(4, 14, 30, 38), little=(-10, 7, 15, 30), cup=9, wrist=(-26, 30), reach=290,
+               at=(4.8, -128.5, -75.5), along=(.314, .945, -.084), back=(.921, -.282, .267)),
+    Left=dict(side=-1, t=416, thumb=(15, -22, 8, -4, -11), index=(17, 4, 34, 14), middle=(7, 9, 41, 22),
               ring=(-1, 5, 36, 18), little=(-16, 10, 38, 7), cup=-5, wrist=(-12, 30), reach=290,
               at=(-84.0, -78.7, -95.8), along=(0.453, 0.866, -0.212), back=(-0.882, 0.399, -0.251)))
 
@@ -287,7 +287,11 @@ class Prism:
         return P, rings
 
 
-FORE = [Prism([(-27.4, -12), (-27.4, 18), (-19, 31), (19, 31), (27.4, 18), (27.4, -12), (16, -29.4), (-16, -29.4)], (0, 2, 1), -38, 174)]
+# Both rifles are 54 mm wide. The sides of the SR4 extend farther down when the undersides line up.
+FORE = [Prism([(-27.1, -16.6), (-27.1, 18), (-19, 31), (19, 31), (27.1, 18), (27.1, -16.6), (16, -29.1), (-16, -29.1)], (0, 2, 1), -38, 174)]
+# The tops of the M12 ribs in the same hand coordinates. The hand moves with the pump.
+PUMP = Prism([(-15, 39), (-30, 35), (-37, 24), (-38, -2), (-30, -20), (-16, -29),
+              (16, -29), (30, -20), (38, -2), (37, 24), (30, 35), (15, 39)], (0, 2, 1), -21, 151)
 PISTOL = [Prism([(-37, -23), (37, -30), (15, -132), (-43, -132), (-50, -107), (-36, -62)], (1, 2, 0), -20.6, 20.6),
           Prism([(-87, -25), (-66, -12), (162, -12), (162, -27), (54, -38), (36, -46), (-44, -46), (-86, -32)], (1, 2, 0), -23, 23),
           Prism([(-64, -12), (170, -12), (170, 24), (-64, 24)], (1, 2, 0), -17, 17)]
@@ -296,7 +300,7 @@ PISTOL = [Prism([(-37, -23), (37, -30), (15, -132), (-43, -132), (-50, -107), (-
 class Bones:
     """A hand as round bones, so that the other hand can lie on it."""
     def __init__(self, grip):
-        size = dict(thumb=(15, 12.5, 12, 11), index=(12, 11.5, 11, 10.5), middle=(12, 11.5, 11, 10.5),
+        size = dict(thumb=(15, 10.5, 10, 9.5), index=(12, 11.5, 11, 10.5), middle=(12, 11.5, 11, 10.5),
                     ring=(12, 11, 10.5, 10), little=(11, 10.5, 9.8, 9.2))
         J = skeleton(grip)
         self.parts = [(J[f][i], J[f][i+1], size[f][i]+1.5, size[f][i+1]+1.5) for f in size for i in range(3)]
@@ -398,13 +402,15 @@ class Paint:
 
     def seam(self, d, along, thread, on=1., rows=(-2.7, 2.7), deep=1.):
         """A sewn seam where `d` is zero: a groove between two soft rolls, with a row of stitches on each."""
-        self.h = self.h+on*deep*(.32*bump(np.abs(d)-2.8, 2.)-1.35*bump(d, .95))
+        self.h = self.h+on*deep*(.25*bump(np.abs(d)-2.8, 2.)-1.1*bump(d, .95))
         self.tint = self.tint*(1-.5*on*bump(d, 1.1))[:, None]
         for row in rows:
-            dash = step(-.45, -.05, np.cos(along*2*pi/3.7))
-            line = on*bump(d-row, .62)
-            self.h = self.h-.35*on*bump(d-row, 1.3)+.62*line*dash
-            self.tint = mingle(self.tint, thread, np.clip(line*dash*1.25, 0, .9))
+            # Most of the thread sits in the groove. A few loops catch the light.
+            lift = step(.35, .95, np.sin(along*.38+row+np.sin(along*.21)))
+            dash = step(-.1, .35, np.cos(along*2*pi/3.7))
+            stitch = on*bump(d-row, .46)*dash
+            self.h += (.25+.14*lift)*stitch-.19*on*bump(d-row, 1.1)
+            self.tint = mingle(self.tint, thread, stitch*(.48+.4*lift))
 
 
 def tailor(R, share, up, look, protect=True):
@@ -430,14 +436,14 @@ def tailor(R, share, up, look, protect=True):
     crease = bump(noise(R+cloudy(R, 12, 2)[:, None]*3, 11, 21), .09)*step(0, .6, noise(R, 15, 23))
     pore = 1-np.clip(grain/.42, 0, 1)
     # Handling polishes the ends of the thumb and fingers. Dirt stays in the palm.
-    rubbed = sum(own[f]*step(-34, -6, fingers[f][0]-fingers[f][2]) for f in LIMBS[1:])*step(-.5, .4, noise(R, 10, 45))
+    rubbed = sum(own[f]*step(-54, -8, fingers[f][0]-fingers[f][2]) for f in LIMBS[1:])*step(-.5, .4, noise(R, 10, 45))
     dirt = step(0, .7, cloudy(R, 27, 46))*(1-rubbed)
     knit = np.sin(x*2*pi/2.1)*np.sin((y+.35*np.sin(x*3))*2*pi/2.3)
-    p.lay(np.ones(len(R)), tones['cloth']*(1+.10*worn+.10*knit)[:, None], .97)
-    p.h += (1-skin)*(.10*knit+.25*cloudy(R, 15, 31))
-    p.lay(skin, tones['leather']*((1+.36*worn)*(1-.40*pore)*(1-.32*crease)*(1+.08*fine)*(1+.45*rubbed)*(1-.28*dirt))[:, None], .45, .55)
-    p.h += skin*(.42*np.minimum(grain, .42)+.03*fine+.7*cloudy(R, 13, 41)-.55*crease)
-    p.rough += skin*(.14*worn+.22*pore+.15*crease+.16*dirt-.10*rubbed)
+    p.lay(np.ones(len(R)), tones['cloth']*(1+.16*worn+.18*knit+.09*fine)[:, None], .97)
+    p.h += (1-skin)*(.13*knit+.25*cloudy(R, 15, 31))
+    p.lay(skin, tones['leather']*((1+.36*worn)*(1-.32*pore)*(1-.32*crease)*(1+.08*fine)*(1+.34*rubbed)*(1-.28*dirt))[:, None], .52, .55)
+    p.h += skin*(.34*np.minimum(grain, .42)+.03*fine+.5*cloudy(R, 13, 41)-.46*crease)
+    p.rough += skin*(.17*pore+.13*crease+.1*dirt-.11*worn-.15*rubbed)
 
     # Reinforced suede on the thumb web and the heel of the thumb.
     web = to_path(R, [(-66, 84, -14), (-53, 75, -12), (-46, 78, -4), (-41, 96, 2)])-15
@@ -494,10 +500,11 @@ def tailor(R, share, up, look, protect=True):
     turn = np.arctan2(x, z*1.2)*30
     cuff = step(-1, -4, y)
     strap = np.abs(y+22)-11.5
-    rows = np.cos(turn*2*pi/3.4)*step(-1, 1, strap)
-    p.lay(cuff*(1-step(-.5, .5, leather+2)), tones['knit']*(1+.16*rows+.1*worn)[:, None], .95, 0)
-    p.h += cuff*(1.2+.38*rows+.5*cloudy(R, 12, 61))
-    p.lay(step(.4, -.4, strap), tones['strap']*(1+.2*np.sin(turn*2*pi/2.2)*np.sin(y*2*pi/2.2)+.15*worn)[:, None], .72)
+    rows = np.cos((turn+.6*worn)*2*pi/3.4)*step(-1, 1, strap)
+    p.lay(cuff*(1-step(-.5, .5, leather+2)), tones['knit']*(1+.1*rows+.1*worn)[:, None], .95, 0)
+    p.h += cuff*(1.2+.21*rows+.5*cloudy(R, 12, 61))
+    p.tint *= (1-.52*step(-33, -46, y))[:, None]
+    p.lay(step(.4, -.4, strap), tones['strap']*(1+.2*np.sin(turn*2*pi/2.2)*np.sin(y*2*pi/2.2)+.15*worn)[:, None], .82)
     p.h += step(.3, -.9, strap)*1.9-.7*bump(strap-1, 1)+step(-1, -2, strap)*.12*np.sin(turn*2*pi/2.2)*np.sin(y*2*pi/2.2)
     p.seam(strap+2.6, turn, tones['thread'], rows=(0,), deep=0)
     middle = turn+52
@@ -515,7 +522,8 @@ def dust(p, P, Q, scale, look):
     N = normals(P, Q)
     high = ((P-diffuse(P, Q, 14))*N).sum(1)
     p.tint = p.tint*np.clip(1+high*scale, .55, 1.28)[:, None]
-    p.tint = mingle(p.tint, tone(look['dust']), np.clip(high*scale*.5-.04, 0, .16)+.03+.04*np.maximum(0, cloudy(P, 34, 71)))
+    wear = np.clip(high*scale*.32-.035, 0, .1)+.012+.035*np.maximum(0, cloudy(P, 34, 71))
+    p.tint = mingle(p.tint, tone(look['dust']), wear)
     p.rough = np.clip(p.rough-high*scale*.12, .3, 1)
     return p
 
@@ -534,10 +542,44 @@ def hand(grip):
     return R, share, P, Q if grip['side'] > 0 else Q[:, ::-1]
 
 
-def shadow(name, shift=(0, 0, 0)):
+def pump_grip(P):
+    """Open the thumb and turn the fingers up around the wider pump. The cuff keeps its width."""
+    x, y, z = P.T
+    thumb = step(-90, -45, x)*step(7, -23, x)
+    spread = 10.4*step(-53, 23, x)-13*thumb*step(-46, -1, z)
+    lift = 8*(step(8, 27, x)+thumb*step(-17, 0, z))
+    # Press the pad against the ribs and let the tip bend down beyond the last joint.
+    pad = step(42, 74, y)*step(-15, 1, z)*step(0, -27, x)
+    bend = step(68, 102, y)
+    spread += pad*4.5*(1-bend)
+    lift += pad*(2-7*bend)
+    hand = step(-23, 17, y)
+    return np.stack([x+spread*hand, y, z+lift*hand], 1)
+
+
+def contact(P, T, solid):
+    """Keep the glove clear of the fore-end after simplification. Long edges can cut across a corner."""
+    P = solid.push(P, np.zeros_like(P), .3)
+    a, b = T.ravel(), np.roll(T, 1, 1).ravel()
+    for t in np.arange(1, 16)/16:
+        mid = P[a]*(1-t)+P[b]*t
+        lift = solid.push(mid, np.zeros_like(mid), .3)-mid
+        hit = np.linalg.norm(lift, axis=1) > 0
+        ends = np.r_[a[hit], b[hit]]
+        count = np.maximum(1, np.bincount(ends, minlength=len(P)))
+        P += gather(ends, np.tile(lift[hit], (2, 1)), len(P))/count[:, None]
+    return P
+
+
+def shadow(name, gun=None):
     """A plain hand at its place on a weapon, as a part that shades the weapon in bake()."""
     _, _, P, Q = hand(GRIPS[name])
-    P = P+normals(P, Q)*2.4+shift+(0, GRIPS[name]['t'], 0)
+    P = P+normals(P, Q)*2.4
+    if name == 'Support':
+        if gun == 'M12':
+            P = pump_grip(P)
+        P = P+HOLD[gun]
+    P = P+(0, GRIPS[name]['t'], 0)
     return [[V(p)*.001 for p in P.tolist()], Q.tolist()]
 
 
@@ -569,7 +611,7 @@ def sleeve(grip):
     d = unit(J[1]-J[0])
     v = unit(np.array(grip['back'])-d*(d@np.array(grip['back'])))
     u = np.cross(d, v)
-    around, rows, long, spare = 144, 132, grip['reach'], 1.3
+    around, rows, long, spare = 144, 132, grip['reach'], 1.15
     # The first rows go back into the sleeve, so that the hem has a thickness.
     t, e = (a.ravel() for a in np.meshgrid(np.linspace(0, 1, rows), np.arange(around)*2*pi/around, indexing='ij'))
     wide, deep = 37+23*t**.8, 31+24*t**.8
@@ -585,8 +627,21 @@ def sleeve(grip):
     hem = step(27, 20, t*long)
     room = 2+12*step(0, 60, t*long)*(1-hem)
     seed = np.c_[np.cos(e)*40, np.sin(e)*40, (t*long+22*np.cos(e+grip['t']))*1.6]
-    start = body+out*(2.2+1.6*(1-hem)*(1+noise(seed, 21, grip['side']+5)))[:, None]
-    P = drape(start, body, out, flat, Q, 1.6, room, rounds=260, stiff=1.6)
+    # The cloth pulls diagonally across the arm and gathers more on one side.
+    bias = t*long+25*np.sin(e+.8)+7*np.sin(2*e+11*t)
+    folds = noise(np.c_[22*np.cos(e), 22*np.sin(e), 1.8*bias], 28, grip['side']+5)
+    start = body+out*(2.2+(1-hem)*(3+.7*np.sin(e+.8))*(1+folds))[:, None]
+    P = drape(start, body, out, flat, Q, 1.6, room, rounds=260, stiff=1.6, slack=1+.1*(1-hem)*folds)
+    # The padding holds the broad folds but softens short ripples above the hem.
+    P = mingle(P, .7*start+.3*diffuse(P, Q, 8), step(20, 36, t*long))
+    # Each diagonal crease tapers around the arm and pushes a soft roll towards the elbow.
+    gathered = step(25, 34, t*long)*step(125, 113, t*long)
+    for at, angle, tilt, span, height in ((40, -1.65, 15, 1.85, 4.), (58, -2.1, -12, 1.25, 5.4),
+                                         (63, -.1, -20, 1.6, 4.6), (97, -1.5, 18, 2.1, 5.)):
+        fade = step(np.cos(span), 1, np.cos(e-angle))
+        x = (t*long-at-tilt*np.sin(e-angle))/height
+        roll = bump(x-1, 1.45)-.44*bump(x+.7, .72)
+        P += out*(gathered*fade*height*roll)[:, None]
     # The sewn hem stays round and flat.
     P = mingle(P, body+out*(2.6+.8*noise(seed, 30, 9))[:, None], hem*.8)
     P = mingle(P, diffuse(P, Q, 2), np.full(len(P), .8))
@@ -605,7 +660,7 @@ def sleeve(grip):
 
 def weave(F, P, look):
     """Ripstop cloth with a sewn hem. `F` are cloth coordinates: round the arm, along the cloth and along the arm."""
-    p, tones, (a, b, _) = Paint(len(F)), {key: tone(color) for key, color in look.items()}, F.T
+    p, tones, (a, b, length) = Paint(len(F)), {key: tone(color) for key, color in look.items()}, F.T
     grid = np.maximum(bump((a+2.6) % 5.2-2.6, .5), bump((b+2.6) % 5.2-2.6, .5))
     twill = np.sin((a+b)*2*pi/1.9)
     fade = cloudy(P, 40, 91)
@@ -613,17 +668,18 @@ def weave(F, P, look):
     p.h += .17*grid+.05*twill+.25*cloudy(P, 11, 92)
     p.rough -= .06*grid
     for at in (4.5, 20.):
-        p.seam(b-at*1.3, a, tones['thread'], 1., rows=(0,), deep=.35)
-    p.h -= 1.3*bump(b-26.5, 1.4)
-    p.tint *= np.where(b < -.5, .35, 1)[:, None]
+        p.seam(length-at, a, tones['thread'], 1., rows=(0,), deep=.35)
+    p.h -= 1.1*bump(length-20.4, 1.2)
+    p.tint *= (.22+.78*step(-2, 3, length))[:, None]
     return p
 
 
 # ---- From the detailed surface to the light mesh
-LOOK = dict(leather='40372e', patch='292728', cloth='2b2f35', rubber='121416', thread='7a7367', knit='1f2226', strap='191b1e',
-            mark='e0561f', dust='9a9184', shell='44515d')
+LOOK = dict(leather='3e352e', patch='242527', cloth='2b2f35', rubber='121416', thread='555451', knit='1f2226', strap='191b1e',
+            mark='e0561f', dust='797975', shell='44515d')
 # The shapes that each hand holds, and where the game shows it, relative to its place in the model.
-SUPPORT = (0, 0, 0), (0, 70, 3.6), (-11, 0, -53), (-11, -105, -53)
+HOLD = dict(K9=(0, 0, 0), SR4=(0, 90, 3.6), M12=(0, 27, -50))
+SUPPORT = (*HOLD.values(), (0, -78, -50))
 HELD = dict(Support=(FORE, SUPPORT), Right=(PISTOL, ((0, 0, 0),)), Left=(PISTOL, ((0, 0, 0),)))
 ATLAS, APART, BUDGET = 1024, 2000., dict(Support=4900, Right=2950, Left=2950)
 
@@ -779,11 +835,8 @@ def glowing(name):
     return material
 
 
-def bake(low, high, kind, size, samples=1):
-    """Bake one map from the detailed surface. Returns the pixels and which of them have a value."""
-    image = bpy.data.images.new(kind, size, size, alpha=True, float_buffer=True)
-    image.generated_color = (0, 0, 0, 0)
-    image.colorspace_settings.name = 'Non-Color'
+def bake(low, high, kind, image, samples=1):
+    """Write this hand's islands into the common map. The other hands keep their pixels."""
     material = low.data.materials[0]
     node = material.node_tree.nodes.get('target') or material.node_tree.nodes.new('ShaderNodeTexImage')
     node.name, node.image = 'target', image
@@ -795,9 +848,13 @@ def bake(low, high, kind, size, samples=1):
     bpy.context.view_layer.objects.active = low
     bpy.ops.object.bake(type=kind, use_selected_to_active=True, cage_extrusion=1.6, max_ray_distance=4, margin=0,
                         use_clear=False, normal_space='TANGENT')
-    pixels = np.zeros(size*size*4, 'f')
+
+
+def read_pixels(image):
+    pixels = np.zeros(ATLAS*ATLAS*4, 'f')
     image.pixels.foreach_get(pixels)
-    return pixels.reshape(size, size, 4)
+    bpy.data.images.remove(image)
+    return pixels.reshape(ATLAS, ATLAS, 4)
 
 
 def spread(pixels, mask):
@@ -852,13 +909,17 @@ def gloves(maps):
 
 def assemble():
     """Build all hands, far from each other, in millimetres. Returns the light and the detailed parts and the UV data."""
-    low, high, seams, scale, owner, points, dots = [], [], set(), [], [], 0, 0
+    low, detailed, seams, scale, owner, points = [], [], set(), [], [], 0
+    join = lambda rows: [np.concatenate(a) for a in zip(*rows)]
     for k, (name, grip) in enumerate(GRIPS.items()):
+        high, dots = [], 0
         parts = surfaces(name)
         area = {part: len(Q)*(1 if part == 'glove' else .42) for part, (_, Q) in parts.items()}
         for part, (C, Q) in parts.items():
             P, F, paint = finish_surface(name, part, C, Q)
             p, t = lighten(P[:len(C)], Q, round(BUDGET[name]*area[part]/sum(area.values())))
+            if name == 'Support' and part == 'glove':
+                p = contact(p, t, FORE[0])
             C = np.c_[P[:len(C)], C[:, 3:]]
             seams |= {(a+points, b+points) for a, b in cuts(t, *islands(part, C, Q, p, t))}
             low.append((p+(k*APART, 0, 0), t+points))
@@ -868,8 +929,9 @@ def assemble():
             scale.append(np.full(len(t), (.8 if name == 'Support' else 1)*(1 if part == 'glove' else .66)))
             owner.append(np.full(len(t), k))
             points, dots = points+len(p), dots+len(P)
-    join = lambda rows: [np.concatenate(a) for a in zip(*rows)]
-    return join(low), join(high), seams, np.concatenate(scale), np.concatenate(owner)
+        P, F, tint, rough = join(high)
+        detailed.append((P.astype('f'), F.astype('i'), tint.astype('f'), rough.astype('f')))
+    return join(low), detailed, seams, np.concatenate(scale), np.concatenate(owner)
 
 
 def neighbours():
@@ -885,18 +947,38 @@ def neighbours():
         mesh_object('other', P+(k*APART, 0, 0), Q)
 
 
-def atlas(light, dense):
-    """Bake the three maps of the game: colour, normal and gloss."""
-    light.data.materials.append(bpy.data.materials.new('low'))
-    light.data.materials[0].use_nodes = True
+def atlas(light, detailed, p, T, owner):
+    """Pack all hands together but give Cycles only one detailed hand at a time."""
+    uv = np.zeros((len(T), 3, 2), 'f')
+    light.data.uv_layers[0].data.foreach_get('uv', uv.ravel())
+    light.hide_render = True
+    target = bpy.data.materials.new('low')
+    target.use_nodes = True
     world = bpy.context.scene.world = bpy.data.worlds.new('world')
     world.light_settings.distance = 55
-    dense.data.materials.append(glowing('tint'))
-    color = bake(light, dense, 'EMIT', ATLAS)
-    shade = bake(light, dense, 'AO', ATLAS, 48)[..., :1]
-    normal = bake(light, dense, 'NORMAL', ATLAS)[..., :3]
-    dense.data.materials[0] = glowing('rough')
-    gloss = bake(light, dense, 'EMIT', ATLAS)[..., :1]
+    maps = [bpy.data.images.new(name, ATLAS, ATLAS, alpha=True, float_buffer=True) for name in ('tint', 'shade', 'normal', 'gloss')]
+    for image in maps:
+        image.generated_color = (0, 0, 0, 0)
+        image.colorspace_settings.name = 'Non-Color'
+    for k, (P, F, tint, rough) in enumerate(detailed):
+        low = mesh_object('target', p, T[owner == k])
+        low.data.uv_layers.new(name='UVMap').data.foreach_set('uv', uv[owner == k].ravel())
+        low.data.materials.append(target)
+        dense = mesh_object('dense', P, F)
+        for name, values in (('tint', tint), ('rough', rough)):
+            dense.data.attributes.new(name, 'FLOAT_COLOR', 'POINT').data.foreach_set('color', values.ravel())
+        dense.data.materials.append(glowing('tint'))
+        bake(low, dense, 'EMIT', maps[0])
+        bake(low, dense, 'AO', maps[1], 48)
+        bake(low, dense, 'NORMAL', maps[2])
+        dense.data.materials[0] = glowing('rough')
+        bake(low, dense, 'EMIT', maps[3])
+        for obj in (low, dense):
+            mesh = obj.data
+            bpy.data.objects.remove(obj)
+            bpy.data.meshes.remove(mesh)
+    color, shade, normal, gloss = map(read_pixels, maps)
+    shade, normal, gloss = shade[..., :1], normal[..., :3], gloss[..., :1]
     mask = color[..., 3] > .5
     print(f"  {mask.mean():.0%} of the atlas is used")
     # Occlusion darkens the colour, but some light always comes through cloth and leather.
@@ -919,7 +1001,14 @@ def emit(light, T, owner, maps):
     material = gloves(maps)
     for k, (name, grip) in enumerate(GRIPS.items()):
         used, index = np.unique(T[owner == k], return_inverse=True)
-        obj = mesh_object(name, (p[used]-(k*APART, 0, 0)+(0, grip['t'], 0))*.001, index.reshape(-1, 3))
+        local, at = p[used]-(k*APART, 0, 0), (0, grip['t'], 0)
+        obj = mesh_object(name, (local+at)*.001, index.reshape(-1, 3))
+        if name == 'Support':
+            # Both poses use the same triangles and atlas.
+            wide = contact(pump_grip(local), index.reshape(-1, 3), PUMP)
+            obj.shape_key_add(name='Basis')
+            key = obj.shape_key_add(name='M12')
+            key.data.foreach_set('co', ((wide+at)*.001).astype('f').ravel())
         obj.data.normals_split_custom_set_from_vertices(n[used].tolist())
         obj.data.uv_layers.new(name='UVMap').data.foreach_set('uv', uv[owner == k].ravel())
         obj.data.materials.append(material)
@@ -927,13 +1016,11 @@ def emit(light, T, owner, maps):
 
 
 def main():
-    (p, T), (P, F, *paints), seams, scale, owner = assemble()
+    (p, T), detailed, seams, scale, owner = assemble()
     neighbours()
-    light, dense = mesh_object('light', p, T), mesh_object('dense', P, F)
-    for name, values in zip(('tint', 'rough'), paints):
-        dense.data.attributes.new(name, 'FLOAT_COLOR', 'POINT').data.foreach_set('color', values.astype('f').ravel())
+    light = mesh_object('light', p, T)
     unwrap(light, seams, scale)
-    emit(light, T, owner, atlas(light, dense))
+    emit(light, T, owner, atlas(light, detailed, p, T, owner))
     export('hands')
 
 

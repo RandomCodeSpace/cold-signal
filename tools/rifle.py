@@ -233,5 +233,5 @@ for d in (Z, -X, X):
 scuff(46, 7, {0: "8d999f", 1: "66727c"})
 trim()
 # The hand is in another file. It only shades the fore-end here.
-bake("Kestrel 04", take(), [shadow('Support', (0, 70, 3.6))], limit=20300)
+bake("Kestrel 04", take(), [shadow('Support', 'SR4')], limit=20300)
 export("rifle")

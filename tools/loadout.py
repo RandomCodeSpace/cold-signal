@@ -37,7 +37,7 @@ def pistol_grip(t):
 
 
 # The hands are in another file. They only shade the weapons here.
-support, pistol_hands = shadow('Support'), [shadow('Right'), shadow('Left')]
+support, pistol_hands = shadow('Support', 'K9'), [shadow('Right'), shadow('Left')]
 
 # ---- V9. A suppressed pistol with a polymer frame and a milled steel slide.
 pistol_grip(416)
@@ -332,5 +332,5 @@ block((-18.6, 434, -30), (3, 106, 9), steel, .7, .8)
 trim(((0, 0, 0), (0, -105, 0)))
 pump = take()
 bake("M12", m12, [pump], 7400)
-bake("Pump", pump, [m12, shadow('Support', (-11, 0, -53))], 1500)
+bake("Pump", pump, [m12, shadow('Support', 'M12')], 1500)
 export("loadout")

@@ -183,13 +183,15 @@ async function build(state,rest,renderer,scene,fore,signal) {
   }
   model.scene.traverse(dress)
   loadout.scene.traverse(dress)
+  // The loader bounds the box. Tighter spheres cull the hands when the gun dips out of view.
+  for(const hand of hands.scene.children) hand.geometry.computeBoundingSphere()
   await rest()
   const gun=group(fore)
   gun.add(model.scene,loadout.scene,hands.scene)
   const {K9,V9,M12,Slide,Pump,Support,Right,Left}=Object.fromEntries([...loadout.scene.children,...hands.scene.children].map(part=>[part.name,part]))
   const weapons={SR4:model.scene,K9,V9,M12}
   // The place of the support hand on each long gun.
-  const hold={K9:[0,0,0],SR4:[0,.0036,-.07],M12:[-.011,-.053,0]}
+  const hold={K9:[0,0,0],SR4:[0,.0036,-.09],M12:[0,-.05,-.027]}
   const grenade=group(scene),shell=batch(grenade)
   shell.stone(0x475b33,0,0,0,.105,.13,.105)
   shell.box(0x1c2527,0,.12,0,.11,.065,.082)
@@ -296,6 +298,7 @@ async function build(state,rest,renderer,scene,fore,signal) {
       Support.visible=!V9.visible
       if(Support.visible) {
         const [x,y,z]=hold[p.weapon]
+        if(Support.morphTargetInfluences) Support.morphTargetInfluences[0]=M12.visible?1:0
         Support.position.set(x,y,z+(M12.visible?Pump.position.z:0))
       }
       const kick=age<.235 ? 32*age*Math.exp(1-32*age) : 0

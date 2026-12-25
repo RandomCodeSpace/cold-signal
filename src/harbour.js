@@ -60,7 +60,7 @@ solid('store',35,0,14,12,7.5)
 solid('lighthouse',-25,-32,3.6,3.6,18)
 solid('booth',6.6,-9.6,1.6,1.8,2.6)
 // Mooring bollards. They keep the walkways to both gangways open. The east row leaves room for the patrol.
-for(const x of [-30,-22.5,-15,-7.5,1,15,22.5,28,42.2]) solid('bollard',x,-26.6,.45,.45,.7)
+for(const x of [-30,-22.5,-15,-7.5,.5,15,22.5,28,42.2]) solid('bollard',x,-26.6,.45,.45,.7)
 for(let z=-24;z<66;z+=8) if(z<38 || z>52) solid('bollard',43.8,z,.45,.45,.7)
 // Two stacks of fish crates in the net shed.
 solid('fish',19.69,47.2,2.38,.8,1.2)

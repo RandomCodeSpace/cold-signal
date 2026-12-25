@@ -202,7 +202,10 @@ void main() {
           edge=1.-edge*edge;
           vec3 ray=pointLights[i].color*(edge*edge*front*near/max(pow(far,.5*pointLights[i].decay),.01));
           light+=ray;
-          glint+=ray*exp2(lobe*(dot(normal,normalize(to+eye))-1.));
+          // Only wet ground and wet rock show the highlight of each lamp.
+          #if defined(WET) || defined(DAMP)
+            glint+=ray*exp2(lobe*(dot(normal,normalize(to+eye))-1.));
+          #endif
         }
       }
     }
@@ -267,12 +270,12 @@ const cacheKey=()=>'weathered'
 // `stain` is the contrast of the broad stains and of the grain, the relief of the grain and the amount of rust and dirt.
 // `polish` is the reflection seen from the front, the smoothness and the share of bare metal.
 // `rock` blends the projection. It also needs `metres` for one tile. `beds` stretches the stains of rock into layers. `cover` is [colour, threshold] of what rests on top.
-// `relief` scales the normal map. `wet` is the number of lamps that the puddles reflect.
-export function weathered(material,{stain=[.16,.14,.16,0],polish=[.04,.3,0],rock=false,metres=3,beds=[.0625,.083],relief=1,cover,wet=0,projected=true}={}) {
+// `relief` scales the normal map. `wet` is the number of lamps that the puddles reflect. `damp` rock has a highlight for each lamp.
+export function weathered(material,{stain=[.16,.14,.16,0],polish=[.04,.3,0],rock=false,metres=3,beds=[.0625,.083],relief=1,cover,wet=0,damp=false,projected=true}={}) {
   const [colour,edge]=cover??[0xffffff,9]
   material.userData.look={stain:{value:new T.Vector4(...stain)},polish:{value:new T.Vector3(...polish)},tile:{value:1/metres},beds:{value:new T.Vector2(...beds)},
     cover:{value:new T.Vector4(...new T.Color(colour).toArray(),edge)}}
-  material.defines={...material.defines,GRAIN:'2.75',...rock && {ROCK:''},...cover && {COVER:''},...(rock || projected) && {PROJECTED:''},...wet && {WET:wet}}
+  material.defines={...material.defines,GRAIN:'2.75',...rock && {ROCK:''},...cover && {COVER:''},...(rock || projected) && {PROJECTED:''},...wet && {WET:wet},...damp && {DAMP:''}}
   material.normalScale.setScalar(relief)
   material.onBeforeCompile=patch
   material.customProgramCacheKey=cacheKey
@@ -348,10 +351,8 @@ export async function loadSurfaces(names=[]) {
   await Promise.all(names.map(async name=>{
     const [map,normalMap]=await Promise.all(['','-n'].map(end=>loader.loadAsync('./assets/tex/'+name+end+'.webp')))
     map.colorSpace=T.SRGBColorSpace
-    for(const image of [map,normalMap]) {
-      image.wrapS=image.wrapT=T.RepeatWrapping
-      image.anisotropy=4
-    }
+    for(const image of [map,normalMap]) image.wrapS=image.wrapT=T.RepeatWrapping
+    map.anisotropy=4 // The relief looks the same without it and costs less.
     loaded[name]={map,normalMap}
   }))
 }

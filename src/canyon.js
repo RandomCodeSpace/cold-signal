@@ -88,7 +88,7 @@ for(let z=-38;z<=south;z++) for(let x=-31;x<=east;x++) {
 // The lowest beds follow the exposed cell faces. Higher beds recede into
 // the terrain. Neighbouring faces share a profile at each half-metre corner.
 function sandstone(T,rock,rng) {
-  const positions=[],colors=[],corners=new Map(),tips=[]
+  const positions=[],colors=[],corners=[new Map(),new Map()],tips=[]
   function triangle(a,b,c) {
     for(const [x,y,z,light] of [a,b,c]) {
       positions.push(x,y,z)
@@ -103,8 +103,8 @@ function sandstone(T,rock,rng) {
   }
   // `cliff` is true for a face of a tall cliff. A low wall at the same corner has its own profile.
   function profile(x,z,cliff) {
-    const key=(x+z*columns)*2+cliff
-    if(corners.has(key)) return corners.get(key)
+    const key=x+z*columns,known=corners[+cliff]
+    if(known.has(key)) return known.get(key)
     let dx=0,dz=0,floor=Infinity,limit=40,tall=0
     // Estimate the slope across several cells so the upper beds do not
     // copy every right angle in the movement grid.
@@ -163,7 +163,7 @@ function sandstone(T,rock,rng) {
     // Close the back of a low wall down to the sand. The player can see it from both sides.
     point(low?-.9:height*.76,3.75,.88)
     if(low && height>0 && height<2.4) tips.push([x+dx*.3,floor,z+dz*.3,height])
-    corners.set(key,row)
+    known.set(key,row)
     return row
   }
   // A tall cliff also has a face behind a low wall.
@@ -177,6 +177,13 @@ function sandstone(T,rock,rng) {
       const u=x+dx*.5,v=z+dz*.5
       join(profile(u-dz*.5,v+dx*.5,own===40),profile(u+dz*.5,v-dx*.5,own===40))
     }
+  }
+  // Close the space between a cliff and a low wall at the same corner. The player can see it from both sides.
+  for(const [key,row] of corners[0]) {
+    const cliff=corners[1].get(key)
+    if(!cliff) continue
+    join(row,cliff)
+    join(cliff,row)
   }
 
   // Wind-cut mesas with detached pinnacles, a scree skirt and a hard cap.
@@ -215,9 +222,14 @@ function sandstone(T,rock,rng) {
   geo.setAttribute('position',new T.Float32BufferAttribute(positions,3))
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   rock.shape(weld(geo),null,0,0,0,1,1,1)
-  // Boulders cover the thin ends of the low walls.
+  // Boulders cover the thin ends of the low walls. On a steep slope they would hang in the air.
   const boulder=weld(new T.IcosahedronGeometry(1,1)),tone=new T.Color(.86,.84,.82)
-  tips.forEach(([x,y,z,h],i)=>rock.shape(boulder,tone,x,y+h*.3,z,.62,.3+h*.36,.58,new T.Quaternion().setFromAxisAngle(new T.Vector3(.2,1,.1).normalize(),i*2.3)))
+  tips.forEach(([x,y,z,h],i)=>{
+    const around=[[-.7,-.7],[-.7,.7],[.7,-.7],[.7,.7]].map(([u,v])=>[x+u,z+v]).filter(([u,v])=>open(Math.round(u),Math.round(v))).map(([u,v])=>ground(u,v))
+    if(Math.max(...around)-Math.min(...around)>.5) return
+    // Narrower than the blocked cells, so a stone never touches the camera.
+    rock.shape(boulder,tone,x,y+h*.3,z,.42,.3+h*.36,.4,new T.Quaternion().setFromAxisAngle(new T.Vector3(.2,1,.1).normalize(),i*2.3))
+  })
 }
 
 // Rebuild a model as loose triangles [x,y,z, normal, colour]. A hole is [curl,[z,y] corners] and goes
@@ -447,9 +459,9 @@ function build({scene,T,shaft,b,stone:rock,metal,glass,cement,field,glow,group,m
     const images=[name,name+'-n'].map(file=>loader.loadAsync('./assets/tex/'+file+'.webp'))
     Promise.all(images).then(([map,normalMap])=>{
       map.colorSpace=T.SRGBColorSpace
+      map.anisotropy=4
       for(const image of [map,normalMap]) {
         image.wrapS=image.wrapT=T.RepeatWrapping
-        image.anisotropy=4
         image.repeat.set(repeatX,repeatY)
       }
       for(const material of materials) {

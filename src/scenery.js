@@ -277,7 +277,7 @@ function groundShading(wide,deep,cx,cz) {
     ctx.translate(-cx,-cz)
     // Bake contact shadows in terrain coordinates once, including the outer fence.
     for(const {kind,x,z,w,d} of blocks) {
-      if(kind==='pole') continue
+      if(kind==='pole' || kind==='post') continue
       const spread=kind==='fence'?.4:kind==='building'?2.6:1.3
       for(let i=9;i>=0;i--) {
         const r=spread*i/9
@@ -1137,8 +1137,7 @@ export async function scenery(scene,rest) {
       }
     }
   }
-  const lamps=level.lamps??(second?[[-23,20],[4,20],[19,20],[-25,-1],[25,-10],[-18,-29],[19,-29]]:[[-17.5,18],[3,18],[26,2],[-26,-15],[15,-26],[3,2.2],[-17,1]])
-  for(const [x,z] of lamps) {
+  for(const [x,z] of level.lamps) {
     place('Lamp',x,0,z)
     glow(scene,x,5.43,z+.28,0xffac52,3.4)
   }

@@ -763,7 +763,7 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
   let left=null
 
   // Wet granite. The lamps draw highlights on it.
-  stone.finish(granite,4.5,{rock:true,stain:[.34,.24,.4,0],polish:[.035,.56,0]}).material.color.setScalar(2.1)
+  stone.finish(granite,4.5,{rock:true,damp:true,stain:[.34,.24,.4,0],polish:[.035,.56,0]}).material.color.setScalar(2.1)
   finishWith(gear,'steel')
   art.finish()
   pane.finish().material=new T.MeshBasicMaterial({color:0x9fe8ff,opacity:.14,transparent:true,depthWrite:false,side:T.DoubleSide})

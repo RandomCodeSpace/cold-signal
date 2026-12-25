@@ -14,10 +14,8 @@ export function finishSurface(T,parts,wear,name,metres,gain=1) {
   const {material}=parts.finish(wear,metres,finishes[name])
   const loader=new T.TextureLoader()
   Promise.all(['','-n'].map(s=>loader.loadAsync('./assets/tex/'+name+s+'.webp'))).then(([map,normalMap])=>{
-    for(const t of [map,normalMap]) {
-      t.wrapS=t.wrapT=T.RepeatWrapping
-      t.anisotropy=4
-    }
+    for(const t of [map,normalMap]) t.wrapS=t.wrapT=T.RepeatWrapping
+    map.anisotropy=4
     map.colorSpace=T.SRGBColorSpace
     material.color.setScalar(gain)
     material.map=map

@@ -7,7 +7,7 @@ let solids, grid, width
 // Two indexes over blocks and solids. They keep the cost of a sight line low on large maps.
 let walls, screens
 // Shots throw sparks from these blocks.
-const steel=new Set(['pole','crate','bridgeRail','container','trailer','cab','door','rail','van','coach','hull','steel','cargo','winch','crane','cage','mast','tank','drum','drums','genset','pump','lorry','bowser','engine','duct','train','rack','switchboard','vent'])
+const steel=new Set(['pole','post','crate','bridgeRail','container','trailer','cab','door','rail','van','coach','hull','steel','cargo','winch','crane','cage','mast','tank','drum','drums','genset','pump','lorry','bowser','engine','duct','train','rack','switchboard','vent'])
 // The same patrol order sets the guard's appearance, behaviour and carried gear.
 const guardGear=[
   {role:0,item:'K9'}, {role:1,item:'SR4'}, {role:2,item:'M12',extra:'grenade'},
@@ -124,6 +124,7 @@ export function selectMission(id) {
   for(const [x,z,h] of level.crates) block('crate',x,z,1.5,1.5,h)
   for(const rock of level.rocks) block('rock',...rock)
   for(const c of cameras) block('pole',c.x,c.z,.28,.28,3.6)
+  for(const [x,z] of level.lamps) block('post',x,z,.28,.28,5.3)
   for(const [x,z] of level.towers) block('watchtower',x,z,3,3,6.5)
   for(const [x,z,side] of level.trucks) block('hauler',x,z,side?7:2.5,side?2.5:7,2.9)
   for(const b of blocks) b.y=b.kind==='bunker'?-3:ground(b.x,b.z)
@@ -228,7 +229,7 @@ function sweep(map,x,y,z,dx,dy,dz,limit,walk,impact,open,r) {
         impact.vertical=vertical
         // Marks need a flat face that matches the visible surface.
         const side=Math.min(a,c)>Math.min(e,f)
-        impact.normal=['desk','radio','pole','bridgeRail'].includes(b.kind)?null:
+        impact.normal=['desk','radio','pole','post','bridgeRail'].includes(b.kind)?null:
           vertical?[0,-Math.sign(dy),0]:side?[-Math.sign(dx),0,0]:[0,0,-Math.sign(dz)]
       }
     }

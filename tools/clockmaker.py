@@ -65,7 +65,7 @@ def curve(keys, t):
 
 def tube(keys, count, n, paint, out=X, drift=.5, lean=.7, close=False):
     """A sleeve or a limb. Each key is x, y, z, the half width along `out`, the half depth, the fold depth
-    and the side of the folds. Every second ring lies in a valley of the cloth."""
+    and the side of the folds."""
     line = [curve(keys, k/(count-1)) for k in range(count)]
     centres = [V(p[:3]) for p in line]
     grid = []
@@ -78,8 +78,11 @@ def tube(keys, count, n, paint, out=X, drift=.5, lean=.7, close=False):
         ring = []
         for i in range(n):
             t = i*tau/n
-            near = .5+.5*cos(t-side)
-            ring.append(centres[k]+u*(a+deep*near)*cos(t)+v*(b+deep*near)*sin(t)+d*fold*lean*sin(t*2+k*1.3))
+            # Short creases cross the inside of a bend. The far side stretches smooth.
+            angle = t-side
+            crease = deep*(.5+.5*cos(angle))**1.4*(.72+.28*cos(2*angle+.7*k))
+            bias = fold*lean*(sin(angle+.48*k)+.4*sin(2*angle+1.3*k))
+            ring.append(centres[k]+u*(a+crease)*cos(t)+v*(b+crease)*sin(t)+d*bias)
         grid.append(ring)
     if close:
         grid = [[centres[0]]*n]+grid+[[centres[-1]]*n]
@@ -115,8 +118,12 @@ def carve(a, b, k):
 def beard(p):
     """How much of the short beard covers this point."""
     x = abs(p.x)
-    line = 1047+clamp((x-12)/12)*28+max(0, x-34)*1.1
-    return clamp((line-p.z)/9+.5)*clamp((p.y-20)/20)
+    line = 1046+clamp((x-12)/19)**1.4*28+max(0, x-31)*1.05
+    return clamp((line-p.z)/15+.5)*clamp((p.y-20)/20)
+
+
+def mouth(x):
+    return 1063+.8*exp(-((x-5)/4)**2)-.006*x*x
 
 
 def skull(p):
@@ -125,7 +132,7 @@ def skull(p):
     d = blob(s, (0, 48, 1172), (75, 94, 88))
     d = join(d, blob(s, (0, 84, 1100), (58, 62, 70)), 26)
     d = join(d, blob(s, (0, 128, 1040), (22, 18, 17)), 24)
-    d = join(d, blob(s, (45, 110, 1109), (20, 24, 15)), 16)
+    d = join(d, blob(s, (44, 109, 1109), (20, 23, 18)), 18)
     d = join(d, bone(s, (56, 52, 1072), (24, 118, 1040), 13, 13), 18)
     d = join(d, bone(s, (0, 30, 1090), (0, 18, 985), 50, 56), 22)
     d = join(d, bone(s, (12, 140, 1160), (46, 120, 1162), 9, 8), 14)
@@ -137,11 +144,13 @@ def skull(p):
     d = join(d, blob(s, (0, 167, 1103), (12.5, 13, 11.5)), 8)
     d = join(d, blob(s, (12, 157, 1098), (8.5, 11, 8)), 6)
     d = carve(d, bone(s, (21, 160, 1097), (36, 146, 1070), 3, 3), 9)
-    d = join(d, blob(s, (0, 143, 1059), (19, 9, 6)), 6)
+    d = join(d, blob(s, (0, 143, 1059), (21, 9, 5)), 6)
+    if s.x < 24 and s.y > 135:
+        d += 1.8*exp(-((s.z-mouth(s.x))/1.9)**2)*clamp((24-s.x)/6)
     for z in (1176, 1187):
         d += 1.6*exp(-((p.z-z+abs(p.x)*.1)/2.6)**2)*clamp((p.y-100)/20)
     hairy = beard(p)
-    return d-hairy*(8+1.7*sin(atan2(p.x, p.y-60)*22+p.z*.02))
+    return d-hairy*(7.5+1.3*sin(atan2(p.x, p.y-60)*21+p.z*.02))
 
 
 def complexion(p, k, i):
@@ -150,8 +159,10 @@ def complexion(p, k, i):
     tone = mix(tone, socket, .95*exp(-((x-31)/19)**2-((p.z-1141)/12)**2))
     tone = mix(tone, socket, .55*exp(-((p.z-1096+x*.8-17)/5)**2)*clamp((44-x)/12)*clamp((x-17)/5))
     tone = mix(tone, "e2b08c", .5*exp(-(x/6)**2)*clamp((p.z-1100)/20)*clamp((1160-p.z)/10))
-    tone = mix(tone, blush, .8*exp(-(x/19)**2-((p.z-1059)/6)**2))
-    return mix(tone, mix(hair, grey, .35+.6*((i*5+k*3) % 7)/6), beard(p)*1.3)
+    tone = mix(tone, blush, .75*exp(-(x/20)**2-((p.z-1059)/6)**2))
+    tone = mix(tone, "6e4234", .76*clamp((24-x)/6)*exp(-((p.z-mouth(x))/1.8)**2))
+    silver = .32+.34*clamp((1075-p.z)/36)+.24*sin(2.4*i+.7*k)+.09*cos(.34*i+1.7*k)
+    return mix(tone, mix(hair, grey, silver), beard(p)*1.2)
 
 
 def head():
@@ -172,6 +183,11 @@ def head():
                 if step < .05:
                     break
             p = centre+d*far
+            # Put one row in the crease between the lips. The next row meets the moustache.
+            if k in (8, 9) and abs(p.x) < 25:
+                p.z += (mouth(abs(p.x))+4.5*(k-8)-p.z)*clamp((25-abs(p.x))/7)
+                for _ in range(3):
+                    p.y -= skull(p)
             row.append(p)
             line.append(V((skull(p+e*1.5)-skull(p-e*1.5) for e in (X, Y, Z))).normalized())
         grid.append(row)
@@ -180,15 +196,28 @@ def head():
 
 
 def eye(s):
-    """The ball looks a little up, to the person at the door."""
-    d = V((-s*.03, 1, .06)).normalized()
-    c = V((s*31, 130, 1139))
-    turn(c, d, [(5, 12.4, "b3a89c"), (10.2, 6.6, "43342a"), (11.6, 3.2, black), (12, .2)], black, 8, False)
-    for line, tones in ((((13.4, 2.2, 5), (13, 5.4, 5), (9, 10.5, 7)), (black, mix(skin, socket, .45), socket)),
-                        (((8, -11, -4), (12.2, -7.4, -4), (12.4, -5.2, -3)), (skin, mix(skin, blush, .5), socket))):
-        lids = [[V((s*31+x*15.5, 130+y-x*x*9-(x*s > 0)*x*x*2, 1139+z-x*x*drop-(x*s > 0)*x*x*2.4))
-                 for x in (1, .55, 0, -.55, -1)] for y, z, drop in line]
-        sheet(lids, lambda p, k, i: tones[k], False)
+    """The lids follow his gaze down towards the watch."""
+    def surface(x, z):
+        return V((s*(31+x), 143-.034*x*x-.17*x-.043*z*z, 1138+z))
+
+    rim = [surface(x, z) for x, z in ((14, -.6), (7.5, 1.8), (0, 2.5), (-7.5, 1.9), (-13, -1.4),
+                                       (-7.5, -4.6), (0, -5.5), (7.5, -4.6))]
+    iris = [surface(x-.8, z) for x, z in ((5.3, -2), (4.3, 1.1), (0, 1.8), (-4.3, 1.1), (-5.3, -2),
+                                           (-4.2, -4.4), (0, -5.1), (4.2, -4.4))]
+    pupil = [surface(-.8+2.5*cos(i*tau/8), -2.78+2.1*sin(i*tau/8)) for i in range(8)]
+    for outer, inner, shade, light in ((rim, iris, "997d69", "c7b8a6"), (iris, pupil, "402f23", "69503a"),
+                                       (pupil, [surface(-.8, -2.78)]*8, black, black)):
+        rows = [outer[::-s], inner[::-s]]
+        ns = [[V(((p.x-s*31)*.04+s*.07, 1, (p.z-1139)*.05)).normalized() for p in row] for row in rows]
+        sheet(rows, lambda p, k, i: (shade, light)[k], ns=ns)
+
+    for upper, edge, surround in (
+        (True, rim[:5], ((17, 122, 4), (9, 131, 9), (0, 136, 11), (-9, 137, 9), (-15, 137, 4))),
+        (False, [rim[0], *rim[:3:-1]], ((17, 122, -7), (9, 128, -10), (0, 134, -12), (-9, 137, -10), (-15, 139, -6)))):
+        outer = [V((s*(31+x), y, 1139+z)) for x, y, z in surround]
+        ridge = [a.lerp(b, .48)+Y*(1.6 if upper else 2.2) for a, b in zip(edge, outer)]
+        tones = ("58372c", mix(skin, socket, .3), socket) if upper else (socket, mix(skin, blush, .35), skin)
+        sheet([row[::s if upper else -s] for row in (edge, ridge, outer)], lambda p, k, i: tones[k], False)
 
 
 def tuft(a, b, c, width):
@@ -255,31 +284,27 @@ def mane():
     sheet(rows[::-1], lambda p, k, i: mix(hair, grey, .25+.7*(i % 2)+rng.random()*.2), False)
 
 
-def hand(wrist, along, palm, thumb, bends):
-    """A hand with four fingers and a thumb. Bends are the angles of the three joints of each finger."""
+def hand(wrist, along, palm, fingers, thumb):
+    """Each finger runs from the knuckle through two joints to the point of contact."""
     d, n = V(along).normalized(), V(palm)
     n = (n-d*n.dot(d)).normalized()
-    side = d.cross(n)*thumb
+    side = d.cross(n)
     wrist = V(wrist)
     def tone(p, k, i):
-        return mix(skin, blush, .22+.3*(k % 2)+rng.random()*.12)
+        return mix(skin, blush, .16+.19*exp(-((k-3)/1.4)**2)+rng.random()*.1)
     tube([(*(wrist+d*t+n*h), w, b, 0, 0) for t, w, b, h in ((-12, 25, 19, 0), (22, 31, 19, 1), (55, 39, 18, 1), (82, 38, 13, -2), (90, 30, 6, -3))],
          6, 9, tone, side)
-    for i, joints in enumerate(bends):
+    for i, joints in enumerate(fingers):
         place = 1.5-i
         p = wrist+d*(80-abs(place-.4)*5)+side*place*18.5-n*2
-        q = (d+side*.12*place).normalized()
-        keys, angle = [(*(p-q*8), 10, 10.5, 0, 0)], 0
-        for length, bend, r in zip((40, 25, 19), joints, (10.4, 9.4, 7)):
-            angle += bend
-            p = p+(q*cos(angle)+n*sin(angle))*length*(1, 1.08, 1, .82)[i]
-            keys.append((*p, r, r, 0, 0))
-        tube(keys, 6, 5, tone, side, close=True)
+        a, b, c = map(V, joints)
+        across = (a-p).cross(c-a).normalized()
+        tube([(*(p-d*8), 10, 10, 0, 0), (*a, 9.8, 10, 0, 0), (*b, 8.8, 9, 0, 0), (*c, 6, 5, 0, 0)],
+             6, 5, tone, across, close=True)
     p = wrist+d*20+side*22+n*6
-    a = p+(d*.55+side*.62+n*.42).normalized()*36
-    b = a+(d*.92+side*.1+n*.4).normalized()*30
-    c = b+(d*.95-side*.12+n*.3).normalized()*20
-    tube([(*p, 15, 14, 0, 0), (*a, 12, 12, 0, 0), (*b, 10.5, 10, 0, 0), (*c, 7, 6, 0, 0)], 6, 6, tone, n, close=True)
+    a, b, c = map(V, thumb)
+    tube([(*p, 15, 14, 0, 0), (*a, 12, 12, 0, 0), (*b, 10.5, 10, 0, 0), (*c, 7, 6, 0, 0)],
+         6, 6, tone, (a-p).cross(c-a).normalized(), close=True)
 
 
 BODY = [(440, 0, 188, 142), (540, 2, 190, 146), (640, 8, 170, 146), (740, 10, 166, 138), (830, 6, 184, 134), (895, 4, 194, 124),
@@ -325,7 +350,8 @@ def jacket():
             z = low+(992-low)*v
             start = abs(atan2(*reach(z, -edge(z))[:2]))
             a = start+(tau-2*start)*u
-            drape = 6*sin(a*7+v*2.2)*(1-v)+5*sin(a*4-v*9)*(1-v*.6)+6*(1 if k % 2 else -1)*(.15+.85*max(0, sin(a*2+2.4)))*sin(v*pi)
+            drape = 7*sin(a*7+v*2.2)*(1-v)+5*sin(a*4-v*9)*(1-v*.6)
+            drape += 6*sin(z*.072+3*sin(a*2))*exp(-((z-710)/94)**2)
             drape *= min(1, 5*u, 5*(1-u))  # The front edges lie flat below the lapels.
             p = body(z, a, drape-(11 if i in (0, 26) or k == 0 else 0)+4*(k == 1))
             row.append(p+Z*(4*sin(a*5+k)*(0 < k < 14)))
@@ -365,7 +391,7 @@ def vest():
             wide = 118 if k < 6 else 104
             low, top = 585-14*(1-abs(x)*2 if abs(x) < .5 else 0), 826+abs(x)*150
             z = low+(top-low)*k/10
-            pull = 5*(1 if k % 2 else -1)*(1-abs(x))**.7*(k < 9)
+            pull = 4*sin(.081*z+2*x)*(1-abs(x))**.7*(k < 9)
             pull += 3*(k in (1, 10))-5*(k == 0)-20*max(0, abs(x)-.5)
             row.append(reach(min(z, 985), x*wide, pull-4))
         rows.append(row)
@@ -389,12 +415,12 @@ def vest():
 def muffler():
     """A long scarf round the neck. Both ends hang inside the lapels."""
     keys = []
-    for z, x, y, w, d in ((778, -54, 6, 26, 8), (862, -61, 6, 28, 10), (936, -74, 17, 32, 15)):
+    for z, x, y, w, d in ((778, -54, 11, 26, 8), (862, -61, 14, 28, 10), (936, -74, 19, 32, 15)):
         keys.append((*reach(z, x, y), w, d, 3))
     for a in range(-4, 5):
         t = a*pi/6.2
         keys.append((92*sin(t), 6-86*cos(t), 1018-abs(a)*2-(abs(a) == 4)*14, 35, 25-abs(a), 5))
-    for z, x, y, w, d in ((936, 74, 17, 32, 15), (862, 61, 6, 28, 10), (744, 55, 6, 26, 8)):
+    for z, x, y, w, d in ((936, 74, 19, 32, 15), (862, 61, 14, 28, 10), (744, 55, 11, 26, 8)):
         keys.append((*reach(z, x, y), w, d, 3))
     count, n = 29, 9
     line = [curve(keys, k/(count-1)) for k in range(count)]
@@ -402,59 +428,70 @@ def muffler():
     grid = []
     for k, (x, y, z, w, d, fold) in enumerate(line):
         ahead = (centres[min(k+1, count-1)]-centres[max(k-1, 0)]).normalized()
-        out = V((x, y-10, 0 if z < 980 else (z-980)*1.1)).normalized() if z > 940 else V((x*.35, y, 0)).normalized()
+        shoulder = clamp((z-900)/84)
+        out = V((x*(.35+.65*shoulder), y-10*shoulder, max(0, z-980)*1.1))
         out = (out-ahead*out.dot(ahead)).normalized()
-        across = ahead.cross(out)
-        # Long folds follow the scarf round the neck.
-        grid.append([centres[k]+across*(w+fold*.7*sin(k*1.9))*cos(a)+out*(d*sin(a)+fold*sin(a*4+k*.45)*(1 if sin(a) > -.2 else 0))
-                     for a in (i*tau/n for i in range(n))])
-    sheet(grid, lambda p, k, i: mix(cloth(scarf, .1)(p, k, i), "d9a04a", .55*(k in (2, 26))))
+        across = out.cross(ahead)
+        # Follow the weave over the shoulder. Wind each ring towards the outside.
+        ring = []
+        for i in range(n):
+            a = i*tau/n
+            pleat = fold*(sin(3*a+.8*sin(k*.36))+.5*sin(2*a+.3*k))*(.5+.5*sin(a))
+            ring.append(centres[k]+across*(w+fold*.45*sin(k*.88))*cos(a)+out*(d*sin(a)+pleat))
+        grid.append(ring)
+    red = mix(scarf, "451425", .62)
+    sheet(grid, lambda p, k, i: mix(cloth(red, .07)(p, k, i), "ac6e45", .3*(k in (2, 26))))
     for ring in (grid[0], grid[-1]):  # Fringe
         lo, hi = ring[n//2], ring[0]
         for j in range(5):
             p = lo.lerp(hi, (j+.5)/5)
-            rod(p+Z*3, p+V((rng.uniform(-3, 3), 2, -21)), 2.6, scarf, 3)
+            rod(p+Z*3, p+V((rng.uniform(-3, 3), 2, -21)), 2.6, red, 3)
 
 
 def sleeve(s):
     lift = 6 if s > 0 else 0
-    tube([(s*132, 4, 926, 42, 50, 0, 0), (s*180, 8, 914, 54, 62, 5, 2), (s*213, 26, 862, 57, 64, 8, 2), (s*233, 52, 780, 55, 60, 9, 2.6),
-          (s*245, 86, 700, 58, 59, 14, 3), (s*221, 142, 654, 54, 54, 15, 2.2), (s*178, 210, 652+lift, 49, 50, 12, 1.6),
-          (s*136, 272, 660+lift, 45, 45, 9, 1.6), (s*104, 312, 664+lift, 47, 44, 1, 0)],
-         19, 13, cloth(coat))
+    tube([(s*132, 4, 926, 42, 50, 0, 0), (s*180, 8, 914, 54, 62, 4, -s*2), (s*213, 26, 862, 57, 64, 5, -s*1.6), (s*233, 52, 780, 55, 60, 8, -s*2),
+          (s*245, 86, 700, 58, 59, 13, -s*2.5), (s*221, 142, 654, 54, 54, 15, -s*2.3), (s*178, 210, 652+lift, 49, 50, 9, -s*1.8),
+          (s*136, 272, 660+lift, 45, 45, 6, -s*2.5), (s*104, 312, 664+lift, 47, 44, 1, -s*2)],
+         19, 13, cloth(coat), s*X, lean=1.1)
     a, b = V((s*106, 309, 664+lift)), V((s*86, 334, 666+lift))
     d = (b-a).normalized()
     turn(a, d, [(4, 44, lining), (-2, 30, linen), (19, 31, linen), (20, 27)], linen, 11, False)
 
 
 def leg(s):
-    tube([(s*88, 10, 525, 88, 92, 0, 0), (s*120, 120, 540, 90, 87, 9, 1.5), (s*150, 260, 534, 81, 81, 8, 1.5), (s*174, 372, 506, 73, 75, 11, 4.4),
-          (s*187, 424, 446, 68, 73, 13, 3.4), (s*196, 425, 360, 62, 67, 9, 3.2), (s*203, 420, 270, 59, 63, 8, 3), (s*207, 416, 190, 57, 62, 12, 1),
-          (s*208, 415, 150, 58, 64, 10, 1), (s*208, 416, 122, 61, 67, 0, 0)],
-         18, 13, lambda p, k, i: mix(cloth(trousers)(p, k, i), "8b93a0", .22*exp(-((p.y-440)/60)**2-((p.z-520)/60)**2)))
+    tube([(s*88, 10, 525, 88, 92, 0, 0), (s*120, 120, 540, 90, 87, 9, -s*1.5), (s*150, 260, 534, 81, 81, 10, -s*2.2), (s*174, 372, 506, 73, 75, 12, -s*2.7),
+          (s*187, 424, 446, 68, 73, 15, -s*3.5), (s*196, 425, 360, 62, 67, 11, -s*2.6), (s*203, 420, 270, 59, 63, 9, -s*1.2), (s*207, 416, 190, 57, 62, 13, -s*1.8),
+          (s*208, 415, 150, 58, 64, 10, -s*1.1), (s*208, 416, 122, 61, 67, 0, -s*1.1)],
+         18, 13, lambda p, k, i: mix(cloth(trousers)(p, k, i), "8b93a0", .22*exp(-((p.y-440)/60)**2-((p.z-520)/60)**2)), s*X, lean=1.15)
 
 
 def boot(s):
     """A worn leather boot with a toe cap, a welt and laces."""
-    keys = [(342, 28, 29), (343, 28, 96), (358, 38, 140), (400, 43, 162), (458, 44, 136), (498, 47, 106), (532, 50, 84), (568, 51, 74), (600, 44, 62),
-            (619, 28, 47), (624, 26, 29)]
+    keys = [(342, 28, 48), (343, 28, 96), (358, 36, 140), (400, 43, 162), (458, 44, 136), (498, 47, 106), (532, 50, 84), (568, 51, 77), (600, 45, 69),
+            (616, 33, 60), (624, 19, 48)]
     def shift(y):
         return s*(205+(y-343)*.045)
     rows, rim = [], []
     for k, (y, w, h) in enumerate(keys):
         crease = -4*(k in (5, 7))
-        rows.append([V((shift(y)-w*(abs(cos(a))**.6)*(1 if i < 4 else -1), y, 27+(h-27+crease)*max(0, sin(a))**.75))
+        rows.append([V((shift(y)-w*(abs(cos(a))**.6)*(1 if i < 4 else -1), y, 47+(h-47+crease)*max(0, sin(a))**.75))
                      for i, a in enumerate(i*pi/8 for i in range(9))])
         if k > 1:
             rim.append((shift(y), y, w))
     rim[0] = (shift(340), 340, 27)
-    sheet(rows, lambda p, k, i: mix(leather, "a77c57", .42*(k in (4, 6, 8))*(1 < i < 7)+.3*(k == 8)+rng.random()*.08), False)
+    def polish(p, k, i):
+        wear = .33*exp(-((p.y-592)/38)**2)+.19*exp(-((p.y-468)/50)**2)
+        brown = mix(leather, "a77c57", wear*sin(i*pi/8)+rng.random()*.08)
+        return mix(brown, sole, .72*clamp((64-p.z)/15))
+    sheet(rows, polish, False)
     outline = [V((x-w-3, y, 0)) for x, y, w in rim]+[V((x+w+3, y, 0)) for x, y, w in rim[::-1]]
     centre = sum(outline, V())/len(outline)
-    slab = [[centre+(p-centre)*f+Z*z for p in outline[::-1]] for z, f in ((5, .985), (25, 1), (30, .93))]
-    sheet(slab, lambda p, k, i: (sole, sole, "4b3a2d")[k])
-    for y, w, z in ((462, 15, 137), (480, 16, 122), (498, 17, 107), (515, 17, 96)):
-        rod((shift(y)-w, y-4, z-3), (shift(y)+w, y+4, z+1), 3, "8a7a62", 3)
+    # The mill floor is 30 mm above the base of the bench.
+    slab = [[centre+(p-centre)*f+Z*z for p in outline[::-1]] for z, f in ((30, .985), (46, 1), (50, .97))]
+    sheet(slab, lambda p, k, i: ("110e0c", sole, "423127")[k])
+    for y, w, z in ((462, 15, 132), (480, 16, 117), (498, 17, 101), (515, 17, 92)):
+        rod((shift(y)-w, y-3, z+2), (shift(y)+w, y+3, z-2), 3, "8a7a62", 3)
 
 
 def watch(c, up):
@@ -530,8 +567,8 @@ head()
 for side in (-1, 1):
     eye(side)
     ear(side)
-    tuft((side*2, 158, 1086), (side*24, 156, 1079), (side*52, 134, 1066), 11)
-    tuft((side*3, 158, 1078), (side*20, 154, 1070), (side*42, 140, 1054), 9)
+    tuft((0, 155, 1083), (side*23, 154, 1079), (side*47, 120, 1063), 10)
+    tuft((0, 155, 1076), (side*20, 152, 1071), (side*39, 131, 1053), 8)
     tuft((side*12, 147, 1158), (side*32, 147, 1164), (side*56, 121, 1155), 7)
     tuft((side*70, 92, 1188), (side*78, 82, 1150), (side*75, 82, 1108), 12)
     tuft((side*78, 70, 1186), (side*86, 58, 1168), (side*88, 36, 1146), 12)
@@ -540,18 +577,30 @@ for x, drop in ((-52, 14), (-34, 20), (-16, 13), (3, 18)):
 spectacles()
 mane()
 cap()
-# He turns his head a little and looks up.
-pivot = V((0, 40, 1050))*.001
-pose = Matrix.Rotation(.05, 3, "X") @ Matrix.Rotation(-.09, 3, "Z") @ Matrix.Rotation(.035, 3, "Y")
+# He bends his head over his work.
+pivot = V((0, 64, 1159))*.001
+pose = Matrix.Rotation(-.106, 3, "X") @ Matrix.Rotation(-.09, 3, "Z") @ Matrix.Rotation(.035, 3, "Y")
 for i in range(start, len(verts)):
     verts[i] = pivot+pose @ (verts[i]-pivot)
     normals[i] = pose @ normals[i]
 
 # The left hand holds the watch, the right hand a screwdriver above it.
-hand((-86, 334, 666), (.62, .66, -.1), (.1, .1, 1), 1, [(.35, .5, .45), (.32, .5, .45), (.36, .55, .5), (.45, .6, .5)])
+hand((-86, 334, 666), (.62, .66, 0), Z,
+     [((9, 389, 664), (10, 403, 676), (7, 416, 690)),
+      ((-2, 411, 659), (-1, 428, 674), (-5, 435, 689)),
+      ((-22, 426, 654), (-18, 440, 669), (-21, 444, 686)),
+      ((-45, 430, 659), (-40, 440, 670), (-39, 441, 684))],
+     ((-24, 340, 688), (-10, 356, 698), (-11, 375, 702)))
 watch((-32, 402, 684), (.05, .5, 1))
-hand((86, 334, 672), (-.6, .66, .12), (-.55, -.25, -.7), 1, [(.55, .7, .4), (.75, .9, .6), (.95, 1.1, .7), (1.1, 1.1, .7)])
-turn(V((18, 398, 700)), V((.45, -.25, .86)).normalized(), [(-14, 1.4, "b9bcbc"), (12, 1.6, brass), (13, 5), (46, 5.5), (52, 3), (53, 6), (57, 6), (58, .2)], brass, 6, False)
+hand((86, 334, 672), (-.6, .66, .12), (-.55, -.25, -.7),
+     [((30, 403, 717), (9, 414, 723), (-4, 405, 716)),
+      ((37, 420, 701), (18, 426, 705), (6, 409, 703)),
+      ((40, 428, 684), (23, 429, 683), (18, 416, 678)),
+      ((47, 423, 668), (34, 424, 663), (27, 411, 664))],
+     ((28, 348, 702), (5, 369, 718), (0, 390, 716)))
+# The tip rests on the dial, just inside the brass rim.
+axis = V((.65, -.23, .72)).normalized()
+turn(V((-12, 405, 687.4))+14*axis, axis, [(-14, 1.4, "b9bcbc"), (12, 1.6, brass), (13, 5), (46, 5.5), (52, 3), (53, 6), (57, 6), (58, .2)], brass, 6, False)
 model = emit("Aurel")
 weather(model)
 export("aurel")

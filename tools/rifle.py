@@ -35,30 +35,33 @@ def notches(p, d, r, count, long, color, wide=1, start=0):
 # ---- Kestrel. Most of the stock is out of the picture.
 solid(rounded([(18,8),(168,8),(150,-25),(30,-60)], 6), -14, 14, poly, 3)
 drum((0, 80, -7), Y, 190, 15, gun, 20)
-lathe((0, 250, -7), Y, [(0,18),(1.5,19.5),(9,19.5),(10.5,18)], steel, 24, .8)
+lathe((0, 250, -7), Y, [(0,18),(1.5,19.5),(11,19.5),(12.5,18)], steel, 24, .8)
 for i in range(6):
     e = i*tau/6
-    block((19*cos(e), 251.5, -7+19*sin(e)), (4, 4, 4), ink, .4)
+    out = X*cos(e)+Z*sin(e)
+    block(V((0, 252, -7))+out*18.5, (4, 4, 3.6), ink, .4, axes=(Y.cross(out), Y, out))
 solid(rounded([(-22,-32),(-22,14),(-14,21),(14,21),(22,14),(22,-32)], [0,3,4,4,3,0]), 262, 272, gun, 2, front, wear=.8)
 solid([(302,-47),(343,-46),(335,-71),(315,-157),(265,-146),(281,-121),(298,-67)], -16, 16, poly, 3)
 
 # Lower receiver, with a deep panel in the magazine well.
-lower = [(270,0),(510,0),(510,-57),(443,-75),(427,-70),(413,-37),(350,-37),(341,-58),(302,-52),(300,-32),(270,-26)]
+lower = [(270,-12),(510,-12),(510,-57),(443,-75),(427,-70),(413,-37),(350,-37),(341,-58),(302,-52),(300,-32),(270,-26)]
 solid(lower, -20, 20, gun, 2, wear=.8, holes=[(window((0, 386, -28), Y, Z, 44, 9, 0, .3), L, 1.2, dark, .5)])
-well = [(window((0, 470, -42), Y, Z, 62, 26, -.16, .22), L, 1.5, dark, .7)]
+well = [(window((0, 470, -42), Y, Z, 62, 26, -.16, .22), L, .75, dark, .7)]
 solid([(414,-18),(511,-18),(513,-60),(435,-77)], -23.4, 23.4, gun, 1.8, wear=.85, holes=well)
 solid([(431,-68),(514,-53),(516,-65),(435,-83)], -25.6, 25.6, steel, 1.6, wear=1)
 for i in range(3):
     solid([(444+i*7,-51),(448+i*7,-51),(453+i*7,-36),(449+i*7,-36)], -22.4, -21.6, orange if i == 0 else crest, .2, wear=.2)
 engrave('SR4', (-21.95, 496, -46.5), -Y, Z, 6.4, edge)
-# The curved magazine has ribs, a seam and holes that show the cases.
+# One curved shell extends into the sloping well. The ribs and windows follow its bend.
 spine = [(446,506,-76), (455,514,-112), (469,527,-150), (486,543,-190)]
+shell = [(442,-60), (502,-60)] + [(b,z) for a,b,z in spine[1:]] + [(a,z) for a,b,z in spine[:0:-1]]
+holes = []
 for (a, b, z), (c, d, w) in zip(spine, spine[1:]):
-    solid([(a,z), (b,z), (d,w), (c,w)], -17, 17, mould, 1, wear=.6,
-          holes=[(window((0, (a+b+c+d)/4+6, (z+w)/2), Y, Z, 12, 24, -.3, .3), L, 1.8, brass, .5)])
+    holes.append((window((0, (a+b+c+d)/4+6, (z+w)/2), Y, Z, 12, 24, -.3, .3), L, 1.8, brass, .5))
     for f in (.12, .6):
         solid([(a+(c-a)*f+2, z+(w-z)*f), (a+(c-a)*f+22, z+(w-z)*f), (a+(c-a)*f+24, z+(w-z)*f-5), (a+(c-a)*f+4, z+(w-z)*f-5)],
               -18.6, -16, rib, .7, wear=.6)
+solid(shell, -17, 17, mould, 2, wear=.6, holes=holes)
 # Selector, its two positions, bolt catch, magazine release and pins.
 drum((-20, 344, -29), L, 3.4, 9, steel, 22, .9, .8)
 solid(rounded([(341,-25),(343,-34),(318,-42),(313,-35)], 2.5), -26.6, -22.8, gun, .9, wear=.9)
@@ -74,12 +77,12 @@ for t, z in ((304, -24), (378, -13), (492, -11)):
     pin((-20 if t < 414 else -23.4, t, z), L, 3.6)
 
 # Upper receiver: flat sides, sloping shoulders and an open action with its bolt carrier.
-shoulder = V((-11, 0, 9.5)).normalized()
+shoulder = V((-9, 0, 9.6)).normalized()
 rise = Y.cross(shoulder)
-facet = V((-18, 0, 18.4))
+facet = V((-18.7, 0, 18))
 holes = [(window((0, 391, -2), Y, Z, 166, 17, .35, .28), L, 3, ink, .9),
          (window((0, 392, -15.5), Y, Z, 224, 1.6, 0, .3), L, .9, ink, .3)]
-holes += [(window(facet+Y*t, Y, rise, 44, 4, 0, .45), shoulder, 1.4, ink, .5) for t in (338, 396, 454)]
+holes += [(window(facet+Y*t, Y, rise, 44, 4, 0, .45), shoulder, 2.4, ink, .8) for t in (338, 396, 454)]
 solid(rounded([(-23,-19),(-23,14),(-13.4,23),(13.4,23),(23,14),(23,-19)], [0,1.6,3,3,1.6,0], 2),
       270, 519, flank, 1.8, front, wear=.95, holes=holes)
 solid([(317,-9),(326,4.5),(462,4.5),(467,1),(462,-9)], -22.4, -19, iron, .9, wear=.8,
@@ -97,9 +100,10 @@ block((0, 292, 18), (22, 20, 5), dark, 1.2, .7)
 for side in sides:
     solid(rounded([(side*19,281.5),(side*36,281.5),(side*36.5,294),(side*20,299)], 2.5), 16, 20.5, steel, 1.1, (X, Y, Z), wear=.9)
     for i in range(5):
-        block((side*28.5, 283.6+i*2.7, 20.6), (12, 1.3, 1), ink, .35, .9)
+        block((side*28.5, 283.6+i*2.45, 20.5), (8 if i == 4 else 12, 1.3, 1), ink, .35, .9)
     drum((side*22, 294.5, 20), Z, 1.2, 1.9, edge, 12, .4)
-rail(296, 523, 22.6, steel)
+# Keep the lower bevel of each tooth inside the flat on the rail base.
+rail(296, 523, 22.6, steel, root=8.2)
 
 # Free-floating fore-end. The slots go through the wall to the dark barrel nut.
 octagon = [(-27,-13),(-27,13),(-15,25.4),(15,25.4),(27,13),(27,-13),(15,-25.4),(-15,-25.4)]
@@ -130,7 +134,9 @@ drum(O+Y*985, Y, 5, 10, void, 16)
 for i in range(12):
     e = (i+.5)*tau/12
     out = X*cos(e)+Z*sin(e)
-    solid([(-2.4,-41),(0,-45),(2.4,-41),(2.4,41),(0,45),(-2.4,41)], 24.1, 24.5, ink, .1, (Y.cross(out), Y, out), O+Y*903, .4)
+    # Each long edge of the flute and its bevel must share both endpoints.
+    solid([(-2.4,-41),(0,-45),(2.4,-41),(2.4,41),(0,45),(-2.4,41)],
+          24.1, 24.5, ink, .1, (Y.cross(out), Y, out), O+Y*903, .4, split_edges=False)
     block(O+Y*976+out*24.3, (5, 15, .7), ink, .2, .3, (Y.cross(out), Y, out))
 
 # Cantilever mount. Each ring has a base, a cap and two screws on each side.

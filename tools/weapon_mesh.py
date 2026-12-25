@@ -43,7 +43,7 @@ def patch(points, color, out, ns=None, tint=None):
     face(points, color, ns, tint)
 
 
-def chamfer(points, color, ns, wear):
+def chamfer(points, color, ns, wear, split=True):
     """A worn edge between points 0-1 on one face and 3-2 on the next, split so the wear can vary."""
     (a, b, c, d), (e, f, g, h) = points, ns
     # Sample exposed metal more closely. Sheltered edges keep most of their finish.
@@ -52,7 +52,7 @@ def chamfer(points, color, ns, wear):
     if shades[color] == shades[steel] and up > .35 and wear >= .5:
         chip = 12 if abs((b-a).normalized().y) > .5 else 6
     wear *= min(1, .65+.55*up)
-    count = max(1, round((b-a).length/chip))
+    count = max(1, round((b-a).length/chip)) if split else 1
     for i in range(count):
         s, t = i/count, (i+1)/count
         strip = [a.lerp(b, s), a.lerp(b, t), d.lerp(c, t), d.lerp(c, s)]
@@ -107,7 +107,7 @@ def rounded(path, radius, steps=3):
     return [tuple(p) for p in out]
 
 
-def solid(path, lo, hi, color, bevel=.8, axes=(Y, Z, X), origin=(0, 0, 0), wear=.5, holes=()):
+def solid(path, lo, hi, color, bevel=.8, axes=(Y, Z, X), origin=(0, 0, 0), wear=.5, holes=(), split_edges=True):
     """An extruded part with worn edges and smooth curves. Holes are (points, normal, depth, floor[, rim])."""
     u, v, w = axes
     outline = [V(origin)+u*a+v*b for a, b in path]
@@ -165,7 +165,7 @@ def solid(path, lo, hi, color, bevel=.8, axes=(Y, Z, X), origin=(0, 0, 0), wear=
             turns = [(points[k:]+points[:k], ns[k:]+ns[:k]) for k in range(4)]
             p, n = min(turns, key=lambda pn: ((pn[1][0]-pn[1][1]).length+(pn[1][2]-pn[1][3]).length, -(pn[0][0]-pn[0][1]).length))
             if (n[0]-n[1]).length+(n[2]-n[3]).length < .7:
-                chamfer(p, color, n, wear)
+                chamfer(p, color, n, wear, split_edges)
                 continue
         face(points, color, ns, [rub(color, p, wear*1.25) for p in points])
     bm.free()
@@ -287,12 +287,13 @@ def pin(p, d, r=3, color=steel):
     lathe(p, d, [(0, r*1.2, ink), (.1, r*1.2, ink), (.11, r), (.4, r), (.9, r*.7)], color, 12, .8)
 
 
-def rail(start, stop, z, color, width=11, base=8.5):
+def rail(start, stop, z, color, width=11, base=8.5, root=None):
     """Cross slots with a chamfer on every tooth."""
     block((0, (start+stop)/2, z+2.2), (base*2, stop-start, 5), dark, .5, .3)
+    root = base+.4 if root is None else root
     t = start+3
     while t+6.4 < stop:
-        solid([(-width, z+6.4), (-base-.4, z+3.9), (base+.4, z+3.9), (width, z+6.4), (width-2.4, z+9.6), (2.4-width, z+9.6)],
+        solid([(-width, z+6.4), (-root, z+3.9), (root, z+3.9), (width, z+6.4), (width-2.4, z+9.6), (2.4-width, z+9.6)],
               t, t+6.4, color, .75, (X, Z, Y), wear=.5)
         t += 10.6
 

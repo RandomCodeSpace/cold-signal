@@ -344,8 +344,11 @@ export const freight={
       for(let i=0;i<6;i++) {
         const z=6.25+2.3*i
         frame.box(dark,s*3.03,1.88,z,.24,1.2,1.92)
-        frame.box(0x91a7ae,s*3.03,1.88,z,.26,1.04,1.77)
-        for(let j=-3;j<=3;j++) frame.box(j===-3?0xb2bdc0:0x687e8b,s*3.03,1.88+j*.14,z,.31,.083,1.78)
+        // Evening light between the slats. The backing stays solid.
+        frame.box(0x526374,s*3.03,1.88,z,.26,1.04,1.77)
+        glass.shape(pane,null,s*2.892,1.88,z,1.76,1.03,1,turned(0,-s*Math.PI/2,0))
+        for(let j=-3;j<=3;j++) frame.box(j===-3?0xb2bdc0:0x687e8b,s*3.03,1.88+j*.14,z,.34,.105,1.78)
+        for(const dz of [-.58,.58]) frame.box(0x383d41,s*2.85,1.88,z+dz,.027,1.05,.036)
         // Fold-down seats. Leave the crate bay clear.
         if(s>0 && i===4) continue
         frame.box(dark,s*2.77,.39,z,.34,.13,1.84)

@@ -4,7 +4,7 @@ import { batch, burn, covered, group, glow, scenery } from './scenery.js'
 import { project } from './surfaces.js'
 import { level, target, ground, eye, objectives, clamp, sight, cabins, guns } from './mission.js'
 
-import { createEffects, createSplashes, flakeTexture, flashTexture, smokeTexture } from './effects.js'
+import { loadEffects, createEffects, createWeather, createMuzzle } from './effects.js'
 import { soldier, guardKit } from './guard.js'
 import { arrived, progress } from './models.js'
 
@@ -139,6 +139,7 @@ async function build(state,rest,renderer,scene,fore,signal) {
   light.position.set(-2,4,-2)
   const fill=new T.HemisphereLight(0xe7f4ff,0xa7c5e0,1.35)
   fore.add(light,fill)
+  const maps=loadEffects()
   const reflect=reflections(renderer)
   const [world,model,cloth,guardModel,loadout,hands]=await Promise.all([
     scenery(scene,rest),new GLTFLoader().loadAsync('./assets/rifle.glb'),
@@ -194,7 +195,6 @@ async function build(state,rest,renderer,scene,fore,signal) {
   shell.box(0x1c2527,0,.12,0,.11,.065,.082)
   shell.finish().castShadow=false
   glow(grenade,0,.18,0,0xff3923,.7)
-  const blast=glow(scene,0,0,0,0xff9a2c,9)
   const kits=guardKit(guardModel.scene,cloth)
   const guards=state.guards.map((_,i)=>soldier(scene,kits,i,glow))
   const barrel=new T.CylinderGeometry(1,1,1,16).rotateX(Math.PI/2)
@@ -210,45 +210,13 @@ async function build(state,rest,renderer,scene,fore,signal) {
     return {body,lamp:glow(body,.12,.085,-.53,0xff290d,.95)}
   })
   const exit=objectives.at(-1)
-  // Signal smoke leaves one flare, widens and drifts with the wind.
-  const plume=smokeTexture()
-  const smoke=Array.from({length:14},(_,i)=>{
-    const puff=new T.Sprite(new T.SpriteMaterial({toneMapped:false,map:plume,transparent:true,depthWrite:false,rotation:i*2.4}))
-    scene.add(puff)
-    return puff
-  })
   const flare=burn(scene,exit.x,exit.z,.3,0x37efa8,3.4)
-  const fresh=new T.Color(0x3df0a4),stale=new T.Color(0x8fb3a6)
-  const effects=createEffects(scene)
-  const flash=new T.Sprite(new T.SpriteMaterial({toneMapped:false,map:flashTexture(),color:0xffc27a,blending:T.AdditiveBlending,depthWrite:false}))
-  const wisp=new T.Sprite(new T.SpriteMaterial({toneMapped:false,map:smokeTexture(),color:0xbfc4c8,depthWrite:false}))
-  gun.add(flash,wisp)
-  // This light stays in the scene at zero power. A new light would recompile every shader.
-  const muzzle=new T.PointLight(0xffa850,0,13,1.6)
-  scene.add(muzzle)
+  const effects=createEffects(scene,sun,flare,maps)
+  const muzzle=createMuzzle(fore,gun,eyeCam,effects)
   const from=new T.Vector3(),to=new T.Vector3()
   const heard=state.guards.map(g=>g.lastShot)
-  // Suppressed guns show a small flash.
-  const blaze={SR4:.13,V9:.1,K9:.27,M12:.4},power={SR4:3,V9:2,K9:8,M12:13}
-  let lastShot,shade=1
-  const casing=new T.Mesh(new T.CylinderGeometry(.004,.0045,.026,8),new T.MeshStandardMaterial({color:0xeeba67,metalness:.38}))
-  fore.add(casing)
-  let walk=0
-  const rain=level.id===3,storm=level.id===8
-  const stride=rain?6:3
-  const flakes=new Float32Array(stride*(rain?1500:storm?2750:level.id<3?1050:0))
-  for(let i=0;i<flakes.length;i+=stride) {
-    flakes[i]=state.player.x+Math.random()*36-18
-    flakes[i+1]=eye(state.player)+Math.random()*36-18
-    flakes[i+2]=state.player.z+Math.random()*36-18
-  }
-  const points=new T.BufferGeometry()
-  points.setAttribute('position',new T.BufferAttribute(flakes,3))
-  const weather=rain?
-    new T.LineSegments(points,new T.LineBasicMaterial({color:0xc2dff6,transparent:true,opacity:.33,depthWrite:false})):
-    new T.Points(points,new T.PointsMaterial({color:0xf1fbff,map:flakeTexture(),size:storm?.105:.074,transparent:true,opacity:.8,depthWrite:false}))
-  weather.frustumCulled=false
-  if(flakes.length) scene.add(weather)
+  let walk=0,shade=1
+  const weather=createWeather(scene,state.player,covered)
   let scale=1
   function resize() {
     const w=document.body.clientWidth,h=document.body.clientHeight
@@ -258,7 +226,6 @@ async function build(state,rest,renderer,scene,fore,signal) {
   }
   resize()
   addEventListener('resize',resize,{signal})
-  const splash=rain && createSplashes(scene,covered)
   // The camera can be above the muzzle, so start slightly low and to the right.
   function impact(hit) {
     if(hit.material!=='blast') {
@@ -289,14 +256,6 @@ async function build(state,rest,renderer,scene,fore,signal) {
       grenade.position.copy(s.frag)
       grenade.rotation.x=t*10
     }
-    const age=t-(s.blast?.time??-1)
-    blast.visible=age<.48
-    if(blast.visible) {
-      blast.position.copy(s.blast)
-      blast.position.y+=.5
-      blast.scale.setScalar(7+age*22)
-      blast.material.opacity=(1-age/.48)**2
-    }
     world.sky.position.copy(camera.position)
     world.sky.position.y+=5
     world.aircraft?.(t)
@@ -305,15 +264,6 @@ async function build(state,rest,renderer,scene,fore,signal) {
     if(world.runway) world.runway.visible=s.stage<2
     if (world.dish && s.stage<4) world.dish.rotation.y=Math.PI+.76*Math.cos(t*.36)
     world.lights.forEach(l=>l.visible=s.stage<(world.runway?2:4) && t%1.6<1)
-    smoke.forEach((m,i)=>{
-      const f=(t*.16+i/14)%1
-      m.position.set(exit.x+f*f*4.2+Math.sin(i*2.1+t*.6)*f*.5,flare.position.y+f*6.2,exit.z+Math.sin(i*1.7+t*.5)*f*.9)
-      m.scale.setScalar(.7+f*4.4)
-      m.material.color.lerpColors(fresh,stale,f)
-      m.material.opacity=Math.min(1,f*9)*(1-f)**1.4*.95
-      m.material.rotation=i*2.4+t*(i%2?.12:-.12)
-    })
-    flare.scale.setScalar(.95+.2*Math.sin(t*31)*Math.sin(t*17))
     cameras.forEach(({body,lamp},i)=>{
       const c=s.cameras[i]
       body.position.set(c.x,3.6,c.z)
@@ -331,36 +281,12 @@ async function build(state,rest,renderer,scene,fore,signal) {
         effects.tracer(from,to,.03)
       }
     })
-    for (let i=0;i<flakes.length;i+=stride) {
-      flakes[i]+=dt*(storm?8+Math.sin(t)*4:rain?3:1.5)
-      flakes[i+1]-=dt*(rain?19:1.4+i%5*.3)
-      for(let j=0;j<3;j++) {
-        const diff=flakes[i+j]-(j===0?p.x:j===1?eye(p):p.z)
-        if(Math.abs(diff)>18) flakes[i+j]-=Math.round(diff/36)*36
-      }
-      // Keep flakes outside the near plane and out of the covered rooms.
-      const x=flakes[i],z=flakes[i+2]
-      if((x-p.x)**2+(z-p.z)**2<1 || (world.runway && x>=72 && x<80 && Math.abs(z-7)<1.7) ||
-        covered(x,z)) {
-        flakes[i+1]=eye(p)+17
-      }
-      if(rain) {
-        flakes[i+3]=x-.09
-        flakes[i+4]=flakes[i+1]+.57
-        flakes[i+5]=z
-      }
-    }
-    points.attributes.position.needsUpdate=true
-    effects.animate(dt)
-    if(splash) splash(p,dt)
-    const since=t-(p.lastShot??-1)
-    muzzle.intensity=since<.07?power[p.weapon]*(1-since/.07):0
-    if(muzzle.intensity) muzzle.position.set(.15,-.1,-1.1).applyQuaternion(camera.quaternion).add(camera.position)
+    weather?.(p,t,dt)
+    effects.animate(dt,t,camera,s)
     renderer.clear()
     renderer.render(scene,camera)
     if(!input.scope) {
       for(const id in weapons) weapons[id].visible=id===p.weapon
-      flash.position.z={SR4:-1.04,K9:-.76,V9:-.79,M12:-.97}[p.weapon]
       const reload=Math.sin(p.reload/guns[p.weapon].reload*Math.PI)
       const age=t-(p.lastShot??-1)
       Slide.visible=Right.visible=Left.visible=V9.visible
@@ -379,28 +305,12 @@ async function build(state,rest,renderer,scene,fore,signal) {
         gun.position.x+=.021
       }
       gun.rotation.set(kick*.052-reload*.36-aim.pitch*.06,reload*.26,-reload*.55-aim.roll*.7+(p.prone?.115:0)+(p.weapon==='V9'?.11:0))
-      flash.visible=age<.055
-      if(flash.visible && p.lastShot!==lastShot) {
-        lastShot=p.lastShot
-        flash.material.rotation=Math.random()*6.28
-        flash.scale.setScalar(blaze[p.weapon]*(.8+Math.random()*.4))
-      }
-      const haze=age/.5
-      wisp.visible=haze<1
-      wisp.position.set(.01,.03+haze*.07,flash.position.z+.02)
-      wisp.scale.setScalar(.05+haze*.16)
-      wisp.material.opacity=.3*(1-haze)**2
+      const flash=muzzle(p,age,t,camera)
       // Dim the gun under a roof and brighten it during a shot.
       shade+=((covered(p.x,p.z)?.55:1)-shade)*Math.min(1,dt*5)
       light.intensity=2.6*shade
-      fill.intensity=1.35*(.6+.4*shade)+(flash.visible?blaze[p.weapon]*4:0)
+      fill.intensity=1.35*(.6+.4*shade)+flash
       fore.environmentIntensity=.85*shade
-      const ejection=age-(M12.visible?.28:0)
-      casing.visible=ejection>=0 && ejection<.21
-      if(casing.visible) {
-        casing.position.set(.04+1.85*ejection,.026+1.14*ejection-4.905*ejection*ejection,-.4+.35*ejection)
-        casing.rotation.set(ejection*26,ejection*31,ejection*18)
-      }
       renderer.clearDepth()
       renderer.render(fore,eyeCam)
     }
@@ -430,7 +340,7 @@ async function build(state,rest,renderer,scene,fore,signal) {
   await rest()
   // The browser compiles all shaders at the same time while the images go to the graphics memory.
   world.pickups(state)
-  if(splash) splash(state.player,0)
+  weather?.(state.player,0,0)
   renderer.compile(scene,camera)
   await rest()
   renderer.compile(fore,eyeCam)

@@ -906,6 +906,7 @@ export const village={
     const search=group(scene,-2,7.2,66)
     mesh(search,new T.CylinderGeometry(.2,3.6,26,32,1,true).translate(0,-13,0),shaft(0xfff2c8,.22)).rotation.x=-1.2
     for(const [x,z] of [[36,56],[37,59.5],[45,64]]) {
+      art.shade('shadow',x,.033,z,2.6,2.8,0,-Math.PI/2)
       for(let k=0;k<14;k++) {
         const a=k*Math.PI/7
         art.quad('hay',x+Math.cos(a)*.78,.7+Math.sin(a)*.78,z,1.4,.36,Math.PI/2,-a)

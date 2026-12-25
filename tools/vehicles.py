@@ -955,13 +955,27 @@ def watchtower():
     def shade(i, amount):
         kit.colors[i] = tuple(c*(1-amount) for c in kit.colors[i][:3])+(1,)
 
+    def weather(i, amount):
+        # At ground level wet surfaces reflect the blue sky and snow.
+        # Shift the colour in linear light to keep the wall bright behind the guards.
+        if not 0 < round(1000*kit.verts[i].z) <= 2800:
+            shade(i, amount)
+            return
+        r, g, b = (linear(c) for c in kit.colors[i][:3])
+        t = .45*amount*r
+        rgb = r-t, g+(.2126-.0722)/.7152*t, b+t
+        kit.colors[i] = tuple(encoded(c) for c in rgb)+(1,)
+
     def octagon(r, cut, low, high, c, bevel=0):
         first = len(kit.verts)
         plate([(p.x, p.y) for p in corners(r, cut, 0)], low, high, c, bevel, (X, Y, Z))
         if c != ice:
             for i, p in enumerate(kit.verts[first:], first):
                 drop = (high-1000*p.z)/(high-low)
-                shade(i, drop*(.34 if not low else .14))
+                if low == 1210:
+                    shade(i, (drop-.5)*.05)
+                else:
+                    weather(i, drop*(.34 if not low else .14))
 
     octagon(1575, 170, 0, 720, plinth, 46)
     # Snow lies on the ledge. Each concrete lift has its own tone and a dark joint.
@@ -989,7 +1003,7 @@ def watchtower():
         # On the two window faces, the sill keeps the concrete directly below it damp.
         if abs(p.x) > 1.37 and abs(p.y) < .1:
             wet += .18 if z in (2800, 4960) else .09 if z in (1190, 3904) else 0
-        shade(i, wet*runoff)
+        weather(i, wet*runoff)
     octagon(1398, 164, 1210, 1390, "d9532b")
     octagon(1402, 166, 5650, 6000, "d9532b")
     for out in (X, Y, -X, -Y):
@@ -1003,7 +1017,7 @@ def watchtower():
             box(at(x, y, z), (w, d, h), c, bevel, (along, out, Z))
             if c in (steel, iron, plinth):
                 for i, p in enumerate(kit.verts[first:], first):
-                    shade(i, .18*(.5+(z-p.z*1000)/h))
+                    weather(i, .18*(.5+(z-p.z*1000)/h))
 
         for z in (1990, 3340, 4430):
             for x in (-1020, -340, 340, 1020):
@@ -1077,7 +1091,7 @@ def watchtower():
     box((0, -1672, 1150), (950, 44, 2180), "56646a", 16)
     box((0, -1698, 660), (760, 20, 860), olive, 8)
     for i, p in enumerate(kit.verts[first:], first):
-        shade(i, .28*max(0, 1-p.z/.55))
+        weather(i, .28*max(0, 1-p.z/.55))
     box((0, -1700, 1740), (800, 14, 560), ink)
     for i in range(6):
         beam((-390, -1722, 1510+92*i), (390, -1722, 1510+92*i), 12, 80, steel, (Y*.6+Z).normalized())

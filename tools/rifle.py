@@ -7,8 +7,9 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
+from hands import shadow
 from weapon_mesh import (V, X, Y, Z, bake, block, drum, engrave, export, face, finish, lathe, pin, rail, rounded, screw,
-                          scuff, sides, solid, support_hand, take, trim, turn, window, worn)
+                          scuff, sides, solid, take, trim, turn, window, worn)
 
 ink, dark, gun, steel, flank, edge, bare, brass = finish(
     "Parkerized", .66, .37, "0d1114 1d2328 2d343b 414a53 525d67 7f8e97 9fabb2 a87f3e")
@@ -17,13 +18,9 @@ void, night, oxide, body, crest = finish("Black oxide", .43, .36, "10151a 222a31
 iron, silver = finish("Machined steel", .64, .31, "485562 b3bdc2")
 orange, ember, chalk = finish("Enamel", .19, .42, "ff6821 c74114 e5e4d9")
 black, rubber, ridge = finish("Elastomer", .03, .67, "0e1318 20262c 32393e")
-poly, mould, rib, leather, cloth, thread, mark = finish(
-    "Polymer", 0, .68, "15191c 20262a 2d3439 1c2226 363e45 6c767e e8622a")
-seam, weave, shell, fold = finish("Ripstop", 0, .87, "171f27 29333a 596c7b 384956")
+poly, mould, rib = finish("Polymer", 0, .68, "15191c 20262a 2d3439")
 glass, = finish("Coated optic", .35, .17, "061626")
-worn += [bare, "87949e", silver, "f0c0a0", "4a535a", "4a545b", weave, "20405a"]
-look = dict(leather=leather, cloth=cloth, dark="15191c", rubber=poly, light=rib, thread=thread, mark=mark,
-            shell=shell, fold=fold, seam=seam)
+worn += [bare, "87949e", silver, "f0c0a0", "4a535a", "4a545b", "20405a"]
 L, front = -X, (X, Z, Y)
 
 
@@ -36,8 +33,7 @@ def notches(p, d, r, count, long, color, wide=1, start=0):
         block(V(p)+out*r, (wide, long, .3), color, .05, .05, (d.cross(out), d, out))
 
 
-# ---- Kestrel. The hand and the stock come first. Most of the stock is out of the picture.
-support_hand(548, look)
+# ---- Kestrel. Most of the stock is out of the picture.
 solid(rounded([(18,8),(168,8),(150,-25),(30,-60)], 6), -14, 14, poly, 3)
 drum((0, 80, -7), Y, 190, 15, gun, 20)
 lathe((0, 250, -7), Y, [(0,18),(1.5,19.5),(9,19.5),(10.5,18)], steel, 24, .8)
@@ -236,5 +232,6 @@ for d in (Z, -X, X):
 
 scuff(46, 7, {0: "8d999f", 1: "66727c"})
 trim()
-bake("Kestrel 04", take(), limit=23900)
+# The hand is in another file. It only shades the fore-end here.
+bake("Kestrel 04", take(), [shadow('Support', (0, 70, 3.6))], limit=20300)
 export("rifle")

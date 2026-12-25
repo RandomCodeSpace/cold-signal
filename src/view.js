@@ -164,20 +164,21 @@ async function build(state,rest,renderer,scene,fore,signal) {
     const material=part.material
     if(!material) return
     if(material.name==='Parkerized') {
-      project(part.geometry,.35)
-      material.map=world.wear
+      // The green channel averages .54 in linear light. The .7 factor gives about .38 roughness.
+      project(part.geometry,.23)
+      material.map=material.roughnessMap=world.wear
       material.color.setScalar(1.7)
     } else if(material.name==='Polymer') {
       // Moulded parts have a fine, shallow grain.
-      project(part.geometry,.12)
+      project(part.geometry,.16)
       material.map=material.bumpMap=world.wear
-      material.bumpScale=.8
+      material.bumpScale=2.2
       material.color.setScalar(1.7)
     } else if(material.name==='Elastomer' && loadout.scene.getObjectById(part.id)) {
-      // Rubber of the grips. A fine scale turns the concrete grain into creases.
-      project(part.geometry,.085)
+      // The rubber on the grips has a finer grain.
+      project(part.geometry,.095)
       material.map=material.bumpMap=world.wear
-      material.bumpScale=2.4
+      material.bumpScale=1.6
       material.color.setScalar(1.5)
     }
   }

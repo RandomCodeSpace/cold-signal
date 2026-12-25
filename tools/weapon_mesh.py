@@ -14,6 +14,13 @@ from blender_mesh import *
 worn = []
 sides = (-1, 1)
 
+# The screws and the rail use the same finish as the receiver.
+ink, dark, steel = "0f1113", "1f2326", "3f464c"
+
+
+def phosphate(extra=""):
+    return finish("Parkerized", .67, .7, f"{ink} {dark} 2e3338 {steel} 4e5861 879196 aab4b9 a27a40 {extra}")
+
 
 def mix(a, b, t):
     return ''.join('%02x' % round(x+(y-x)*t) for x, y in zip(bytes.fromhex(a), bytes.fromhex(b)))
@@ -23,7 +30,9 @@ def rub(color, p, wear):
     """Uneven wear: long strokes and small chips."""
     p = V(p)
     n = noise.noise(p*.031)*.8 + noise.noise(p*.17+V((7, 3, 1)))*.75
-    return mix(color, worn[shades[color]], min(1, max(.04, wear*(.42+n*1.25))))
+    # Only the edges with frequent contact lose the whole coating.
+    contact = min(1, max(0, wear*(.29+n*1.6)))
+    return mix(color, worn[shades[color]], contact**1.5)
 
 
 def patch(points, color, out, ns=None, tint=None):
@@ -34,9 +43,15 @@ def patch(points, color, out, ns=None, tint=None):
     face(points, color, ns, tint)
 
 
-def chamfer(points, color, ns, wear, chip=26):
+def chamfer(points, color, ns, wear):
     """A worn edge between points 0-1 on one face and 3-2 on the next, split so the wear can vary."""
     (a, b, c, d), (e, f, g, h) = points, ns
+    # Sample exposed metal more closely. Sheltered edges keep most of their finish.
+    up = (e+f+g+h).normalized().z
+    chip = 26
+    if shades[color] == shades[steel] and up > .35 and wear >= .5:
+        chip = 12 if abs((b-a).normalized().y) > .5 else 6
+    wear *= min(1, .65+.55*up)
     count = max(1, round((b-a).length/chip))
     for i in range(count):
         s, t = i/count, (i+1)/count
@@ -262,19 +277,19 @@ def scuff(count, seed, tones, shift=(0, 0, 0), area=(.1, .2, 1.2, .8)):
 
 
 # These use the tones of the "Parkerized" finish.
-def screw(p, d, r=3, color='414a53'):
+def screw(p, d, r=3, color=steel):
     """A socket screw in a dark counterbore."""
-    lathe(p, d, [(0, r*1.28, "0d1114"), (.15, r*1.28, "0d1114"), (.16, r), (.9, r), (1.3, r*.8)], color, 12, .8)
-    lathe(V(p)+d*1.31, d, [(0, r*.46), (.05, r*.42)], "0d1114", 6)
+    lathe(p, d, [(0, r*1.28, ink), (.15, r*1.28, ink), (.16, r), (.9, r), (1.3, r*.8)], color, 12, .8)
+    lathe(V(p)+d*1.31, d, [(0, r*.46), (.05, r*.42)], ink, 6)
 
 
-def pin(p, d, r=3, color='414a53'):
-    lathe(p, d, [(0, r*1.2, "0d1114"), (.1, r*1.2, "0d1114"), (.11, r), (.4, r), (.9, r*.7)], color, 12, .8)
+def pin(p, d, r=3, color=steel):
+    lathe(p, d, [(0, r*1.2, ink), (.1, r*1.2, ink), (.11, r), (.4, r), (.9, r*.7)], color, 12, .8)
 
 
 def rail(start, stop, z, color, width=11, base=8.5):
     """Cross slots with a chamfer on every tooth."""
-    block((0, (start+stop)/2, z+2.2), (base*2, stop-start, 5), "1d2328", .5, .3)
+    block((0, (start+stop)/2, z+2.2), (base*2, stop-start, 5), dark, .5, .3)
     t = start+3
     while t+6.4 < stop:
         solid([(-width, z+6.4), (-base-.4, z+3.9), (base+.4, z+3.9), (width, z+6.4), (width-2.4, z+9.6), (2.4-width, z+9.6)],

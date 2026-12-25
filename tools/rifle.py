@@ -8,19 +8,18 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
 from hands import shadow
-from weapon_mesh import (V, X, Y, Z, bake, block, drum, engrave, export, face, finish, lathe, pin, rail, rounded, screw,
-                          scuff, sides, solid, take, trim, turn, window, worn)
+from weapon_mesh import (V, X, Y, Z, bake, block, drum, engrave, export, face, finish, lathe, phosphate, pin, rail, rounded,
+                          screw, scuff, sides, solid, take, trim, turn, window, worn)
 
-ink, dark, gun, steel, flank, edge, bare, brass = finish(
-    "Parkerized", .66, .37, "0d1114 1d2328 2d343b 414a53 525d67 7f8e97 9fabb2 a87f3e")
+ink, dark, gun, steel, flank, edge, bare, brass = phosphate()
 # The scope has a smooth anodised finish.
-void, night, oxide, body, crest = finish("Black oxide", .43, .36, "10151a 222a31 2b333b 3a444e 626f7a")
-iron, silver = finish("Machined steel", .64, .31, "485562 b3bdc2")
+void, night, oxide, body, crest = finish("Black oxide", .46, .36, "101316 22272b 2b3035 3a4147 646d73")
+iron, silver = finish("Machined steel", .72, .31, "4c555d b4bbbe")
 orange, ember, chalk = finish("Enamel", .19, .42, "ff6821 c74114 e5e4d9")
-black, rubber, ridge = finish("Elastomer", .03, .67, "0e1318 20262c 32393e")
-poly, mould, rib = finish("Polymer", 0, .68, "15191c 20262a 2d3439")
+black, rubber, ridge = finish("Elastomer", 0, .77, "0c0d0d 171918 252726")
+poly, mould, rib = finish("Polymer", 0, .82, "171a1b 232626 292c2b")
 glass, = finish("Coated optic", .35, .17, "061626")
-worn += [bare, "87949e", silver, "f0c0a0", "4a535a", "4a545b", "20405a"]
+worn += [bare, "858f94", silver, "f0c0a0", "363835", "383b39", "20405a"]
 L, front = -X, (X, Z, Y)
 
 

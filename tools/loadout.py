@@ -8,18 +8,17 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
 from hands import shadow
-from weapon_mesh import (V, X, Y, Z, bake, block, drum, engrave, export, finish, hoop, lathe, pin, rail,
+from weapon_mesh import (V, X, Y, Z, bake, block, drum, engrave, export, finish, hoop, lathe, phosphate, pin, rail,
                           rounded, screw, scuff, sides, solid, take, trim, turn, window, worn)
 
-ink, dark, gun, steel, flank, edge, bare, brass = finish(
-    "Parkerized", .66, .37, "0d1114 1d2328 2d343b 414a53 525d67 7f8e97 9fabb2 a87f3e")
+ink, dark, gun, steel, flank, edge, bare, brass, groove, rim = phosphate("76532a c49a58")
 poly, mould, rib, orange, red, lime, lens = finish(
-    "Polymer", 0, .6, "15191c 20262a 2d3439 fb6a2c 84261f d6f5ae 0b2a3a")
-black, grip, pad = finish("Elastomer", .03, .72, "0b0f12 1a2023 262e33")
+    "Polymer", 0, .82, "171a1b 232626 292c2b fb6a2c 84261f d6f5ae 0b2a3a")
+black, grip, pad = finish("Elastomer", 0, .77, "0c0d0d 171918 252726")
 # The tone that shows through a worn edge of each finish.
-worn += [bare, "525d64", "39434a"]
+worn += [bare, "383b39", "363835"]
 L = -X
-scars = {0: "8d999f", 1: "475057"}
+scars = {0: "8d999f", 1: "45494a"}
 
 
 def paint(y, n, x, z):
@@ -33,7 +32,7 @@ def pistol_grip(t):
     solid([(t-37,-23),(t+37,-30),(t+15,-132),(t-43,-132),(t-50,-107),(t-36,-62)], -19, 19, poly, 4, wear=.3)
     for side in sides:
         solid([(t-27,-46),(t+24,-46),(t+8,-122),(t-34,-122),(t-39,-104),(t-28,-66)],
-              side*18, side*21, grip, 1.2, wear=.3)
+              side*19.5-1.5, side*19.5+1.5, grip, 1.2, wear=.3)
 
 
 # The hands are in another file. They only shade the weapons here.
@@ -304,10 +303,10 @@ for i in range(4):
     t = 262+i*28
     p = V((-41.5, t, 0))
     lathe(p, Z, [(-36,8.4),(-33,10),(22,10)], red, 18, .3)
-    lathe(p, Z, [(21,10.3),(28,10.3),(29,9.8,brass),(30.4,10.2,brass),(31.2,11.4,brass),(32.8,11.4,brass),(33.6,10.6,brass)], brass, 26, .5)
+    lathe(p, Z, [(21,10.3),(28,10.3,rim),(29,9.8,groove),(30.4,10.2,brass),(31.2,11.4,brass),(32.8,11.4,rim),(33.6,10.6,brass)], brass, 26, .5)
     for text, y in (('12', 5.2), ('70', -8.4)):
         engrave(text, p+V((-2.9, y, 33.6)), X, Y, 3, "5d4420", .2)
-    lathe(p, Z, [(33.62,4.6,ink),(33.7,4.2),(33.7,3.8,steel),(33.9,3.2,steel)], ink, 14, .5)
+    lathe(p, Z, [(33.62,4.6,ink),(33.7,4.2),(33.7,3.8,edge),(33.9,3.2,steel)], ink, 14, .5)
     for z in (-23, -2):
         lathe(p, Z, [(z,11),(z+.8,12.4),(z+8.2,12.4),(z+9,11)], poly, 18, .6)
         block((-31.5, t, z+4.5), (9, 15, 9), poly, .8, .5)

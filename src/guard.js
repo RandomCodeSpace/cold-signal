@@ -104,7 +104,7 @@ export function guardKit(root,cloth) {
   // Lower the print contrast so the folds still read in shadow.
   context.fillStyle='#77797d'
   context.fillRect(0,0,512,512)
-  context.globalAlpha=.73
+  context.globalAlpha=.93
   context.drawImage(cloth.image,0,0,512,512)
   // A second band of faded weave softens the flat webbing and armour plates.
   context.globalAlpha=.36
@@ -128,7 +128,7 @@ export function guardKit(root,cloth) {
   const set=guardGeometry(root,new T.Color(dye)).map((geometry,i)=>({
     ...geometry,
     material:new T.MeshPhongMaterial({
-      map,bumpMap:map,bumpScale:1,vertexColors:true,color:new T.Color([0xeff6ff,0xe8f7ff,0xe8dac3][i]).multiplyScalar(1.27),
+      map,bumpMap:map,bumpScale:1,vertexColors:true,color:new T.Color([0xeff6ff,0xe8f7ff,0xe8dac3][i]).multiplyScalar(1.3),
       specular:0x161818,shininess:16
     }),
     muzzle:i===1?-1.19:-1.05

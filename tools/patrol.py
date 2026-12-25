@@ -359,8 +359,10 @@ def pair(make, w, y0, y1, z0, z1):
     return [make(s) for s in sides], [((108*s-w, y0, z0), (108*s+w, y1, z1)) for s in sides]
 
 
-form("thigh", *pair(thigh, 150, -150, 150, 436, 940), 9, 76, 620, cloth, 9, lambda p: (p[:, 2] < 452) | (p[:, 2] > 926))
-form("shin", *pair(shin, 120, -130, 130, 180, 512), 8, 56, 480, mud(290, cloth), 9, lambda p: p[:, 2] > 500)
+# The leg panels cross a darker part of the print. Keep their original cloth tint.
+trousers = "edeeed"
+form("thigh", *pair(thigh, 150, -150, 150, 436, 940), 9, 76, 620, trousers, 9, lambda p: (p[:, 2] < 452) | (p[:, 2] > 926))
+form("shin", *pair(shin, 120, -130, 130, 180, 512), 8, 56, 480, mud(290, trousers), 9, lambda p: p[:, 2] > 500)
 form("shin", *pair(shaft, 90, -100, 100, 58, 240), 8, 40, 96, mud(120, leather), 4, lambda p: p[:, 2] > 226, surface="paint")
 form("foot", *pair(boot, 80, -110, 236, 0, 180), 8, 70, 170, scuffed, 2, surface="paint")
 for s in sides:
@@ -595,11 +597,19 @@ def sleeve(points, seed):
     return field
 
 
+def support_cloth(p, n):
+    # The pale part of the print runs over the front of the support sleeve.
+    # Fade the correction around the elbow so its darker underside keeps its detail.
+    pale = np.clip(.61+.7*n[:, 1]+.24*n[:, 2], 0, 1)
+    bounce = np.clip(-n[:, 2]*1.3, 0, 1)
+    return rgb(cloth)*(1-.34*pale+.18*bounce)[:, None]
+
+
 sleeves = [sleeve(points, i*2.1) for i, points in enumerate(arms)]
 bounds = [((80,-120,1090), (430,430,1550)), ((-330,-120,1110), (120,600,1550))]
 for wide, count, detail in ((8, 92, False), (0, 682, True)):
-    for field, (lo, hi) in zip(sleeves, bounds):
-        sculpt(lambda p: field(p) + wide, lo, hi, 13 if wide else 9, count, cloth, relief=.5 if wide else 1.2, soft=13 if wide else 4)
+    for field, (lo, hi), tone in zip(sleeves, bounds, ("e7e8e7", support_cloth)):
+        sculpt(lambda p: field(p) + wide, lo, hi, 13 if wide else 9, count, tone, relief=.5 if wide else 1.2, soft=13 if wide else 4)
     part("arms", detail, "fabric")
 for points in arms:
     a, b, c = map(V, points)

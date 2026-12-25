@@ -1,162 +1,172 @@
-"""Build the Cold Signal carbine with blender -b --factory-startup -P tools/rifle.py."""
-from math import cos, sin, pi, radians, tau
+"""The SR4 carbine. Bore axis is +Y and the stock starts at 0. The player sees it from the left and above.
+
+Run blender -b -t 2 --factory-startup -P tools/rifle.py.
+"""
+from math import cos, sin, tau
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-from blender_mesh import X, Y, Z, V, basis, box, cylinder, emit, export, face, finish, loft, plate, turn
+from weapon_mesh import (V, X, Y, Z, bake, block, drum, engrave, export, face, finish, lathe, pin, rail, rounded, screw,
+                          scuff, sides, solid, support_hand, take, trim, turn, window, worn)
 
-ink, dark, oxide, body, flank, crest = finish("Black oxide", .43, .39, "151b21 222a31 2f373f 404a54 505d67 626f7a")
-iron, edge, silver = finish("Machined steel", .64, .31, "485562 8997a0 b3bdc2")
+ink, dark, gun, steel, flank, edge, bare, brass = finish(
+    "Parkerized", .66, .37, "0d1114 1d2328 2d343b 414a53 525d67 7f8e97 9fabb2 a87f3e")
+# The scope has a smooth anodised finish.
+void, night, oxide, body, crest = finish("Black oxide", .43, .36, "10151a 222a31 2b333b 3a444e 626f7a")
+iron, silver = finish("Machined steel", .64, .31, "485562 b3bdc2")
 orange, ember, chalk = finish("Enamel", .19, .42, "ff6821 c74114 e5e4d9")
-black, rubber, grip, pad = finish("Elastomer", .03, .67, "0e1318 20262c 32393e 444c52")
-seam, weave, canvas, shell, fold = finish("Ripstop", 0, .87, "171f27 29333a 414f59 596c7b 384956")
+black, rubber, ridge = finish("Elastomer", .03, .67, "0e1318 20262c 32393e")
+poly, mould, rib, leather, cloth, thread, mark = finish(
+    "Polymer", 0, .68, "15191c 20262a 2d3439 1c2226 363e45 6c767e e8622a")
+seam, weave, shell, fold = finish("Ripstop", 0, .87, "171f27 29333a 596c7b 384956")
 glass, = finish("Coated optic", .35, .17, "061626")
+worn += [bare, "87949e", silver, "f0c0a0", "4a535a", "4a545b", weave, "20405a"]
+look = dict(leather=leather, cloth=cloth, dark="15191c", rubber=poly, light=rib, thread=thread, mark=mark,
+            shell=shell, fold=fold, seam=seam)
+L, front = -X, (X, Z, Y)
 
 
-def bolt(p, d, r=3.5):
-    turn(p, d, [(0, r, ink), (.6, r, iron), (1.2, r * .78)], iron, 10)
-    cylinder(V(p) + 1.18 * d, d, .08, r * .44, ink, 6)
+def notches(p, d, r, count, long, color, wide=1, start=0):
+    """Paint marks round a dial."""
+    u = d.cross(Z if abs(d.z) < .9 else X).normalized()
+    for i in range(count):
+        e = start+i*tau/count
+        out = u*cos(e)+d.cross(u)*sin(e)
+        block(V(p)+out*r, (wide, long, .3), color, .05, .05, (d.cross(out), d, out))
 
 
-def marks(p, d, radius, angle, length, width, color):
-    u, v = basis(d)
-    a = radians(angle)
-    out = u * cos(a) + v * sin(a)
-    box(V(p) + radius * out, (width, length, .32), color, axes=(d.cross(out), d, out))
-
-
-# Folding stock, cheek riser, hinge and buffer tube.
-plate([(0, 10), (20, 13), (31, -8), (22, -111), (0, -110)], -19, 19, rubber, 3)
-plate([(18, 7), (168, 7), (156, -23), (39, -96), (20, -102)], -14, 14, oxide, 3)
-plate([(30, -29), (117, -29), (44, -77), (30, -75)], -15, 15, ink)
-plate([(30, -35), (98, -35), (44, -68), (30, -68)], -15.5, 15.5, dark)
-cylinder((0, 80, -7), Y, 192, 15, iron, 16)
-turn((0, 0, -7), Y, [(164, 19), (171, 19), (174, 17), (220, 17), (222, 16)], dark, 16)
-for t in (226, 237, 248):
-    cylinder((0, t, -7), Y, 8, 18, oxide, 16)
-plate([(22, -25), (22, 9), (38, 17), (158, 17), (184, 7), (184, -15), (153, -25)], -22, 22, body, 4)
-plate([(29, -4), (29, 12), (41, 19), (151, 19), (161, 15), (149, -2)], -23, 23, rubber, 2)
-box((0, 264, -6), (46, 24, 54), dark, 3)
-cylinder((-21, 265, -33), Z, 55, 7, iron)
-for z in (-29, 6):
-    cylinder((-21, 265, z), Z, 12, 8, oxide)
-
-# Lower receiver, magwell and magazine.
-plate([(270, 0), (510, 0), (510, -57), (443, -75), (427, -70), (413, -37),
-       (350, -37), (341, -58), (302, -52), (300, -32), (270, -26)], -20, 20, body, 2.5)
-plate([(416, -20), (511, -20), (513, -59), (435, -76)], -23, 23, oxide, 2)
-plate([(432, -68), (513, -54), (515, -65), (436, -82)], -25, 25, iron, 1.5)
-mag = [(441, -75), (507, -62), (514, -115), (544, -187), (481, -205), (454, -143)]
-plate(mag, -17, 17, dark, 3)
-for t in (451, 469, 487):
-    plate([(t, -84), (t + 11, -82), (t+21, -136), (t+41, -184),
-           (t+30, -187), (t+10, -139)], -18, 18, body, 1.5)
-plate([(476, -197), (541, -179), (547, -192), (481, -211)], -20, 20, rubber, 2)
-plate([(451, -113), (515, -105), (517, -114), (453, -122)], -19, 19, oxide, 1)
-plate([(302, -47), (343, -46), (335, -71), (315, -157), (265, -146),
-       (281, -121), (298, -67)], -16, 16, rubber, 3)
-plate([(305, -66), (330, -70), (310, -144), (281, -139)], -17, 17, grip, 1.8)
+# ---- Kestrel. The hand and the stock come first. Most of the stock is out of the picture.
+support_hand(548, look)
+solid(rounded([(18,8),(168,8),(150,-25),(30,-60)], 6), -14, 14, poly, 3)
+drum((0, 80, -7), Y, 190, 15, gun, 20)
+lathe((0, 250, -7), Y, [(0,18),(1.5,19.5),(9,19.5),(10.5,18)], steel, 24, .8)
 for i in range(6):
-    box((0, 310 - 3 * i, -78 - 10 * i), (35, 24, 3), rubber)
-plate([(342, -60), (346, -74), (407, -74), (418, -40), (424, -40), (411, -80), (339, -80), (335, -60)], -7, 7, oxide, 1)
-plate([(378, -35), (390, -35), (383, -53), (387, -64), (379, -59), (376, -50)], -4, 4, iron, 1)
+    e = i*tau/6
+    block((19*cos(e), 251.5, -7+19*sin(e)), (4, 4, 4), ink, .4)
+solid(rounded([(-22,-32),(-22,14),(-14,21),(14,21),(22,14),(22,-32)], [0,3,4,4,3,0]), 262, 272, gun, 2, front, wear=.8)
+solid([(302,-47),(343,-46),(335,-71),(315,-157),(265,-146),(281,-121),(298,-67)], -16, 16, poly, 3)
 
-# Split receiver shell, action, selector, charging handle.
-plate([(269, -16), (269, 15), (286, 24), (513, 24), (519, 16), (519, -19), (282, -19)], -23, 23, flank, 3)
-plate([(276, 9), (288, 21), (506, 21), (511, 16), (511, 6), (298, 6)], -24, 24, body, 1)
-box((0, 395, -18), (45, 229, 2), ink)
-plate([(307, -12), (324, 5), (465, 5), (472, 0), (467, -12)], -24.1, 24.1, ink)
-plate([(323, -9), (333, 2), (460, 2), (463, -2), (459, -9)], -24.5, 24.5, iron)
-for t in (332, 369, 453):
-    box((0, t, -4), (49.3, 1.6, 10), ink)
-box((0, 289, 12), (76, 18, 11), dark, 2)
-for side in (-1, 1):
-    box((side * 35, 287, 13), (14, 27, 14), oxide, 1.8)
-    for t in (280, 285, 290, 295):
-        box((side * 35, t, 20), (12, 2.5, 1.1), iron)
-    for t, z in [(290, -5), (477, 12), (502, -6)]:
-        bolt((side * 23.7, t, z), side * X)
-    for t, z in [(304, -24), (394, -28), (490, -44)]:
-        bolt((side * 20, t, z), side * X, 4)
-    cylinder((side * 20, 344, -29), side * X, 4, 9, dark)
-    bolt((side * 24, 344, -29), side * X)
-plate([(342, -26), (343, -34), (316, -40), (314, -33)], -26, -22, orange, 1)
-box((-24, 422, -18), (7, 13, 31), dark, 1)
-box((-28, 421, -11), (5, 19, 14), iron, 1)
-for t in range(415, 429, 4):
-    box((-31, t, -11), (1, 2, 12), oxide)
+# Lower receiver, with a deep panel in the magazine well.
+lower = [(270,0),(510,0),(510,-57),(443,-75),(427,-70),(413,-37),(350,-37),(341,-58),(302,-52),(300,-32),(270,-26)]
+solid(lower, -20, 20, gun, 2, wear=.8, holes=[(window((0, 386, -28), Y, Z, 44, 9, 0, .3), L, 1.2, dark, .5)])
+well = [(window((0, 470, -42), Y, Z, 62, 26, -.16, .22), L, 1.5, dark, .7)]
+solid([(414,-18),(511,-18),(513,-60),(435,-77)], -23.4, 23.4, gun, 1.8, wear=.85, holes=well)
+solid([(431,-68),(514,-53),(516,-65),(435,-83)], -25.6, 25.6, steel, 1.6, wear=1)
 for i in range(3):
-    plate([(447 + i*8, -52), (452+i*8, -52), (459+i*8, -39), (454+i*8, -39)], -23.25, -23, orange if i==0 else crest)
+    solid([(444+i*7,-51),(448+i*7,-51),(453+i*7,-36),(449+i*7,-36)], -22.4, -21.6, orange if i == 0 else crest, .2, wear=.2)
+engrave('SR4', (-21.95, 496, -46.5), -Y, Z, 6.4, edge)
+# The curved magazine has ribs, a seam and holes that show the cases.
+spine = [(446,506,-76), (455,514,-112), (469,527,-150), (486,543,-190)]
+for (a, b, z), (c, d, w) in zip(spine, spine[1:]):
+    solid([(a,z), (b,z), (d,w), (c,w)], -17, 17, mould, 1, wear=.6,
+          holes=[(window((0, (a+b+c+d)/4+6, (z+w)/2), Y, Z, 12, 24, -.3, .3), L, 1.8, brass, .5)])
+    for f in (.12, .6):
+        solid([(a+(c-a)*f+2, z+(w-z)*f), (a+(c-a)*f+22, z+(w-z)*f), (a+(c-a)*f+24, z+(w-z)*f-5), (a+(c-a)*f+4, z+(w-z)*f-5)],
+              -18.6, -16, rib, .7, wear=.6)
+# Selector, its two positions, bolt catch, magazine release and pins.
+drum((-20, 344, -29), L, 3.4, 9, steel, 22, .9, .8)
+solid(rounded([(341,-25),(343,-34),(318,-42),(313,-35)], 2.5), -26.6, -22.8, gun, .9, wear=.9)
+block((-26.7, 320, -37), (.5, 7, 2.4), orange, .1, .1)
+engrave('FIRE', (-20, 330, -15.5), -Y, Z, 4.4, chalk)
+engrave('SAFE', (-20, 366, -15.5), -Y, Z, 4.4, chalk)
+solid(rounded([(410,-31),(434,-31),(436,-22),(430,-2),(414,-2),(408,-20)], 2.5), -28, -20, steel, 1.2, wear=.9)
+for i in range(6):
+    block((-28.4, 422, -27+i*4), (1.4, 15, 1.7), dark, .45, .8)
+drum((-20, 398, -27), L, 7, 6, gun, 20, .9, .8)
+turn((-20, 398, -27), L, [(3,6.4),(6,6.4)], dark, 28, False, teeth=.6)
+for t, z in ((304, -24), (378, -13), (492, -11)):
+    pin((-20 if t < 414 else -23.4, t, z), L, 3.6)
 
-# Octagonal free-floating fore-end. Open slots between the ribs reveal the barrel.
-cylinder((0, 513, 0), Y, 302, 12, dark, 16)
-for t in (521, 540, 691, 764, 797):
-    cylinder((0, t, 0), Y, 9, 16, iron, 16)
-cross = [(-27, -13), (-15, -26), (15, -26), (27, -13), (27, 13), (15, 25), (-15, 25), (-27, 13)]
-for a, b in [(516, 548), (774, 787)]:
-    plate(cross, a, b, oxide, 2, (X, Z, Y))
-    for side in (-1, 1):
-        bolt((side*27, a+7, -5), side*X)
-box((0, 661, 22), (31, 230, 6), body, 1)
-box((0, 661, -23), (31, 230, 6), body, 1)
-for s in (-1, 1):
-    for z in (-1, 1):
-        plate([(s*27, z*6), (s*27, z*13), (s*15, z*25), (s*11, z*21), (s*21, z*11), (s*21, z*6)],
-              545, 776, body, .9, (X, Z, Y))
-    for t in range(548, 774, 38):
-        plate([(t, -9), (t+10, -9), (t+17, 9), (t+7, 9)], min(20*s,27*s), max(20*s,27*s), body, .8)
-    for t in range(552, 774, 19):
-        box((s*20.8, t, 19.45), (7, 12, .45), ink, axes=((X*s-Z).normalized(), Y, (X*s+Z).normalized()))
-    for t in (534, 541):
-        box((s*27.1, t, 0), (.6, 3, 19), orange)
-box((0, 535, 25), (18, 504, 6), dark)
-for t in list(range(295, 523, 10)) + list(range(533, 786, 10)):
-    plate([(-8, 26), (8, 26), (11, 29), (9, 32), (-9, 32), (-11, 29)],
-          t, t+6, body if t < 523 else oxide, axes=(X, Z, Y))
-box((0, 638, -27), (29, 114, 8), rubber, 1.5)
+# Upper receiver: flat sides, sloping shoulders and an open action with its bolt carrier.
+shoulder = V((-11, 0, 9.5)).normalized()
+rise = Y.cross(shoulder)
+facet = V((-18, 0, 18.4))
+holes = [(window((0, 391, -2), Y, Z, 166, 17, .35, .28), L, 3, ink, .9),
+         (window((0, 392, -15.5), Y, Z, 224, 1.6, 0, .3), L, .9, ink, .3)]
+holes += [(window(facet+Y*t, Y, rise, 44, 4, 0, .45), shoulder, 1.4, ink, .5) for t in (338, 396, 454)]
+solid(rounded([(-23,-19),(-23,14),(-13.4,23),(13.4,23),(23,14),(23,-19)], [0,1.6,3,3,1.6,0], 2),
+      270, 519, flank, 1.8, front, wear=.95, holes=holes)
+solid([(317,-9),(326,4.5),(462,4.5),(467,1),(462,-9)], -22.4, -19, iron, .9, wear=.8,
+      holes=[(window((0, 420, -2), Y, Z, 44, 6.5, .35, .3), L, 1.2, ink, .4)])
+for t in (338, 344, 350, 356, 362):
+    solid([(t,-8),(t+2.6,-8),(t+6.6,3.6),(t+4,3.6)], -22.9, -22, ink, .25, wear=.9)
+engrave('CAL. 7.62', (-23, 510, 5), -Y, Z, 4.2, edge)
+engrave('NO. 0417', (-23, 510, -2.5), -Y, Z, 3.4, crest)
+for t, z in ((282, -6), (460, 10.5), (512, -11)):
+    screw((-23, t, z), L, 2.9)
+solid(rounded([(484,-14),(505,-14),(508,-4),(488,-4)], 2), -25, -22, gun, .8, wear=.8)
+# Charging handle with a latch on each side.
+solid(rounded([(-37,280),(37,280),(38,295),(17,302),(-17,302),(-38,295)], [4,4,3,4,4,3]), 7, 17, gun, 1.6, (X, Y, Z), wear=.9)
+block((0, 292, 18), (22, 20, 5), dark, 1.2, .7)
+for side in sides:
+    solid(rounded([(side*19,281.5),(side*36,281.5),(side*36.5,294),(side*20,299)], 2.5), 16, 20.5, steel, 1.1, (X, Y, Z), wear=.9)
+    for i in range(5):
+        block((side*28.5, 283.6+i*2.7, 20.6), (12, 1.3, 1), ink, .35, .9)
+    drum((side*22, 294.5, 20), Z, 1.2, 1.9, edge, 12, .4)
+rail(296, 523, 22.6, steel)
 
-# Muzzle lock, heat shield and recessed end cap.
-turn((0, 0, 0), Y, [(787, 13), (795, 13), (798, 19), (814, 19), (816, 22), (821, 22)], oxide, 18)
-turn((0, 0, 0), Y, [(801, 20), (812, 20)], iron, 40, False, teeth=1.7)
-turn((0, 0, 0), Y, [(815, 19), (818, 23, dark), (829, 23, orange), (832, 23, ink),
-                    (834, 22), (844, 24), (958, 24), (965, 23, dark), (990, 23),
-                    (997, 21, iron), (1000, 19, ink), (1000, 9), (992, 9)], oxide, 24, False)
-cylinder((0, 991, 0), Y, 1, 10, black, 24)
-for t in (845, 853, 951, 968, 977, 986):
-    turn((0, 0, 0), Y, [(t, 24.4), (t+2.5, 24.4)], ink, 24, False)
-for a in range(0, 360, 30):
-    marks((0, 903, 0), Y, 24, a, 76, 6, dark)
-    marks((0, 869, 0), Y, 24.2, a, 7, 3, iron)
+# Free-floating fore-end. The slots go through the wall to the dark barrel nut.
+octagon = [(-27,-13),(-27,13),(-15,25.4),(15,25.4),(27,13),(27,-13),(15,-25.4),(-15,-25.4)]
+slope = V((-12.4, 0, 12)).normalized()
+climb = Y.cross(slope)
+side = V((-21, 0, 19.2))
+under = V((-12.4, 0, -12)).normalized()
+holes = [(window((0, 565+i*31, 0), Y, Z, 23, 11, .4, .34), L, 6, ink, .8) for i in range(7)]
+holes += [(window(side+Y*(570+i*31), Y, climb, 21, 6.6, .3, .42), slope, 5, ink, .6) for i in range(7)]
+holes += [(window(V((-21, 562+i*31, -19.2)), Y, Y.cross(under), 21, 7, .3, .42), under, 5, ink, .6) for i in range(7)]
+solid(rounded(octagon, 1.4, 1), 546, 777, flank, 1.3, front, wear=.95, holes=holes)
+for a, b in ((516, 548), (775, 788)):
+    solid(rounded([(x*1.05, z*1.05) for x, z in octagon], 1.6, 1), a, b, gun, 1.8, front, wear=1)
+for t in (523, 781):
+    screw((-28.35, t, -5), L, 2.9)
+for t in (534, 541):
+    block((-28.35, t, 0), (.6, 3, 19), orange, .15, .15)
+rail(530, 786, 22.6, gun)
 
-# Low cantilever mount and split rings.
+# Suppressor: a locking collar, a fluted tube and a deep end cap.
+O = V((0, 0, 0))
+lathe(O, Y, [(786,13),(796,13),(798,18),(799.5,19.4),(814,19.4),(815,20.6),(816,21),(822,21)], gun, 28, .9)
+turn(O, Y, [(800,20.4),(801,21),(812,21),(813,20.4)], dark, 40, False, teeth=1.3)
+lathe(O, Y, [(815,19,ink),(818,22),(819.5,23,ink),(823,23,orange),(829,23,ink),(832,22.6),(833.4,23.8),(835,24.4),(846,24.4,ink),
+             (847,23.6,ink),(849,23.6),(850,24.4),(956,24.4),(957,23.4,ink),(960,23.4,ink),(961,24.4,gun),(990,24.4,gun),
+             (996,21.6,gun),(1000,19,ink),(1000,9,ink),(992,8)], steel, 34, .9, False)
+drum(O+Y*985, Y, 5, 10, void, 16)
+for i in range(12):
+    e = (i+.5)*tau/12
+    out = X*cos(e)+Z*sin(e)
+    solid([(-2.4,-41),(0,-45),(2.4,-41),(2.4,41),(0,45),(-2.4,41)], 24.1, 24.5, ink, .1, (Y.cross(out), Y, out), O+Y*903, .4)
+    block(O+Y*976+out*24.3, (5, 15, .7), ink, .2, .3, (Y.cross(out), Y, out))
+
+# Cantilever mount. Each ring has a base, a cap and two screws on each side.
 optic = V((0, 0, 73))
-box((0, 409, 34), (32, 144, 10), dark, 1.5)
-plate([(345, 38), (471, 38), (478, 54), (450, 54), (444, 46), (377, 46), (372, 54), (350, 54)],
-      -12, 12, flank, 1.8)
+solid(rounded([(340,33),(482,33),(482,39),(474,44),(348,44),(340,39)], 2), -15, 15, gun, 1.6, wear=.9,
+      holes=[(window((0, 411, 38.5), Y, Z, 62, 5, 0, .4), L, 2, ink, .5)])
 for t in (362, 461):
-    box((0, t, 33), (39, 29, 14), oxide, 1.5)
-    bolt((-19.5, t, 33), -X, 5.6)
-    box((0, t, 51), (29, 21, 16), body, 2)
-    turn(optic, Y, [(t-11, 19), (t-9, 22), (t+9, 22), (t+11, 19)], body, 24)
-    for s in (-1, 1):
-        box((s*21, t, 73), (11, 20, 10), oxide, 1)
-        box((s*23, t, 73), (7.2, 20.2, 1.1), ink)
+    block((0, t, 34), (41, 30, 14), gun, 1.8, .9)
+    lathe((-20.5, t, 34), L, [(0,7.4),(.8,8.2),(4,8.2),(5,7.2)], steel, 6, .9)
+    screw((-25.5, t, 34), L, 3.4)
+    solid([(-15,40),(-11,58),(11,58),(15,40)], t-10.5, t+10.5, gun, 1.6, front, wear=.8)
+    lathe(optic, Y, [(t-11,18),(t-10.4,20.6),(t-9,22.4),(t+9,22.4),(t+10.4,20.6),(t+11,18)], gun, 34, .9)
+    for s in sides:
+        block((s*22.5, t, 78), (8, 19, 9), gun, 1.4, .9)
+        block((s*22.5, t, 68), (8, 19, 9), gun, 1.4, .8)
+        block((s*22.8, t, 73), (6.4, 18, 1.4), ink, .1, .1)
         for y in (t-5, t+5):
-            bolt((s*22, y, 78), Z, 2.9)
+            screw((s*23, y, 82.5), Z, 2.3)
 
-# Ocular, main tube and objective bell.
-turn(optic, Y, [(280, 23), (284, 26), (306, 26), (312, 24), (335, 24), (345, 17),
-                (480, 17), (498, 23), (526, 23), (530, 22), (530, 19, ink), (523, 19)], oxide, 32, False)
-cylinder(optic+522*Y, Y, 1, 19.2, glass, 32)
-turn(optic, Y, [(502, 23.5), (504, 23.5)], orange, 32, False)
-turn(optic, Y, [(510, 23.6), (524, 23.6)], rubber, 48, False, teeth=.9)
-turn(optic, Y, [(281, 21.4, ink), (277, 21.4, iron), (275, 22.2, rubber), (275, 26.7),
-                (277, 28), (287, 28), (289, 27), (289, 25.8)], rubber, 40, False)
-turn(optic, Y, [(289.2, 26), (291, 26.5, orange), (293.4, 26.5, ember), (294, 26)], dark, 32, False)
-turn(optic, Y, [(295, 26.7), (306, 26.7)], dark, 72, False, teeth=1.4)
-turn(optic, Y, [(280, 19.8, dark), (278, 20, iron), (278, 21.5, ink), (281, 22)], iron, 40, False)
-
+# Main tube and objective bell.
+lathe(optic, Y, [(280,23),(284,26),(306,26),(312,24),(335,24),(345,17),(480,17),(484,18),(498,23),(500,23.8),(526,23.8),
+                 (529,22.6),(530,21.6,void),(523,19)], oxide, 40, .8, False)
+drum(optic+Y*521, Y, 1.5, 19.4, glass, 32, .2, .1)
+lathe(optic, Y, [(502,24),(502.3,24.4),(504.6,24.4),(505,24)], orange, 40, .1, False)
+turn(optic, Y, [(509,23.9),(510,24.6),(523,24.6),(524,23.9)], rubber, 56, False, teeth=.8)
+# The eyepiece fills a large part of the picture: a soft rubber lip, a steel seat and a fine knurl.
+lathe(optic, Y, [(283,19.6,void),(279,20.2,void),(277.4,21.2,iron),(276,21.8,iron),(275.4,22.6,rubber),(274.6,23.6,rubber),
+                 (274.4,25.2,rubber),(275,26.8,rubber),(276.6,28,rubber),(279,28.5,rubber),(286,28.5,rubber),(288,28,rubber),
+                 (289,27,void),(289.4,26)], rubber, 56, .5, False)
+lathe(optic, Y, [(289.2,26),(289.8,26.8,orange),(292.6,26.8,orange),(293.2,26)], ember, 56, .05, False)
+turn(optic, Y, [(293.6,26),(294.6,27),(305.4,27),(306.4,26)], night, 96, False, teeth=.8)
 # Opaque coated lens. The radial tint stays visible even with no environment map.
 def lens(x, z):
     d = (x*x + z*z) ** .5
@@ -182,70 +192,49 @@ for k in range(1, 7):
         face([p for p,c,n in patch], glass, [n for p,c,n in patch], [c for p,c,n in patch])
     rings.append(ring)
 
-# Magnification dial, throw tab and witness paint.
-turn(optic, Y, [(310, 24), (311, 27), (320, 27), (321, 28), (334, 28), (336, 24)], dark, 32, False)
-turn(optic, Y, [(322, 29.5), (333, 29.5)], grip, 64, False, teeth=1.7)
-for i in range(32):
-    marks(optic + Y*315, Y, 27.07, i*11.25, 6 if i%4==0 else 3, 1 if i%4==0 else .6, chalk if i%4==0 else edge)
-marks(optic + Y*307, Y, 26.85, -45, 7, 2, orange)
+# Magnification dial with numbers and a throw lever.
+lathe(optic, Y, [(306,24),(307,27),(308,27.6),(320,27.6),(321,28.6),(323,28.8),(334,28.8),(336,24)], night, 48, .8, False)
+turn(optic, Y, [(323,28.9),(324,29.8),(332.6,29.8),(333.6,28.9)], oxide, 72, False, teeth=1.2)
+notches(optic+Y*318, Y, 27.62, 24, 2.6, crest, .55)
+notches(optic+Y*317.4, Y, 27.64, 6, 3.8, chalk, .9)
+for i, text in enumerate(('18', '12', '9', '6', '4', '3')):
+    e = -.35+i*tau/12
+    out = X*-cos(e)+Z*sin(e)
+    engrave(text, optic+Y*315.4+out*27.66+Y.cross(out)*(1.6*len(text)), out.cross(Y), Y*-1, 3.4, chalk, .2)
 axis = V((-.65, 0, .76)).normalized()
-box(optic+Y*327+axis*33, (10, 12, 16), oxide, 1.5, (Y.cross(axis), Y, axis))
-box(optic+Y*327+axis*40.8, (7, 9, 1.4), orange, .5, (Y.cross(axis), Y, axis))
-box((0, 411, 73), (40, 39, 39), oxide, 4)
-for d in (Z, -X, X):
-    p = optic + 411 * Y
-    turn(p, d, [(17, 17), (20, 18), (23, 18), (24, 16, ink), (26, 16), (27, 17),
-                (34, 17), (35, 18), (45, 18), (46, 17, body), (46, 14, ink), (45.3, 13)], dark, 24, False)
-    cylinder(p+d*44, d, 1.4, 13.3, oxide, 24)
-    turn(p, d, [(35, 19.2), (44, 19.2)], iron, 56, False, teeth=1.3)
-    turn(p, d, [(24.3, 16.3), (25.7, 16.3)], orange, 24, False)
-    for i in range(24):
-        marks(p+d*30, d, 17.1, i*15, 5.8 if i%3==0 else 2.9, .9, chalk if i%3==0 else edge)
-    marks(p+d*21, d, 18.1, -45, 4, 2, orange)
-    # Paired peaks milled into the cap.
-    for i in (-4, 3):
-        plate([(i-6, -4), (i, 5), (i+6, -4), (i+3, -4), (i, .5), (i-3, -4)],
-              45.4, 45.6, orange if i < 0 else crest, axes=(Y, d.cross(Y), d), origin=p)
-
-wrist = V((-70, 578, -84))
-arm = V((.76, .32, .72)).normalized()
-up = arm.cross(Y).normalized()
-across = up.cross(arm)
-loft([(wrist+arm*t, r*1.07, r, color) for t,r,color in [
-    (-282,83,fold), (-220,80,shell), (-178,75,shell), (-151,80,fold), (-136,72,shell),
-    (-122,70,shell), (-108,76,fold), (-94,64,shell), (-84,67,shell), (-66,64,fold),
-    (-55,54,fold), (-50,58,shell), (-36,58,fold), (-29,45,weave)]], Y, shell, 20, True)
-loft([(wrist+arm*t, r*1.06, r, color) for t,r,color in [
-    (-45,50,seam), (-34,50,weave), (-29,45,rubber), (-25,46,grip), (-21,46,rubber),
-    (-18,44,rubber), (1,42,seam), (5,42,weave), (9,40,weave), (18,35,weave)]], Y, weave, 20)
-strap = (up * .7 - across * .71).normalized()
-strap_x = strap.cross(arm)
-box(wrist-arm*10+strap*43, (46, 24, 6), seam, 2, (strap_x, arm, strap))
-box(wrist-arm*10+strap*46, (39, 17, 3), grip, 1.3, (strap_x, arm, strap))
-for i in (-1, 0, 1):
-    box(wrist-arm*10+strap*47.6+strap_x*(i*8), (4, 11, .8), orange if i==-1 else crest, axes=(strap_x,arm,strap))
-
-# Heel, palm and reinforced web between thumb and index.
-loft([((-79,574,-94),34,32), ((-62,584,-72),41,35), ((-50,598,-55),47,36),
-      ((-35,609,-44),49,33), ((-18,620,-41),48,23), ((0,627,-42),44,18),
-      ((16,629,-43),39,11)], Y, weave, 16)
-loft([((-72,565,-69),21,17), ((-60,570,-51),30,23), ((-49,581,-32),33,22),
-      ((-41,595,-18),34,19), ((-31,610,-14),27,15), ((-27,621,-13),18,11)], Y, grip, 14)
-loft([((-54,575,-41),20,18), ((-48,583,-24),23,21), ((-43,594,-8),21,19),
-      ((-40,607,4),18,17), ((-38,621,10),16,15,seam), ((-37,625,11),15,14),
-      ((-35,640,14),15,14,grip), ((-32,653,15),14,13,rubber),
-      ((-28,663,14),11,10,rubber), ((-26,669,13),5,5)], X, canvas, 14)
-loft([((-52,585,-11),11,6), ((-53,593,1),13,9), ((-51,604,12),13,8),
-      ((-48,615,18),11,7), ((-46,619,19),9,4)], (X+Z).normalized(), rubber)
-loft([((-47,627,17),9,4), ((-46,633,20),11,6), ((-43,646,22),11,6),
-      ((-40,651,22),8,3)], (X+Z).normalized(), rubber)
+frame = (Y.cross(axis), Y, axis)
+solid(rounded([(-5,321),(5,321),(5,334),(-5,334)], 1.6), 26, 41, body, 1.2, frame, optic, .9)
 for i in range(4):
-    # Fingers curl from the underside up the far side of the handguard.
-    t = 662 - 22*i
-    end = (9,13,7,-2)[i]
-    loft([((-13,t-4,-46),11,12), ((8,t,-45),12,13), ((22,t,-41),12,13,grip),
-          ((34,t,-31),11,12,seam), ((37,t,-25),10,11), ((39,t,-15),11,12),
-          ((38,t,end-7),11,11,rubber), ((34,t,end),10,10,rubber), ((30,t,end+5),6,6)], Y, weave, 10)
+    block(optic+Y*(323.4+i*2.8)+axis*41, (7.4, 1.4, 1), night, .35, .8, frame)
+block(optic+Y*320.8+axis*36, (4, .5, 6), orange, .1, .1, frame)
 
-emit("Kestrel 04")
+# Saddle and three dials.
+solid(rounded([(-20,53.5),(-20,92.5),(20,92.5),(20,53.5)], 6), 391.5, 430.5, oxide, 2.4, front, wear=.9)
+for d in (Z, -X, X):
+    p = optic+411*Y
+    lathe(p, d, [(18,18.4),(21,18.4),(22,17.6),(24,16.4,void),(26,16.4),(27,17.4),(34,17.4),(34.8,18.2),(35.4,18.6),(46,18.6),
+                 (47.2,17.4,body),(47.4,14.6,void),(46.8,13.8,void)], night, 40, .85, False)
+    drum(p+d*45, d, 1.9, 13.7, oxide, 32, .3, .4)
+    turn(p, d, [(35.6,18.8),(36.4,19.7),(44.6,19.7),(45.4,18.8)], oxide, 60, False, teeth=1.1)
+    lathe(p, d, [(24.2,16.6),(24.4,16.9),(25.8,16.9),(26,16.6)], orange, 36, .05, False)
+    notches(p+d*32, d, 17.42, 40, 2.2, crest, .5)
+    notches(p+d*31.4, d, 17.44, 10, 3.6, chalk, .8)
+    u = d.cross(Z if abs(d.z) < .9 else X).normalized()
+    for i in range(10):
+        e = i*tau/10+.07
+        out = u*cos(e)+d.cross(u)*sin(e)
+        engrave(str(i), p+d*27.4+out*17.46, d.cross(out), d, 2.8, chalk, .2)
+    # Paired peaks cut into the cap.
+    v = (Y, d.cross(Y), d)
+    for i in (-4, 3):
+        a, b = v[:2]
+        for ring in ([(i-6,-4),(i,5),(i,.5),(i-3,-4)], [(i,5),(i+6,-4),(i+3,-4),(i,.5)]):
+            points = [p+a*x+b*y+d*47 for x, y in ring]
+            if (points[1]-points[0]).cross(points[2]-points[0]).dot(d) < 0:
+                points.reverse()
+            face(points, orange if i < 0 else crest)
+
+scuff(46, 7, {0: "8d999f", 1: "66727c"})
+trim()
+bake("Kestrel 04", take(), limit=23900)
 export("rifle")

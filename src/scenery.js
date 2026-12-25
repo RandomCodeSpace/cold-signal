@@ -2,15 +2,17 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { installModels, thaw } from './models.js'
-import { loadSurfaces } from './surfaces.js'
+import { finishes, loadSurfaces, reflectSky, weathered } from './surfaces.js'
+import { weld } from './rocks.js'
 import { kestrel, blackwing } from './levels.js'
 import { blocks, cabins, ground, rocks, level, objectives } from './mission.js'
 
 const steel=0x374755, black=0x162027, paint=0xc24729, white=0xa5b2b9
 const up=new T.Vector3(0,1,0)
-const matte=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide})
+// Painted steel and other parts without a texture. The dirt and the highlight come from the shader.
+const matte=weathered(new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}),{stain:[.2,.16,.1,.45],polish:[.025,.5,0]})
 const cube=new T.BoxGeometry(), rod=new T.CylinderGeometry(1,1,1,8)
-const rock=new T.DodecahedronGeometry(1)
+const rock=weld(new T.DodecahedronGeometry(1))
 export function group(parent,x=0,y=0,z=0) {
   const g=new T.Group()
   parent.add(g)
@@ -27,8 +29,10 @@ function mesh(parent,geometry,material,x=0,y=0,z=0) {
 export function batch(parent) {
   const parts=[]
   function shape(geometry,color,x,y,z,w,h,d,rot) {
-    const part=geometry.index?geometry.toNonIndexed():geometry.clone()
+    const part=geometry.clone()
     part.deleteAttribute('uv')
+    // Parts without an index get a plain one, because all parts of a batch need the same form.
+    if(!part.index) part.setIndex(Array.from({length:part.attributes.position.count},(_,i)=>i))
     part.scale(w,h,d)
     if (rot) part.applyQuaternion(rot)
     part.translate(x,y,z)
@@ -44,7 +48,8 @@ export function batch(parent) {
     const v=new T.Vector3(a-x,b-y,c-z)
     shape(rod,color,(x+a)/2,(y+b)/2,(z+c)/2,r,v.length(),r,new T.Quaternion().setFromUnitVectors(up,v.normalize()))
   }
-  function finish(map,metres=4) {
+  // `look` is a finished material or holds the arguments of `weathered`. A rock look projects the texture in the shader.
+  function finish(map,metres=4,look) {
     if(!parts.length) return null
     const geometry=mergeGeometries(parts)
     if(map) project(geometry,metres)
@@ -58,20 +63,21 @@ export function batch(parent) {
         color.setXYZ(i,color.getX(i)*shade,color.getY(i)*shade,color.getZ(i)*shade)
       }
     }
-    const model=mesh(parent,geometry,map?surface(map):matte)
+    const model=mesh(parent,geometry,look?.isMaterial?look:map?surface(map,true,{...finishes[map.name],metres,...look}):matte)
     model.castShadow=model.receiveShadow=true
     parts.length=0
     return model
   }
   return {box:shape.bind(null,cube),stone:shape.bind(null,rock),beam,shape,finish}
 }
-// Derive fine relief and wider grooves once per source. The ground and snow caps
-// share the pixels but use different UV transforms.
+// The relief of each image. Images without a finished relief file get one from their pixels: fine lines and wider
+// grooves. The ground and snow caps share the pixels but use different UV transforms.
 const relief=new WeakMap()
-function surface(map,vertexColors=true) {
-  // The canyon strata and cave basalt are procedural maps without file names.
-  if(!map.name && level.id!==5 && level.id!==6) return new T.MeshLambertMaterial({map,vertexColors})
-  let normal=relief.get(map.source)
+// A flat normal map keeps the same shader where relief is not necessary. It also saves the slow read of the pixels.
+const plain=new T.DataTexture(new Uint8Array([128,128,255,255]),1,1)
+plain.needsUpdate=true
+function surface(map,vertexColors=true,{flat,...look}={}) {
+  let normal=flat?plain:relief.get(map.source)
   if(!normal) {
     const width=Math.min(512,map.image.width),height=Math.min(512,map.image.height)
     const canvas=document.createElement('canvas')
@@ -82,8 +88,7 @@ function surface(map,vertexColors=true) {
     const pixels=ctx.getImageData(0,0,width,height)
     const data=pixels.data,grey=new Uint8Array(width*height)
     for(let i=0;i<grey.length;i++) grey[i]=data[4*i+1]
-    const strength={granite:1.8,concrete:3.2,siding:2.65,snow:3.1,bark:1.55}
-    const depth=128/(strength[map.name]??1.25)
+    const depth=128/1.25
     for(let y=0,i=0;y<height;y++) for(let x=0;x<width;x++,i++) {
       const dx=Math.min(3,x,width-1-x),dy=width*Math.min(3,y,height-1-y)
       const u=dx?grey[i-1]-grey[i+1]+.45*(grey[i-dx]-grey[i+dx]):0
@@ -102,7 +107,7 @@ function surface(map,vertexColors=true) {
   }
   const normalMap=normal.clone()
   normalMap.repeat.copy(map.repeat)
-  return new T.MeshLambertMaterial({map,normalMap,vertexColors})
+  return weathered(new T.MeshLambertMaterial({map,normalMap,vertexColors}),{projected:vertexColors,...look})
 }
 
 function texture(size,draw,height=size) {
@@ -188,17 +193,39 @@ function sign(scene,text,x,y,z,w,h,bg='#14212c',fg='#f4f3df') {
   // The label of a desk is shown on its screen.
   const desk=blocks.find(b=>b.kind==='desk' && Math.abs(b.x-x)<.01 && Math.abs(b.z-z)<.1)
   if(desk) return display(scene,text,x,desk.y+1.345*desk.h,desk.z+.026*desk.d,.965*consoleWidth(desk)/1.1,.53*desk.h,bg,fg,level.id>6)
-  const map=texture(256,ctx=>{
+  // Bright coloured text is a screen. All other signs are painted: they have a frame, screws and dirt, and they need light.
+  const tones=[1,3,5].map(i=>parseInt(fg.slice(i,i+2),16)),painted=Math.max(...tones)-Math.min(...tones)<96
+  const wide=384,high=Math.round(wide*h/w)
+  const map=texture(wide,ctx=>{
     ctx.fillStyle=bg
-    ctx.fillRect(0,0,256,256)
+    ctx.fillRect(0,0,wide,high)
     ctx.fillStyle=fg
-    ctx.font='bold '+Math.min(86,168*h/w)+'px sans-serif'
+    ctx.font='bold '+Math.min(129,252*h/w)+'px sans-serif'
     ctx.textAlign='center'
     ctx.textBaseline='middle'
-    ctx.fillText(text,128,128*h/w,231)
-  },Math.round(256*h/w))
+    ctx.fillText(text,wide/2,high/2,346)
+    if(!painted) return
+    ctx.strokeStyle='#0005'
+    ctx.lineWidth=6
+    ctx.strokeRect(0,0,wide,high)
+    for(let i=0;i<46;i++) {
+      ctx.fillStyle=i%3?'#0000000d':'#ffffff0b'
+      ctx.fillRect(i*97%wide,0,1+i%4,high*(.2+i*37%80/100))
+    }
+    for(const u of [11,wide-11]) for(const v of [11,high-11]) {
+      ctx.fillStyle='#0008'
+      ctx.beginPath()
+      ctx.arc(u,v+1,4.5,0,7)
+      ctx.fill()
+      ctx.fillStyle='#b9c0c4'
+      ctx.beginPath()
+      ctx.arc(u,v,3.2,0,7)
+      ctx.fill()
+    }
+  },high)
   map.anisotropy=4
-  return mesh(scene,new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map}),x,y,z)
+  const face=painted?new T.MeshLambertMaterial({map,emissiveMap:map,emissive:0x5c5c5c}):new T.MeshBasicMaterial({map})
+  return mesh(scene,new T.PlaneGeometry(w,h),face,x,y,z)
 }
 const flare=texture(128,ctx=>{
   const gradient=ctx.createRadialGradient(64,64,0,64,64,64)
@@ -301,7 +328,7 @@ function drifts(wide,deep,cx,cz) {
   function bank(x,z,dx,dz,height,i) {
     const t=.78+.18*Math.sin(x*3+z)+.15*Math.cos(z*4-x)
     const n=points.length/3
-    vertex(x,z,height*t,.28)
+    vertex(x,z,height*t,.62)
     vertex(x+dx*.4*t,z+dz*.4*t,height*t*.67,.77)
     vertex(x+dx*t,z+dz*t,-.085,.9)
     if(i) for(let j=n;j<n+2;j++) indices.push(j-3,j,j-2,j,j+1,j-2)
@@ -337,24 +364,37 @@ function drifts(wide,deep,cx,cz) {
 
 function terrain(scene,rng,map,branches,nature,bark,sprays) {
   const wide=level.east+111,deep=level.south+118,cx=(level.east-31)/2,cz=(level.south-38)/2
-  const geo=new T.PlaneGeometry(wide,deep,wide,deep).rotateX(-Math.PI/2).translate(cx,0,cz)
-  const pos=geo.attributes.position, colors=[]
+  // One metre between the points in the play area. The land outside needs fewer points.
+  function lines(from,to,near,far) {
+    const list=[]
+    for(let at=from;at<to;at+=at<near-3?Math.min(4,near-at):at<far?1:4) list.push(at)
+    return [...list,to]
+  }
+  const left=cx-wide/2,back=cz-deep/2
+  const across=lines(left,left+wide,-33,level.east+2),along=lines(back,back+deep,-40,level.south+2)
+  const geo=new T.PlaneGeometry(wide,deep,across.length-1,along.length-1).rotateX(-Math.PI/2)
+  const pos=geo.attributes.position,uv=geo.attributes.uv,colors=[]
   for(let i=0;i<pos.count;i++) {
-    const x=pos.getX(i),z=pos.getZ(i)
+    const x=across[i%across.length],z=along[i/across.length|0]
+    uv.setXY(i,(x-left)/wide,1-(z-back)/deep)
     const rough=Math.min(8,Math.max(0,x-level.east,-x-31,z-level.south,-z-38))
     const roughSnow=level===kestrel ? !indoors(x,z) : level===blackwing && z>=22
     const ripple=!roughSnow?0:Math.sin(x*1.2+z*.6)*.035+Math.cos(z*1.8-x*.61)*.03
-    pos.setY(i,ground(x,z)+rough*(Math.sin(x*.2+z*.1)*.24+rng()*.13)+ripple)
+    // Draw the river bed below the bridge and the yard below the truck. Movement keeps the deck and the truck floor.
+    const bed=level===kestrel && Math.abs(x)<3 && z>92 && z<114, bay=level===blackwing && x>69 && x<79 && Math.abs(z-7)<1.6
+    pos.setXYZ(i,x,(bay?0:ground(bed?3:x,z))+rough*(Math.sin(x*.2+z*.1)*.24+rng()*.13)+ripple,z)
     const road=level===blackwing?x>29 || Math.abs(x)<7:
       level!==kestrel?false:z>50?Math.abs(x-3*Math.sin(z*.09))<2.9:Math.min(Math.abs(x),Math.abs(z-5),Math.abs(z+12))<3 && z<25 && z> -25 && Math.abs(x)<25
     const shade=road?.58+rng()*.17:.81+rng()*.13
-    const ice=level===kestrel && z>=98 && z<=108
+    const ice=level===kestrel && z>=98 && z<=108 && Math.abs(x)<26
     colors.push(shade*(ice?.35:.84),shade*(ice?.62:.92),shade*(ice?.73:1))
   }
+  // The full grid used two random values for each point. Skip the rest, so that the trees keep their places.
+  for(let i=pos.count*2;i<(wide+1)*(deep+1)*2;i++) rng()
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   geo.computeVertexNormals()
   map.repeat.set(wide/5,deep/5)
-  const material=surface(map)
+  const material=surface(map,true,level.id===5?finishes.sand:finishes[map.name])
   material.aoMap=groundShading(wide,deep,cx,cz)
   material.emissive.set(level===blackwing?0x151f31:0x434c56)
   if(level.id===3) {
@@ -381,7 +421,8 @@ function terrain(scene,rng,map,branches,nature,bark,sprays) {
     if(distance<4) {
       const stump=distance>1 && h<8
       const name=stump?'Stump':rotation<Math.PI/2?'Spruce0':'Spruce1'
-      pose.position.set(x,y,z)
+      // The rough ground outside the play area can lie lower.
+      pose.position.set(x,y-.3*Math.max(0,distance),z)
       pose.rotation.y=rotation*2
       pose.scale.set(1,stump?1:Math.max(.88,h/13),1)
       pose.updateMatrix()
@@ -424,7 +465,7 @@ function gravel(stone,rng,{x,z,w,d},chip) {
     const a=rng()*Math.PI*2,r=.08+rng()**3*.53
     const u=x+Math.cos(a)*w*.52,v=z+Math.sin(a)*d*.53
     if(chip) stone.shape(chip,0xabb2b8,u,ground(u,v),v,r,r*.78,r*1.2,new T.Quaternion().setFromAxisAngle(up,a))
-    else stone.stone(level.id===5?0xf8ad7a:0xabb2b8,u,ground(u,v),v,r,r*.78,r*1.2)
+    else stone.stone(level.id===5?0xd9bda6:0xabb2b8,u,ground(u,v),v,r,r*.78,r*1.2)
   }
 }
 
@@ -471,25 +512,37 @@ function radar(scene) {
 function pickupView(scene,field) {
   const labels={},items=group(scene)
   let shown
+  const teal='#76ffda',dark='#09211fd9'
+  const tag=(map,wide,high)=>{
+    const sprite=new T.SpriteMaterial({map,depthWrite:false,fog:false})
+    return {sprite,wide,high}
+  }
+  // A small diamond marks an item from a distance.
+  const mark=tag(texture(64,ctx=>{
+    ctx.translate(32,32)
+    ctx.rotate(Math.PI/4)
+    ctx.fillStyle=dark
+    ctx.fillRect(-20,-20,40,40)
+    ctx.strokeStyle=ctx.fillStyle=teal
+    ctx.lineWidth=5
+    ctx.strokeRect(-17,-17,34,34)
+    ctx.fillRect(-7,-7,14,14)
+  }),.03,.03)
+  // The name replaces it near the item.
   function label(name) {
     if(!labels[name]) {
-      const map=texture(256,ctx=>{
-        ctx.fillStyle='#09211fee'
-        ctx.fillRect(0,0,256,66)
-        ctx.fillStyle='#76ffda'
-        ctx.fillRect(0,0,7,66)
-        ctx.font='bold 43px monospace'
+      const text=name.toUpperCase(),wide=26*text.length+28
+      labels[name]=tag(texture(wide,ctx=>{
+        ctx.fillStyle=dark
+        ctx.fillRect(0,0,wide,54)
+        ctx.fillStyle=teal
+        ctx.fillRect(0,50,wide,4)
+        ctx.font='bold 42px monospace'
         ctx.textAlign='center'
-        ctx.fillText(name.toUpperCase(),128,48)
-        ctx.beginPath()
-        ctx.moveTo(109,66)
-        ctx.lineTo(147,66)
-        ctx.lineTo(128,85)
-        ctx.fill()
-      },88)
-      labels[name]=new T.SpriteMaterial({map,depthWrite:false,fog:false})
+        ctx.fillText(text,wide/2,39)
+      },54),wide*.00064,54*.00064)
     }
-    return new T.Sprite(labels[name])
+    return labels[name]
   }
   return ({pickups,player},scope)=>{
     // The list changes only on a kill, a pickup or a checkpoint restore.
@@ -498,7 +551,9 @@ function pickupView(scene,field) {
       items.clear()
       for(const {x,z,item,dropped} of pickups) {
         const node=group(items,x,ground(x,z)+.045,z)
-        node.add(label(item))
+        const tags=[mark,label(item)]
+        node.add(...tags.map(({sprite})=>new T.Sprite(sprite)))
+        node.userData.tags=tags
         // Fallen guards already have a weapon in their hands.
         if(!dropped) {
           const model=field[item].clone()
@@ -510,19 +565,24 @@ function pickupView(scene,field) {
     for(const node of items.children) {
       const d=Math.hypot(player.x-node.position.x,player.z-node.position.z)
       node.visible=d<30
-      const tag=node.children[0]
-      tag.visible=!scope && d>1.4 && d<15
-      if(!tag.visible) continue
-      const w=Math.min(2.5,d*.2)
-      tag.scale.set(w,w*88/256,1)
-      tag.position.y=.72+w*.17
+      const near=d<4.5
+      for(const [i,{wide,high}] of node.userData.tags.entries()) {
+        const sprite=node.children[i]
+        sprite.visible=!scope && d>1.4 && d<15 && near===(i===1)
+        if(!sprite.visible) continue
+        // Keep the same size on the screen at each distance.
+        sprite.scale.set(d*wide,d*high,1)
+        sprite.position.y=.66+d*high/2
+      }
     }
   }
 }
 
-function supplyRoom(scene,{x,z,w,d,h,door,cache},b,glass,supplies,place,{Shutter}) {
+function supplyRoom(scene,{x,z,w,d,h,door,cache},b,glass,cement,supplies,place,{Shutter}) {
   const teal=0x52ffd7
-  b.box(steel,x,.025,z,w,.05,d)
+  cement.box(0x8d9698,x,.025,z,w,.05,d)
+  cement.box(0xa9afae,x,h-.05,z,w-.1,.05,d-.1)
+  for(const side of [-1,1]) b.box(steel,x+side*w*.3,h-.12,z,.09,.1,d-.2)
   b.box(black,door.x,(h+2.45)/2,door.z,1.86,h-2.45,.28)
   place('Frame',door.x,0,door.z)
   glass.box(teal,door.x,2.482,door.z+.3,1.75,.045,.03)
@@ -539,9 +599,24 @@ function supplyRoom(scene,{x,z,w,d,h,door,cache},b,glass,supplies,place,{Shutter
   return {shutter,stock}
 }
 
-function river(scene,b,glass,{Kite,Rotor,Fan}) {
+// Long dark fibres on grey wood. The vertex colours give the tone of each plank.
+function boards() {
+  const grain=texture(256,ctx=>{
+    ctx.fillStyle='#b9b2aa'
+    ctx.fillRect(0,0,256,256)
+    for(let i=0;i<900;i++) {
+      const y=i*73%256,x=i*151%256,w=60+i*37%180
+      ctx.fillStyle=i%3?'#2a201b2e':'#ffffff26'
+      for(const u of [0,-256]) ctx.fillRect(x+u,y,w,1+i%2)
+    }
+  })
+  grain.wrapS=grain.wrapT=T.RepeatWrapping
+  grain.anisotropy=4
+  return grain
+}
+function river(scene,b,glass,wood,{Kite,Rotor,Fan}) {
   // The deck and ice below share the same heights as movement and ballistics.
-  for(let i=0;i<60;i++) b.box(i%3?0x725947:0x524437,0,-.035,91.2+i*.4,5.4,.22,.39)
+  for(let i=0;i<60;i++) wood.box([0x8d7562,0x6f5b4b,0x7d6857,0x94806f][i*7%4],0,-.035-(i*5%7)*.003,91.2+i*.4,5.4,.22,.375)
   for(const [kind,x,y,z,w,h,d] of kestrel.bridgeRails) {
     if(kind==='lamp') {
       glass.box(0xffb044,x,y,z,w,h,d)
@@ -554,8 +629,11 @@ function river(scene,b,glass,{Kite,Rotor,Fan}) {
   for(const side of [-1,1]) {
     for(const z of [169,179]) {
       const a=3+side*4.25,y=ground(a,z)
-      b.box(steel,a,y+.24,z,.15,.64,.15)
-      glow(scene,a,y+.62,z,0xff4f20,3)
+      // A burning signal flare in the snow.
+      b.beam(0x9c3a26,a,y-.08,z,a+side*.05,y+.36,z+.03,.035)
+      b.beam(0xe6e0d0,a+side*.036,y+.24,z+.02,a+side*.042,y+.29,z+.024,.039)
+      glass.box(0xffd9b0,a+side*.054,y+.39,z+.032,.05,.07,.05)
+      glow(scene,a+side*.06,y+.46,z+.03,0xff4f20,3)
     }
   }
   // A departing utility helicopter marks the drop site.
@@ -587,7 +665,7 @@ function freight(scene,b,glass,metal,truck) {
         }
         b.box(white,x+w/2+.04,y,z+side*.72,.08,2.4,.07)
       }
-      if(w>d && !layer) sign(scene,'BW  /  '+(210+i),x+w/2+.06,y+.4,z,1.63,.42).rotation.y=Math.PI/2
+      if(w>d && !layer) sign(scene,'BW  /  '+(210+i),x+w/2+.06,y+.4,z,1.3,.36).rotation.y=Math.PI/2
     }
   }
   // Service truck with an open tailgate and a ramp into the cargo lane.
@@ -609,7 +687,7 @@ function freight(scene,b,glass,metal,truck) {
   const light=new T.PointLight(0xff471b,6,5)
   light.position.set(73.6,3.2,7)
   scene.add(light)
-  for(const [x,z] of [[62,10],[47,-14],[37,10],[74,-23]]) {
+  for(const [x,z] of [[62,10],[51.8,-14.9],[37,10],[74,-23]]) {
     b.beam(steel,x,0,z,x,8.4,z,.13)
     b.box(black,x,8.32,z,1.9,.62,.45)
     glass.box(0xfff1c2,x,8.28,z,1.78,.49,.51)
@@ -640,15 +718,15 @@ function airbase(scene,b,glass,cement,rng,place) {
     ctx.fillStyle='#f7b240'
     for(const x of [45,463]) ctx.fillRect(x,0,4,2048)
     for(let i=0;i<28000;i++) {
-      ctx.fillStyle=i%2?'#ffffff10':'#060c1550'
-      ctx.fillRect(rng()*512,rng()*2048,1+rng()*3,1+rng()*4)
+      ctx.fillStyle=i%2?'#ffffff12':'#060c1530'
+      ctx.fillRect(rng()*512,rng()*2048,1+rng(),1+rng())
     }
     ctx.fillStyle='#0d101720'
     for(let i=0;i<180;i++) ctx.fillRect((i%2?174:317)+rng()*24,rng()*2010,1+rng()*3,40+rng()*210)
   },2048)
   surface.anisotropy=8
-  const runway=mesh(scene,new T.PlaneGeometry(14,60),new T.MeshLambertMaterial({map:surface}),0,.04,-8)
-  runway.rotation.x=-Math.PI/2
+  const runway=mesh(scene,new T.PlaneGeometry(14,60).rotateX(-Math.PI/2),
+    weathered(new T.MeshLambertMaterial({map:surface}),{stain:[.3,.34,.3,.2],polish:[.02,.55,0]}),0,.04,-8)
   runway.receiveShadow=true
   const lamps=group(scene),bulbs=batch(lamps)
   for(const side of [-1,1]) {
@@ -693,8 +771,14 @@ function airbase(scene,b,glass,cement,rng,place) {
   sign(scene,'GRID',-12,1.95,16.917,1.1,.34,'#aa391d')
 
   // The command bunker has a concrete lid and a ramp below apron level.
-  cement.box(0x707c87,21,.03,-2,10.4,1.14,8.4)
-  cement.box(0x83898c,21,-3.04,-2,10,.18,8)
+  cement.box(0x707c87,21,.04,-2,10.36,1.14,8.36)
+  cement.box(0x83898c,21,-3.07,-2,10,.18,8)
+  // A strip of concrete covers the edge between the lid and the ground.
+  cement.box(0x8b959c,21,.02,-6.5,11.9,.1,.7)
+  for(const side of [-1,1]) {
+    cement.box(0x8b959c,21+side*5.55,.02,-2.1,.75,.1,8.2)
+    cement.box(0x8b959c,21+side*4.05,.02,2.35,3.75,.1,.65)
+  }
   sign(scene,'COMMAND   /   B2',21,.04,2.22,3.5,.68,'#13364b','#87eeff')
   sign(scene,'TARGETS',21,-1.68,-5.12,.91,.5,'#16424b','#70ffdd')
   for(const x of [19,23]) {
@@ -702,9 +786,14 @@ function airbase(scene,b,glass,cement,rng,place) {
     for(let j=0;j<5;j++) {
       const z=2.5+j*1.78,y=ground(21,z)+.38
       glass.box(0x77e4ff,x+(x===19?.21:-.21),y,z,.04,.12,.64)
-      glow(scene,x+(x===19?.27:-.27),y,z,0x49bcff,1.1)
+      glow(scene,x+(x===19?.27:-.27),y,z,0x49bcff,.5)
     }
-    for(const z of [-4,-1,1]) glass.box(0xffd296,x,-.61,z,2,.11,.16)
+    for(const z of [-4,-1,1]) {
+      box(steel,x,-.57,z,2.2,.08,.34)
+      for(const side of [-1,1]) box(black,x+side*1.04,-.62,z,.1,.12,.26)
+      glass.box(0xffe2b4,x,-.63,z,1.94,.05,.18)
+      glow(scene,x,-.72,z,0xffc27a,2.6).material.opacity=.34
+    }
   }
   for(const side of [-1,1]) {
     for(let i=0;i<3;i++) {
@@ -746,7 +835,8 @@ function shaft(color,opacity) {
   })
 }
 
-export async function scenery(scene) {
+// `rest` gives the browser time between two parts of the work. It fails if the player selected another chapter.
+export async function scenery(scene,rest) {
   const first=level===kestrel,second=level===blackwing
   const models=new GLTFLoader()
   const snowy=first || second || level.id===8
@@ -756,10 +846,11 @@ export async function scenery(scene) {
   const textures=[horizon?'sky/'+horizon:'ridge','spruce','snow','granite','concrete','siding']
   if(snowy) textures.push('bark','branches')
   if(level.id===4) textures.push('bark','foliage','sycamore')
-  const [props,terminals,contact,woods,maps]=await Promise.all([
+  const [props,terminals,contact,woods,maps,reliefs]=await Promise.all([
     models.loadAsync('./assets/field.glb'),models.loadAsync('./assets/props.glb'),level.id===4 && models.loadAsync('./assets/aurel.glb'),
     (snowy || level.id===4) && models.loadAsync('./assets/'+(snowy?'nature':'grove')+'.glb'),
     Promise.all(textures.map(name=>loader.loadAsync('./assets/'+name+'.webp'))),
+    Promise.all(textures.map(name=>/snow|granite|concrete|siding|bark/.test(name) && loader.loadAsync('./assets/tex/'+name+'-n.webp'))),
     installModels(scene,path=>models.loadAsync(path)),loadSurfaces(level.surfaces)
   ])
   const named=file=>Object.fromEntries(file.scene.children.map(part=>[part.name,part]))
@@ -777,6 +868,9 @@ export async function scenery(scene) {
       map.wrapS=map.wrapT=T.RepeatWrapping
       map.anisotropy=4
     }
+    if(!reliefs[i]) continue
+    reliefs[i].wrapS=reliefs[i].wrapT=T.RepeatWrapping
+    relief.set(map.source,reliefs[i])
   }
   const wear=texture(512,ctx=>{
     ctx.fillStyle='#fff'
@@ -787,6 +881,8 @@ export async function scenery(scene) {
     ctx.drawImage(granite.image,0,0,512,512)
   })
   wear.wrapS=wear.wrapT=T.RepeatWrapping
+  // Some materials show `wear` only until their own images arrive.
+  relief.set(wear.source,plain)
   wear.anisotropy=4
   for(const part of [...props.scene.children,...terminals.scene.children]) {
     project(part.geometry,1.27)
@@ -796,15 +892,31 @@ export async function scenery(scene) {
   skyMap.wrapS=horizon?T.RepeatWrapping:T.MirroredRepeatWrapping
   skyMap.repeat.set(-2,1)
   skyMap.offset.x=second?.82:.55
-  const dome=new T.CylinderGeometry(156,156,460,64,24,true)
-  const uv=dome.attributes.uv
+  const dome=new T.CylinderGeometry(156,156,460,64,22,true)
+  const {uv,position:wall}=dome.attributes
   for(let i=0;i<uv.count;i++) {
-    // Fold the clouds back above the top of the image. The edge row would stretch into streaks.
+    // Fold the clouds back above the top of the image. With 22 rows, one row of vertices is exactly at that edge.
     const v=.5+(uv.getY(i)-.5)*460/168
-    uv.setY(i,v>1?1-(v-1)*.4:v)
+    uv.setY(i,v>.999?1-(v-1)*(first?.3:.4):v)
+    // Above the image, the wall curves in to a closed top.
+    const height=(wall.getY(i)-83.6)/146.4
+    if(height>0) {
+      const r=Math.sqrt(Math.max(0,1-height*height))
+      wall.setX(i,wall.getX(i)*r)
+      wall.setZ(i,wall.getZ(i)*r)
+    }
   }
   const sky=mesh(scene,dome,
     new T.MeshBasicMaterial({map:skyMap,side:T.BackSide,fog:false}))
+  // The image runs to one point at the top. A soft spot in the mean colour of the upper edge hides that.
+  const edge={1:0x758ba2,2:0x24415d,3:0x253f4a,4:0xf0b09b,5:0xf37a42,7:0xde7e6f,8:0x294a69}[level.id]??0
+  const spot=texture(64,ctx=>{
+    const fade=ctx.createRadialGradient(32,32,0,32,32,32)
+    for(const [at,alpha] of [[0,1],[.4,.95],[.7,.5],[1,0]]) fade.addColorStop(at,'rgba(255,255,255,'+alpha+')')
+    ctx.fillStyle=fade
+    ctx.fillRect(0,0,64,64)
+  })
+  mesh(sky,new T.CircleGeometry(95,32).rotateX(Math.PI/2),new T.MeshBasicMaterial({map:spot,color:edge,transparent:true,depthWrite:false,fog:false}),0,198,0)
   scene.background=new T.Color(0x5f758c)
   scene.fog=new T.FogExp2(0x94aabc,.0118)
   const ambient=new T.HemisphereLight(0xc9e0fc,first?0x798a9c:0x97afc7,second?.96:1.95)
@@ -826,7 +938,7 @@ export async function scenery(scene) {
     5:[0xf8c594,0xe4ad78,.013,0xffe2b6,2.5,1.85],
     6:[0x112632,0x142936,.014,0x8dcaff,.5,1.6],
     7:[0xffad78,0x9c796c,.009,0xffb671,2.1,1.75],
-    8:[0x859fc4,0x92a8c1,.021,0xaecfff,1.1,1.75]
+    8:[0x859fc4,0x33455f,.021,0xaecfff,1.1,1.75]
   }[level.id]
   if(weather) {
     const [tint,haze,density,direct,power,fill]=weather
@@ -840,7 +952,8 @@ export async function scenery(scene) {
     ambient.intensity=fill
   }
   sun.castShadow=true
-  Object.assign(sun.shadow.camera,{left:-84,right:84,bottom:-104,top:104,near:.5,far:335})
+  const reach=level.id===5?100:84
+  Object.assign(sun.shadow.camera,{left:-reach,right:reach,bottom:-104,top:104,near:.5,far:335})
   sun.shadow.mapSize.set(1536,1536)
   sun.shadow.bias=-.00035
   sun.shadow.normalBias=.045
@@ -849,16 +962,16 @@ export async function scenery(scene) {
   else sun.target.position.set((level.east-31)/2,0,(level.south-38)/2)
   sun.position.multiplyScalar(2.6).add(sun.target.position)
   scene.add(sun,sun.target)
-  const ice=batch(scene),stone=batch(scene),cement=batch(scene),metal=batch(scene)
-  for(const [i,rock] of rocks.entries()) {
-    const layer=snowy && i%2?ice:stone
-    const tint=level.id===5?0xffad70:0xffffff
-    layer.shape(rock.geometry,tint,0,0,0,1,1,1)
-  }
+  const ice=batch(scene),stone=batch(scene),cement=batch(scene),metal=batch(scene),wood=batch(scene)
+  // Snow would hide the small stones, so they have a material without a cover.
+  const rubble=snowy?batch(scene):stone
+  // The shader puts the snow on the rock and on its cap, so their triangles do not show at the snow line.
+  for(const rock of rocks) stone.shape(rock.geometry,level.id===5?0xb99c86:0xffffff,0,0,0,1,1,1)
   const frost=powder.clone()
   if(!level.skipTerrain) terrain(scene,rng,level.id===3?concrete.clone():powder,trees,nature,bark,sprays)
+  await rest()
   const b=batch(scene), glass=batch(scene), {box,beam}=b
-  const cap=snowy?ice:metal,capColor=snowy?0xffffff:0x939ea9
+  const cap=snowy?ice:cement,capColor=snowy?0xffffff:0x939ea9
   const {place,finish}=fixtures(scene,parts,glass)
   const lights=[]
   const wire=texture(64,ctx=>{
@@ -869,9 +982,11 @@ export async function scenery(scene) {
   })
   wire.wrapS=wire.wrapT=T.RepeatWrapping
   const net=new T.MeshBasicMaterial({map:wire,side:T.DoubleSide,transparent:true,opacity:.58,depthWrite:false})
-  const aircraft=first?river(scene,b,glass,field):null
+  const aircraft=first?river(scene,b,glass,wood,field):null
+  // Pier of the bridge.
+  if(first) cement.box(0x9ca3a6,0,-1.6,103,4.6,2.9,22.6)
   if(second) freight(scene,b,glass,metal,field.Hauler)
-  const rooms=cabins.map(c=>supplyRoom(scene,c,b,glass,field.Supplies,place,parts))
+  const rooms=cabins.map(c=>supplyRoom(scene,c,b,glass,cement,field.Supplies,place,parts))
   const crates=blocks.filter(o=>o.kind==='crate')
   const stacks=crates.reduce((n,o)=>n+Math.round(o.h/1.3),0)
   const cases=new T.InstancedMesh(field.Crate.geometry,field.Crate.material,stacks)
@@ -921,7 +1036,10 @@ export async function scenery(scene) {
           glass.box(i===2?0xffbd73:0xffa652,center,h*.59,front+side*.1,w*.073,.82,.06)
           box(steel,center,h*.59+.17,front+side*.14,w*.073,.045,.02)
         }
-        const shine=glow(scene,x+w*.25,h*.59,front+side*.21,0xff922e,w*.65)
+        // The light lies flat on the wall. A sprite would turn to the player and come through the wall.
+        const shine=mesh(scene,new T.PlaneGeometry(1,1),new T.MeshBasicMaterial({map:flare,color:0xff922e,blending:T.AdditiveBlending,transparent:true,depthWrite:false,fog:false}),x+w*.25,h*.59,front+side*.21)
+        shine.rotation.y=side>0?0:Math.PI
+        shine.scale.setScalar(w*.65)
         shine.material.opacity=.38
         shine.scale.y*=.58
         box(steel,x+w*.25,h*.59-.55,front+side*.14,w*.39,.08,.22)
@@ -930,11 +1048,13 @@ export async function scenery(scene) {
       cap.box(capColor,x-1,h+1.12,z,2.36,.14,1.7)
       for(let j=0;j<6;j++) box(black,x-1,h+.4+j*.1,z+.84,2,.045,.05)
     } else if(kind==='crate') {
+      // On a slope, no corner stands above the ground.
+      const low=Math.min(...[-1,1].flatMap(u=>[-1,1].map(v=>ground(x+u*w/2,z+v*d/2))))
       for(let i=0;i<Math.round(h/1.3);i++) {
-        cases.setMatrixAt(index++,new T.Matrix4().makeTranslation(x,y+i*1.24+.62,z))
+        cases.setMatrixAt(index++,new T.Matrix4().makeTranslation(x,low+i*1.24+.62,z))
       }
     } else if(kind==='rock') {
-      gravel(stone,rng,{x,z,w,d},nature?.Chip.geometry)
+      gravel(rubble,rng,{x,z,w,d},nature?.Chip.geometry)
     } else if(kind==='barrier') {
       cement.box(0xdbdddf,x,.54,z,w,1.08,d)
       cap.box(capColor,x,1.15,z,w+.04,.16,d+.04)
@@ -960,7 +1080,7 @@ export async function scenery(scene) {
     cement.box(0x9ca3a6,7,0,-3,10,.06,8)
     box(steel,7,3.68,-3,10.7,.28,8.7)
     ice.box(0xffffff,7,3.88,-3,10.76,.14,8.76)
-    box(black,7,3.08,1,2.1,1,.3)
+    box(black,7,3.08,1,2.1,1,.32)
     sign(scene,'04',4,1.94,1.18,1.9,1.45,'#495966')
     sign(scene,'OPERATIONS',7,3.15,1.17,2.04,.51)
     sign(scene,'ARCHIVE',7,1.32,-5.94,.88,.51,'#16424b','#70ffdd')
@@ -970,7 +1090,15 @@ export async function scenery(scene) {
     }
     sign(scene,'SECURITY',-11.3,2.98,11.7,2.35,.61,'#af4028')
     sign(scene,'07',15,2.1,15.19,1.71,1.62)
-    box(steel,-11,4.65,-18,1.86,4,1.86)
+    // The pedestal of the radar stays clear of the dish. The turntable carries it.
+    b.shape(new T.CylinderGeometry(.34,.62,3.1,10),0x5d6b74,-11,4.2,-18,1,1,1)
+    b.shape(new T.CylinderGeometry(1,1,1,16),steel,-11,2.8,-18,1.05,.3,1.05)
+    b.shape(new T.CylinderGeometry(1,1,1,16),steel,-11,5.85,-18,.62,.26,.62)
+    beam(steel,-11,5.9,-18,-11,6.8,-18,.24)
+    for(let i=0;i<4;i++) {
+      const u=Math.sin(i*Math.PI/2+.78),v=Math.cos(i*Math.PI/2+.78)
+      beam(0x46525a,-11+u*.95,2.95,-18+v*.95,-11+u*.36,4.7,-18+v*.36,.06)
+    }
     for(const [x,y,z,h] of [[9,4.6,-19,18],[-10,4,-4,9],[15,4.55,12,6]]) {
       tower(b,x,y,z,h)
       lights.push(glow(scene,x,y+h+1.6,z,0xff3316,3))
@@ -986,7 +1114,7 @@ export async function scenery(scene) {
       }
     }
   }
-  const lamps=level.lamps??(second?[[-23,20],[4,20],[19,20],[-25,-1],[25,-10],[-18,-29],[19,-29]]:[[-17.5,18],[3,18],[26,2],[-26,-15],[15,-26],[6,1],[-17,1]])
+  const lamps=level.lamps??(second?[[-23,20],[4,20],[19,20],[-25,-1],[25,-10],[-18,-29],[19,-29]]:[[-17.5,18],[3,18],[26,2],[-26,-15],[15,-26],[3,2.2],[-17,1]])
   for(const [x,z] of lamps) {
     place('Lamp',x,0,z)
     glow(scene,x,5.43,z+.28,0xffac52,3.4)
@@ -999,18 +1127,28 @@ export async function scenery(scene) {
   if(first || second) for(const [x,z] of [[-8,46],[9,43],[-18,36],[21,39],[-10,27],[9,26]]) {
     for(let i=0;i<32;i++) {
       const a=x+rng()*6-3,c=z+rng()*4-2,y=ground(a,c)
-      beam(0x48524d,a,y-.08,c,a+rng()*.5,y+rng()*.76,c+.1,.018)
+      beam([0x7d7a62,0x918a6c,0x6b6d58][i%3],a,y-.08,c,a+rng()*.5,y+rng()*.76,c+.1,.007)
     }
   }
+  await rest()
   const grove=level.id===4 && {...named(woods),bark,sprays,sycamore}
-  const animate=level.build?.({scene,T,grove,surface,shaft,b,metal,glass,cement,ice,field,granite,trees,wear,glow,group,mesh,sign,batch,tower,texture,rng,lights,ground,blocks,sky,sun,ambient})
+  if(level.id===3) reflectSky(skyMap,level.lamps.map(([x,z])=>new T.Vector3(x,5.43,z+.28)))
+  const animate=level.build?.({scene,T,grove,surface,shaft,b,stone,metal,glass,cement,ice,field,granite,trees,wear,glow,group,mesh,sign,batch,tower,texture,rng,lights,ground,blocks,sky,sun,ambient})
+  await rest()
   finish()
   const panes=glass.finish()
   if(panes) panes.material=new T.MeshBasicMaterial({vertexColors:true})
-  stone.finish(granite,3)
+  await rest()
+  stone.finish(granite,3,{rock:true,cover:snowy?[0xdbe5ef,.5]:undefined})
+  if(snowy) rubble.finish(granite,3,{rock:true,cover:[0,9]})
+  await rest()
   ice.finish(frost,5)?.material.emissive.set(0x414a55)
+  await rest()
   cement.finish(concrete)
+  await rest()
   metal.finish(siding,2.6)
+  if(first) wood.finish(boards(),1.5,{...finishes.planks,flat:true})
+  await rest()
   b.finish()
   // Keep authored display colours, sky and additive lights independent of exposure.
   scene.traverse(({material})=>{

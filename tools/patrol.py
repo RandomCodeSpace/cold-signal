@@ -1,304 +1,1082 @@
 """Winter patrol, scout and heavy. Generate with Blender in background mode."""
+from math import cos, pi, sin, tau
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-from blender_mesh import X, Y, Z, V, box, face, cylinder, emit, export, finish, loft, oval, plate, rod, shade, turn
+import bpy
+import numpy as np
+from blender_mesh import (X, Y, Z, V, basis, blend, chamfer, cord, emit, export, face, finish, occlude,
+                          tile, turn)
 
 # All positions are in the bind pose used by the game's ten bones.
 finish("Field kit", .1, .74, "")
-rubber, black, steel, edge = "1c2126", "10151b", "49535b", "97a3aa"
-strap, web, vest, flap = "383d42", "697372", "515d61", "85908c"
-cloth, fold, snow, red = "edeeed", "b1b9ba", "fdecd8", "fa5024"
+rubber, black, steel, edge = "1d2022", "0d1013", "4a5154", "8d9594"
+strap, web, vest, flap = "383b3e", "6c6e62", "565c52", "777a68"
+leather, sole, glove, knit = "2b2623", "17181a", "2b2c2c", "2a2e32"
+armour = "565b4e"
+cloth, snow, red = "edeeed", "fdecd8", "e8481d"
+amber, blue = "e59337", "399ad3"
 sides = (-1, 1)
-common = []
+near, far = [], []
 
 
 def part(bone, detail=False, surface="paint", kit="all"):
     # The far mesh only draws the base groups. Equipment stays on the same bones.
     obj = emit(f"{bone}_{kit}_{'trim' if detail else 'base'}_{surface}")
-    if kit == "all":
-        common.append(obj)
+    (near if detail else far).append((kit, obj))
     return obj
 
 
-def stack(profile, color, x=0, y=0, n=12, fabric=False):
-    loft([((x, y, z), w, d, *(c or [color])) for z, w, d, *c in profile], X, color, n, fabric)
+# Forms are distance fields in millimetres. Each field takes an array of points.
+def ball(p, c, r):
+    q = (p - np.array(c, float))/np.array(r, float)
+    k = np.linalg.norm(q, axis=1)
+    return k*(k - 1)/np.maximum(np.linalg.norm(q/np.array(r, float), axis=1), 1e-6)
 
 
-# Insulated trousers. Narrow under the belt and cuffs, bunch above the knee pads.
+def rope(p, *points):
+    """Capsules through (x, y, z, radius)."""
+    best = np.full(len(p), 1e9)
+    for a, b in zip(points, points[1:]):
+        a, b = np.array(a, float), np.array(b, float)
+        d = b[:3] - a[:3]
+        t = np.clip((p - a[:3])@d/(d@d), 0, 1)
+        best = np.minimum(best, np.linalg.norm(p - a[:3] - t[:, None]*d, axis=1) - a[3] - t*(b[3]-a[3]))
+    return best
+
+
+def slab(p, c, half, r=10):
+    q = np.abs(p - np.array(c, float)) - np.array(half, float) + r
+    return np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(axis=1), 0) - r
+
+
+def tube(p, rows, power=2.2):
+    """Smooth stack of sections: z, half width, half depth, centre y, centre x."""
+    rows = np.array([(*r, *(0,)*(5-len(r))) for r in rows], float)
+    zs = np.linspace(rows[0, 0], rows[-1, 0], 121)
+    kernel = np.hanning(15)[1:-1]
+    kernel /= kernel.sum()
+
+    def track(k):
+        line = np.interp(zs, rows[:, 0], rows[:, k])
+        return np.interp(p[:, 2], zs, np.convolve(np.pad(line, 6, 'edge'), kernel, 'valid'))
+    w, d, cy, cx = [track(k) for k in (1, 2, 3, 4)]
+    x, y = p[:, 0] - cx, p[:, 1] - cy
+    k = (np.abs(x/w)**power + np.abs(y/d)**power)**(1/power)
+    r = np.hypot(x, y)
+    side = np.where(k > .02, r - r/np.maximum(k, .02), -np.minimum(w, d))
+    return np.maximum(side, np.abs(p[:, 2] - (zs[0]+zs[-1])/2) - (zs[-1]-zs[0])/2)
+
+
+def join(a, b, k=20):
+    h = np.maximum(k - np.abs(a-b), 0)/k
+    return np.minimum(a, b) - h*h*k/4
+
+
+def cut(a, b, k=8):
+    return -join(-a, b, k)
+
+
+def bump(x, c, w):
+    return np.exp(-((x-c)/w)**2)
+
+
+def pleat(x):
+    """Rounded crests at 1 with a narrow valley between them."""
+    return np.sqrt(np.sin(x*pi)**2 + .015)
+
+
+def drift(p, s, seed=0):
+    x, y, z = (p/s).T
+    return (np.sin(x+seed+1.7*np.sin(z*.7+seed)) + np.sin(y*1.2-seed*1.3+np.sin(x*.9)) + np.sin(z*1.1+seed*.7+np.sin(y)))/3
+
+
+def slope(field, p, e=4):
+    n = np.stack([field(p+d) - field(p-d) for d in np.eye(3)*e], 1)
+    return n/np.maximum(np.linalg.norm(n, axis=1), 1e-9)[:, None]
+
+
+def nets(field, lo, hi, step):
+    """Surface nets: one vertex in each cell that the form crosses."""
+    axes = [np.arange(a, b + step, step) for a, b in zip(lo, hi)]
+    shape = tuple(len(a) for a in axes)
+    grid = np.stack(np.meshgrid(*axes, indexing='ij'), -1).reshape(-1, 3)
+    d = field(grid).reshape(shape)
+    cells = tuple(n-1 for n in shape)
+    total, hits = np.zeros(cells + (3,)), np.zeros(cells)
+    for axis in range(3):
+        others = [k for k in range(3) if k != axis]
+        for corner in range(4):
+            start = [0, 0, 0]
+            start[others[0]], start[others[1]] = corner & 1, corner >> 1
+            stop = list(start)
+            stop[axis] = 1
+            a, b = [d[tuple(slice(o, o+n) for o, n in zip(at, cells))] for at in (start, stop)]
+            cross = (a < 0) != (b < 0)
+            t = np.where(cross, a/np.where(cross, a-b, 1), 0)
+            for k in range(3):
+                total[..., k] += cross*(start[k] + (t if k == axis else 0))
+            hits += cross
+    used = hits > 0
+    index = np.full(cells, -1)
+    index[used] = np.arange(used.sum())
+    base = np.stack(np.nonzero(used), -1)
+    points = np.array(lo, float) + (base + total[used]/hits[used][:, None])*step
+    quads = []
+    for axis in range(3):
+        u, v = [k for k in range(3) if k != axis]
+        inside = d < 0
+        a = np.take(inside, range(shape[axis]-1), axis)
+        b = np.take(inside, range(1, shape[axis]), axis)
+        at = np.stack(np.nonzero(a != b), -1)
+        at = at[(at[:, u] > 0) & (at[:, v] > 0) & (at[:, u] < cells[u]) & (at[:, v] < cells[v])]
+        ring = []
+        for du, dv in ((1, 1), (0, 1), (0, 0), (1, 0)):
+            q = at.copy()
+            q[:, u] -= du
+            q[:, v] -= dv
+            ring.append(index[tuple(q.T)])
+        quad = np.stack(ring, 1)
+        flip = a[tuple(at.T)] == (axis == 1)
+        quad[flip] = quad[flip][:, ::-1]
+        quads.append(quad)
+    return points, np.concatenate(quads)
+
+
+def reduce(points, quads, count, mirror=False):
+    """Collapse edges until about `count` triangles remain. Folds keep most of them."""
+    mesh = bpy.data.meshes.new("Clay")
+    mesh.from_pydata(points.tolist(), [], quads.tolist())
+    obj = bpy.data.objects.new("Clay", mesh)
+    bpy.context.collection.objects.link(obj)
+    mod = obj.modifiers.new("Collapse", 'DECIMATE')
+    mod.ratio = min(1, count/(2*len(quads)))
+    mod.use_collapse_triangulate = True
+    mod.use_symmetry = mirror
+    done = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    shape = done.to_mesh()
+    p = np.array([v.co for v in shape.vertices], float)
+    shape.calc_loop_triangles()
+    tris = np.array([t.vertices for t in shape.loop_triangles])
+    done.to_mesh_clear()
+    bpy.data.objects.remove(obj)
+    bpy.data.meshes.remove(mesh)
+    return p, tris
+
+
+def rgb(color):
+    return np.array([b/255 for b in bytes.fromhex(color)])
+
+
+def sculpt(field, lo, hi, step, count, color, hide=None, relief=.55, soft=5, mirror=False):
+    """Mesh a field. `color` is one shade or a function of points and normals."""
+    p, quads = nets(field, lo, hi, step)
+    if hide is not None:
+        keep = ~hide(p[quads].mean(axis=1))
+        quads = quads[keep]
+        used = np.unique(quads)
+        remap = np.full(len(p), -1)
+        remap[used] = np.arange(len(used))
+        p, quads = p[used], remap[quads]
+    p, tris = reduce(p, quads, count, mirror)
+    for _ in range(3):
+        p = p - slope(field, p, 2)*np.clip(field(p), -3, 3)[:, None]
+    n = slope(field, p, soft)
+    tint = color(p, n) if callable(color) else np.tile(rgb(color), (len(p), 1))
+    # Darken the hollows and rub the crests lighter.
+    hollow = sum(w*np.clip((d - field(p + n*d))/d, 0, 1) for d, w in ((9, .35), (20, .35), (40, .3)))
+    crest = sum(np.clip((d + field(p - n*d))/d, 0, 1) for d in (9, 20))/2
+    tint = np.clip(tint*np.clip(1 - relief*1.9*hollow + .3*relief*crest, .22, 1.25)[:, None], 0, 1)
+    shades = [bytes(int(round(c*255)) for c in row).hex() for row in tint]
+    points, normals = [V(q) for q in p], [V(q) for q in n]
+    seen = set()
+    for t in tris:
+        # Collapsing edges can fold two triangles onto each other or merge two corners.
+        corners = frozenset((tuple(points[i]), tuple(normals[i]), shades[i]) for i in t)
+        if len({q[0] for q in corners}) < 3 or corners in seen:
+            continue
+        seen.add(corners)
+        face([points[i] for i in t], cloth, [normals[i] for i in t], [shades[i] for i in t])
+
+
+def form(bone, field, box, step, coarse, fine, color, shrink=9, hide=None, kit="all", surface="fabric", relief=1.2, soft=4, mirror=False):
+    """Emit a small far body, and the detailed body that covers it when a guard is near."""
+    pairs = list(zip(*[q if isinstance(q, list) else [q] for q in (field, box)]))
+    outside, inside = hide if isinstance(hide, tuple) else (hide, hide)
+    for f, (lo, hi) in pairs:
+        sculpt(lambda p: f(p) + shrink, lo, hi, step*1.4, coarse, color, relief=.5, soft=13, hide=outside)
+    part(bone, surface=surface, kit=kit)
+    for f, (lo, hi) in pairs:
+        sculpt(f, lo, hi, step, fine, color, relief=relief, soft=soft, mirror=mirror, hide=inside)
+    part(bone, True, surface, kit)
+
+
+def girth(field, center, rays, reach=260):
+    """Distance from the core of a form to its surface along each ray."""
+    lo, hi = np.zeros(len(rays)), np.full(len(rays), float(reach))
+    for _ in range(18):
+        mid = (lo + hi)/2
+        inside = field(np.array(center, float) + rays*mid[:, None]) < 0
+        lo, hi = np.where(inside, mid, lo), np.where(inside, hi, mid)
+    return lo
+
+
+def band(field, center, axis, width, lift, color, n=14, lips=True, wear=.12):
+    """Webbing around a limb. It follows the folds below it."""
+    u, v = basis(V(axis).normalized())
+    dirs = [u*cos(i*tau/n) + v*sin(i*tau/n) for i in range(n)]
+    rays = np.array([u*cos(i*tau/n/4) + v*sin(i*tau/n/4) for i in range(4*n)])
+    rows = [(0, -4), (width*.1, lift), (width*.9, lift), (width, -4)] if lips else [(0, lift), (width, lift)]
+    # A tight strap lies on the crests between two corners and spans the valleys.
+    reach = np.max([girth(field, V(center) + V(axis).normalized()*t, rays) for t in (0, width/2, width)], axis=0)
+    reach = np.max([np.roll(reach, k) for k in range(-1, 2)], axis=0)[::4]
+    rings = [[V(center) + V(axis).normalized()*t + d*(q + up) for d, q in zip(dirs, reach)] for t, up in rows]
+    a = V(axis).normalized()
+    for k, (p, q) in enumerate(zip(rings, rings[1:])):
+        lean = 0 if not lips else (-.8, 0, .8)[k]
+        for i in range(n):
+            ns = [(dirs[j] + a*lean).normalized() for j in (i-1, i, i, i-1)]
+            face([p[i-1], p[i], q[i], q[i-1]], blend(color, "a9aba4", wear) if lean else color, ns)
+
+
+def mark(p, w, h, color, u=X, v=Z):
+    """A flat slot, stitch or label just above the part behind it."""
+    p, a, b = V(p), u*w/2, v*h/2
+    quad = [p-a-b, p+a-b, p+a+b, p-a+b]
+    face(quad, color)
+
+
+def ribbon(path, width, color, lift=0):
+    """A flat strip through (point, outward normal) pairs. Two triangles for each step."""
+    rows = []
+    for i, (p, n) in enumerate(path):
+        p, n = V(p), V(n).normalized()
+        d = V(path[min(i+1, len(path)-1)][0]) - V(path[max(i-1, 0)][0])
+        s = d.cross(n).normalized()
+        rows.append((p + n*lift - s*width/2, p + n*lift + s*width/2, (n - s*.35).normalized(), (n + s*.35).normalized()))
+    for a, b in zip(rows, rows[1:]):
+        face([a[0], a[1], b[1], b[0]], color, [a[2], a[3], b[3], b[2]])
+
+
+def pouch(p, size, color, lid=None, up=Z, out=Y, inset=12, pull=True):
+    """Padded pocket with a flap and a pull tab. `size` is width, height, depth."""
+    w, h, d = size
+    side = up.cross(out)
+    p = V(p)
+    tile(p, (w, h, d), color, inset, (side, up, out), .1, soft=True)
+    if lid:
+        tile(p + up*h*.3 + out*4, (w*1.05, h*.42, d+7), lid, inset*.8, (side, up, out), .14, soft=True)
+        if pull:
+            tile(p + up*h*.06 + out*(d/2+8), (w*.26, h*.42, 5), strap, 2, (side, up, out), .1)
+
+
+# --- Trousers and boots -------------------------------------------------------------------
+def thigh(s):
+    def field(p):
+        a = np.arctan2(p[:, 1], (p[:, 0]-108*s)*s)
+        z = p[:, 2]
+        form = tube(p - np.array([108*s, 0, 0]), [(440,66,70,6), (490,76,82,4), (560,84,92,2), (650,92,101,0),
+                                                 (740,99,109,-3), (830,99,112,-6), (890,92,107,-6), (936,82,96,-4)])
+        # Cloth bunches above the knee and pulls in diagonals from the groin.
+        lean = 30*np.cos(a - 2.5) + 13*np.sin(2*a + s) + 15*drift(p, 60, s)
+        size = 8 + 13*bump(z, 520, 80)*(.7 - .3*np.sin(a)) + 12*bump(z, 865, 85) + 6*drift(p, 90, 2+s)
+        # The straps press the folds flat.
+        size *= 1 - .9*bump(z, 637, 34) - .9*bump(z, 556, 30)
+        form = form - 1.35*size*(pleat((z + lean)/96) - .6)
+        # Cargo pocket with a flap, sewn on the outside.
+        pocket = slab(p, (108*s + 84*s, -8, 690), (26, 62, 84), 12)
+        lid = slab(p, (108*s + 88*s, -8, 748), (28, 68, 27), 8)
+        return join(join(form, pocket, 16), lid, 5)
+    return field
+
+
+def shin(s):
+    def field(p):
+        a = np.arctan2(p[:, 1]+6, (p[:, 0]-108*s)*s)
+        z = p[:, 2]
+        form = tube(p - np.array([108*s, 0, 0]), [(188,60,66,2), (212,80,88,1), (246,88,97,-3), (300,83,95,-8),
+                                                 (370,82,93,-9), (440,78,86,-2), (506,66,74,4)])
+        lean = 24*np.cos(a + 1.1) + 10*np.sin(2*a - s) + 14*drift(p, 55, 4+s)
+        size = 8 + 13*bump(z, 250, 60) + 12*bump(z, 430, 60)*(.5 - .5*np.sin(a))
+        size *= 1 - .9*bump(z, 378, 32)
+        form = form - 1.35*size*(pleat((z + lean)/84) - .6)
+        return form - 4*bump(z, 214, 22)*np.cos(a*7 + 2*s)
+    return field
+
+
+def boot(s):
+    def field(p):
+        x = 108*s
+        foot = join(ball(p, (x,-28,72), (50,60,62)), rope(p, (x,2,112,52), (x,70,86,48), (x,128,64,43)), 26)
+        toe = ball(p, (x+3*s,150,56), (57,72,43))
+        form = join(foot, toe, 26)
+        return np.maximum(form, 4 - p[:, 2])
+    return field
+
+
+def shaft(s):
+    def field(p):
+        x = 108*s
+        form = tube(p - np.array([x, 0, 0]), [(62,54,62,2), (100,56,66,3), (140,60,68,-2), (190,64,72,-4), (232,68,76,-4)])
+        a = np.arctan2(p[:, 1], p[:, 0]-x)
+        z = p[:, 2]
+        return form - 5*bump(z, 112, 26)*(pleat((z + 9*np.sin(a*2))/27) - .5) - 5*bump(z, 226, 9)
+    return field
+
+
+def mud(top, base):
+    """Dirt and melted snow that climbs from the ground."""
+    def color(p, n):
+        t = np.clip((top - p[:, 2] + 26*drift(p, 34, 3))/90, 0, 1)[:, None]
+        return rgb(base)*(1-t) + rgb("8d857a")*t
+    return color
+
+
+def scuffed(p, n):
+    t = np.clip((p[:, 1] - 150)/60, 0, 1)*np.clip(1.2 - p[:, 2]/80, 0, 1)
+    return rgb(leather)*(1-t[:, None]) + rgb("4c4640")*t[:, None]
+
+
+def pair(make, w, y0, y1, z0, z1):
+    return [make(s) for s in sides], [((108*s-w, y0, z0), (108*s+w, y1, z1)) for s in sides]
+
+
+form("thigh", *pair(thigh, 150, -150, 150, 436, 940), 9, 76, 620, cloth, 9, lambda p: (p[:, 2] < 452) | (p[:, 2] > 926))
+form("shin", *pair(shin, 120, -130, 130, 180, 512), 8, 56, 480, mud(290, cloth), 9, lambda p: p[:, 2] > 500)
+form("shin", *pair(shaft, 90, -100, 100, 58, 240), 8, 40, 96, mud(120, leather), 4, lambda p: p[:, 2] > 226, surface="paint")
+form("foot", *pair(boot, 80, -110, 236, 0, 180), 8, 70, 170, scuffed, 2, surface="paint")
 for s in sides:
-    x = 108*s
-    stack([(449,56,63), (489,77,78), (541,83,86), (567,83,99,fold), (586,91,92),
-           (599,84,88), (621,99,104), (664,93,104), (738,103,116), (801,97,116),
-           (873,88,105), (931,81,85)], cloth, x, n=12, fabric=True)
-part("thigh", surface="fabric")
-for s in sides:
-    x = s*108
-    stack([(102,56,59), (199,68,79), (237,75,78,fold), (250,71,77), (278,82,92),
-           (301,74,83), (316,80,92), (359,84,89), (404,79,84), (473,76,86),
-           (503,66,76)], cloth, x, n=10, fabric=True)
-part("shin", surface="fabric")
-for s in sides:
-    x = s*108
-    stack([(67,63,73), (160,71,80), (186,74,84), (219,76,85)], strap, x, n=10)
-    oval((x,68,477), (85,57,102), strap, 10, 5)
+    # Moulded knee cap over a padded frame.
+    chamfer([(-52,-66), (-36,-80), (36,-80), (52,-66), (56,30), (36,62), (-36,62), (-56,30)], 60, 112, rubber, 16,
+            (X, Z, Y), (108*s, 0, 482), .1, False, True)
 part("shin")
 for s in sides:
-    x = s*108
-    loft([((x,-82,63),51,51), ((x,-63,62),68,58), ((x,26,61),72,61),
-          ((x,121,59),71,45), ((x,184,47),66,36), ((x,219,44),43,24)], X, strap, 10)
-    box((x,64,20), (145,307,40), rubber, 12)
-part("foot")
+    x = 108*s
+    outline = [(-44,-84), (30,-90), (50,-62), (46,20), (62,110), (58,176), (30,222), (-14,224), (-48,184), (-60,116), (-46,20), (-54,-56)]
+    chamfer([(x + s*a, b) for a, b in outline], 0, 34, sole, 7, (X, Y, Z), wear=.18, closed=False)
+part("foot", True)
 for s in sides:
-    x = s*108
-    for z in (120, 145, 170, 195):
+    x = 108*s
+    cap = [(-38,-46), (38,-46), (44,18), (24,46), (-24,46), (-44,18)]
+    chamfer(cap, 104, 124, vest, 9, (X, Z, Y), (x, 0, 476), .3, False)
+    for z in (450, 468, 486):
+        mark((x, 124.6, z), 50, 7, black, -X)
+    # Below the cloth that bends with the thigh.
+    band(shin(s), (x, 0, 366), Z, 24, 3, strap, 14, False)
+    # Laces cross over the tongue.
+    def front(dx, h):
+        ray = np.array([[0., 1, 0]])
+        return (x+dx, max(girth(shaft(s), (x+dx, 0, h), ray)[0], girth(boot(s), (x+dx, 0, min(h, 150)), ray)[0]) + 4, h)
+    for i in range(4):
+        z = 122 + i*22
         for a in sides:
-            rod((x+34*a,70,z), (x-34*a,75,z+18), 5, web, 5)
-    box((x,112,479), (115,38,138), vest, 15)
-    box((x,130,479), (79,14,81), web, 5)
-    for z in (463,482,501):
-        box((x,138,z), (52,5,6), strap)
-    stack([(389,86,95), (421,83,95)], strap, x)
+            ribbon([(front(24*a, z), (a*.5, 1, 0)), (front(0, z+8), Y), (front(-24*a, z+16), (-a*.5, 1, 0))][::a], 7, "6b6a5c")
 part("shin", True)
 for s in sides:
-    x = s*108
-    for z in (634, 762):
-        stack([(z,102,113), (z+31,102,113)], strap, x)
-    box((s*193,-8,711), (69,146,182), vest, 15)
-    box((s*201,-8,768), (71,152,66), web, 10)
-    box((s*237,-8,733), (9,30,93), strap)
-part("thigh", True)
+    x = 108*s
+    # Welt between the upper and the tread.
+    for i in range(4):
+        mark((x + s*62.6, 60+i*30, 14), 12, 16, black, Y*s)
+    ribbon([((x-52, 132, 84), (-1, .2, .8)), ((x, 140, 103), (0, .3, 1)), ((x+52, 132, 84), (1, .2, .8))], 5, sole, 1)
+part("foot", True)
 
-stack([(779,157,125),(810,186,143),(862,185,143),(893,169,126),(966,180,134)],
-      cloth, fabric=True)
-part("hip", surface="fabric")
-stack([(903,188,148),(956,190,146)], rubber)
+# --- Hips, belt and drop pouches ----------------------------------------------------------
+def seat(p):
+    z = p[:, 2]
+    form = tube(p, [(772,150,120,-8), (812,184,140,-8), (866,187,144,-6), (910,176,132,-2), (972,176,130,0)])
+    a = np.arctan2(p[:, 1], p[:, 0])
+    form = form - 12*bump(z, 850, 50)*(pleat((z + 40*np.cos(a*2) + 12*drift(p, 60, 5))/70) - .5)
+    return join(form, slab(p, (0, 118, 830), (9, 18, 62), 8), 16)
+
+
+def waist(p):
+    return tube(p, [(890,186,143), (920,187,145), (972,186,142)])
+
+
+form("hip", seat, ((-220,-180,760), (220,180,980)), 9, 56, 270, cloth, 10, lambda p: p[:, 2] > 905)
+band(waist, (0,0,896), Z, 58, 5, strap, 14, False)
+for s in sides:
+    pouch((s*186, 32, 902), (104, 116, 74), vest, out=X*s)
 part("hip")
 for s in sides:
-    for i in range(2):
-        box((s*(188-22*i), -61+i*128, 919), (76,98,118), vest, 10)
-        box((s*(190-22*i), -61+i*128, 957), (84,106,48), web, 6)
-    for x in (44,86,126):
-        box((s*x,154-x*.28,929), (24,27,63), strap)
-box((0,149,930), (73,18,44), steel, 4)
-box((0,159,930), (45,4,21), rubber)
+    tile((s*190, 32, 937), (109, 48, 81), flap, 9, (Y*s, Z, X*s), .14, soft=True)
+    tile((s*231, 32, 909), (27, 48, 5), strap, 2, (Y*s, Z, X*s), .1)
+    pouch((s*150, -112, 902), (96, 104, 62), web, flap, out=V((s*.62,-.78,0)).normalized())
+    ribbon([((s*160, 60, 930), (s, .9, 0)), ((s*192, -20, 938), X*s), ((s*165, -92, 930), (s, -.9, 0))], 16, web, 12)
+tile((0, 152, 926), (66, 46, 14), steel, 5, (X, Z, Y), .4)
+mark((0, 159.6, 926), 40, 24, rubber, -X)
+for x in (-96, -62, 62, 96):
+    tile((x, 151 - abs(x)*.16, 925), (13, 64, 8), web, 2, (X, Z, Y), 0)
+# Dump pouch and knife at the back of the belt.
+tile((0, -150, 905), (120, 96, 34), strap, 10, (-X, Z, -Y), .1, soft=True)
 part("hip", True)
-
-# Tapered parka, raised collar and a separate load bearing harness.
-stack([(926,165,120), (979,191,139), (1011,172,114,fold), (1032,193,147),
-       (1078,183,135), (1137,163,124), (1237,200,138), (1366,220,161),
-       (1435,216,136), (1470,151,113)], cloth, fabric=True)
-stack([(1384,146,125), (1442,168,134), (1471,171,147), (1493,155,132,fold),
-       (1511,156,144), (1535,128,118)], cloth, y=-18, fabric=True)
-part("chest", surface="fabric")
-stack([(1065,185,143),(1118,213,161),(1332,218,167),(1401,187,145),
-       (1457,135,116)], vest)
-box((0,136,1252), (307,86,307), strap, 28)
-box((0,-189,1247), (304,144,405), vest, 33)
-stack([(1431,97,99),(1527,99,96),(1576,65,66)], rubber, y=42)
-part("chest")
 for s in sides:
-    x = s*138
-    rod((x,171,1336), (x,73,1457), 38, web)
-    rod((x,73,1457), (x,-130,1449), 39, web)
-    box((x,159,1380), (71,32,57), rubber, 6)
-    box((x,177,1380), (43,6,36), steel)
-    box((x,181,1380), (31,6,16), black)
-    box((s*169,113,1193), (79,84,142), web, 10)
-    box((s*169,129,1238), (81,63,63), vest, 7)
-    box((s*169,166,1210), (25,10,89), strap)
-    box((s*95,-292,1240), (31,29,338), strap, 4)
-    box((s*95,-309,1310), (48,16,64), black, 4)
-    box((s*95,-318,1310), (33,4,33), steel)
-for z in (1297,1326,1355):
-    box((0,182,z), (228,15,17), web)
-    for i in range(-2,3):
-        box((i*43,191,z), (6,5,18), strap)
-for x in (-87,0,87):
-    box((x,202,1176), (81,76,162), vest, 10)
-    box((x,201,1263), (65,42,39), black, 5)
-    box((x,215,1227), (84,68,62), flap, 6)
-    box((x,249,1196), (25,12,79), strap, 3)
-    box((x,256,1175), (31,5,17), rubber)
-    box((x,242,1127), (71,5,14), web)
-box((0,-244,1377), (312,128,117), web, 19)
-box((0,-244,1190), (286,114,202), vest, 28)
-box((0,-298,1229), (129,16,48), rubber)
-box((0,-309,1229), (96,7,19), red)
-box((162,-153,1337), (72,107,198), rubber, 10)
-rod((182,-168,1399), (211,-228,1688), 5, black, 6)
+    ribbon([((s*196, 40, 892), X*s), ((s*204, 44, 842), X*s), ((s*206, 30, 800), X*s)], 26, strap, 2)
+    band(thigh(s), (108*s, 0, 622), Z, 30, 3, strap, 14, False)
+    band(thigh(s), (108*s, 0, 545), Z, 22, 3, strap, 14, False)
+    tile((s*206, 40, 638), (30, 34, 12), rubber, 3, (Y, Z, X*s), .3)
+part("thigh", True)
+
+# --- Jacket ---------------------------------------------------------------------------------
+def jacket(p):
+    z = p[:, 2]
+    a = np.arctan2(p[:, 1], p[:, 0])
+    form = tube(p, [(918,166,126), (960,182,144), (1010,173,132), (1070,174,134), (1150,176,134), (1240,184,142),
+                    (1350,186,146,2), (1420,164,126,4), (1470,122,102,6), (1500,100,90,8)], 2.35)
+    for s in sides:
+        form = join(form, rope(p, (s*62,6,1446,60), (s*172,8,1402,66)), 46)
+    form = form - 14*bump(z, 985, 56)*(pleat((z*.8 + 30*np.sin(a*3) + 16*drift(p, 60, 6))/56) - .5)
+    form = form - 9*bump(z, 1420, 80)*(pleat((np.abs(p[:, 0]) + z*.8 + 12*drift(p, 60))/62) - .5)
+    # The collar stands open at the front.
+    neck = tube(p, [(1440,112,104,2), (1480,98,94,12), (1522,92,90,20), (1546,95,94,24)])
+    neck = np.maximum(neck, -tube(p, [(1500,72,74,24), (1560,80,82,26)]))
+    neck = np.maximum(neck, -slab(p, (0, 130, 1540), (18, 60, 42), 8))
+    return join(form, neck - 3*bump(z, 1490, 26)*pleat((z + 12*np.sin(a*3))/26), 18)
+
+
+# The plate carrier has rigid front and back panels, a wide cummerbund and shoulder straps.
+def carrier(p):
+    x = np.abs(p[:, 0])
+    q = np.stack([x, p[:, 1], p[:, 2]], 1)
+    front = slab(p, (0, 150, 1248), (142, 32, 176), 18)
+    back = slab(p, (0, -146, 1254), (146, 34, 182), 18)
+    # Cut the upper corners for the arms.
+    bevel = (x*.74 + (p[:, 2] - 1430)*.67) - 72
+    panels = np.maximum(np.minimum(front, back), bevel)
+    side = np.maximum(tube(p, [(1094,188,154), (1170,190,156), (1262,195,162)], 2.5), np.abs(p[:, 2]-1172) - 74)
+    straps = rope(q, (96,152,1392,20), (104,92,1476,17), (106,10,1500,17), (104,-80,1476,17), (98,-142,1400,20))
+    straps = np.minimum(straps, rope(q, (74,152,1386,20), (82,92,1470,17), (84,10,1496,17), (82,-80,1470,17), (76,-142,1396,20)))
+    return join(join(panels, side, 14), straps, 16)
+
+
+torso = (-300,-190,910), (300,190,1560)
+form("chest", jacket, torso, 9, 130, 580, cloth, 7,
+     (lambda p: carrier(p) < -24, lambda p: (carrier(p) < -7) | (p[:, 2] < 928) | (np.abs(p[:, 0]) > 212)))
+form("chest", carrier, ((-240,-200,1080), (240,200,1530)), 9, 110, 330, vest, 6, lambda p: jacket(p) < -4,
+     surface="paint", relief=.5)
+
+# Front load: three magazine pouches, webbing rows, an admin pouch and a radio.
+for x in (-88, 0, 88):
+    pouch((x, 200, 1168), (78, 150, 52), web, inset=11)
+part("chest")
+for x in (-88, 0, 88):
+    tile((x, 204, 1213), (82, 63, 59), flap, 9, (X, Z, Y), .14, soft=True)
+    tile((x, 238, 1178), (20, 72, 6), strap, 2, (X, Z, Y), .1)
+    tile((x, 241, 1148), (24, 14, 6), rubber, 2, (X, Z, Y), .3)
+    # Two magazines stand proud of each pocket.
+    for dx in (-16, 16):
+        tile((x+dx, 196, 1256), (26, 30, 34), rubber, 4, (X, Y, Z), .35)
+for z in (1300, 1332, 1364):
+    w = 232 - max(0, z-1325)*1.4
+    tile((0, 184, z), (w, 17, 7), web, 2, (X, Z, Y), .1)
+    for i in range(-2, 3):
+        mark((i*w*.21, 188, z), 5, 13, strap, -X)
+pouch((-34, 200, 1338), (112, 74, 26), vest, flap, inset=9, pull=False)
+tile((62, 191, 1356), (64, 30, 6), red, 2, (X, Z, Y), 0)
+mark((62, 194.6, 1356), 50, 7, snow, -X)
+for s in sides:
+    # Side plates with laced elastic.
+    tile((s*199, 0, 1172), (150, 122, 22), vest, 9, (Y, Z, X*s), .14, soft=True)
+    for z in (1150, 1194):
+        tile((s*210, 0, z), (134, 17, 5), web, 2, (Y, Z, X*s), .1)
+    # Quick release on the shoulder.
+    tile((s*92, 172, 1398), (62, 30, 14), rubber, 4, (X, Z, Y), .35)
+    tile((s*92, 180, 1398), (30, 12, 6), steel, 2, (X, Z, Y), .4)
+# Radio on the left side of the chest. The handset lead crosses the strap.
+tile((-150, 160, 1300), (52, 128, 46), rubber, 7, (V((.86,.5,0)), Z, V((-.5,.86,0))), .3)
+cord([(-166,160,1360), (-166,158,1400), (-172,146,1452), (-186,120,1500)], 4, black)
+cord([(-134,172,1360), (-116,196,1392), (-94,190,1424), (-86,160,1456)], 4, black)
+tile((-92, 166, 1448), (22, 34, 16), rubber, 4, (X, Z, Y), .3)
+# Tourniquet on the right strap.
+tile((104, 106, 1482), (30, 74, 20), black, 5, (X, V((0,.8,-.6)), V((0,.6,.8))), .1)
+tile((104, 109, 1488), (13, 60, 18), red, 3, (X, V((0,.8,-.6)), V((0,.6,.8))), 0)
 part("chest", True)
 
+# --- Packs ------------------------------------------------------------------------------------
+def pack(p):
+    z = p[:, 2]
+    form = slab(p, (0, -226, 1262), (136, 62, 170), 34)
+    form = join(form, slab(p, (0, -292, 1200), (104, 28, 92), 20), 14)
+    form = join(form, slab(p, (0, -236, 1412), (142, 70, 34), 24), 10)
+    return form - 8*(pleat((z + 30*np.sin(p[:, 0]/60) + 14*drift(p, 60, 9))/72) - .5)
 
-# Fleece hood and molded face mask. Leave the eye sockets visible on the light kits.
-stack([(1510,67,79),(1547,82,104),(1598,100,119),(1644,107,114),
-       (1686,108,118),(1720,98,111),(1769,66,76)], rubber, y=45, n=16)
-stack([(1523,69,86),(1555,87,116),(1586,96,125),(1603,96,132),
-       (1615,94,128),(1623,86,120)], strap, y=61, n=16, fabric=True)
-oval((0,173,1612), (32,32,35), strap)
-part("head")
-for side in sides:
+
+form("chest", pack, ((-170,-350,1070), (170,-150,1460)), 10, 60, 260, vest, 6, lambda p: p[:, 1] > -172, "patrol", "paint", .7)
+for s in sides:
+    ribbon([((s*78, -252, 1448), (0, -.4, 1)), ((s*78, -306, 1420), (0, -1, .3)), ((s*78, -300, 1350), (0, -1, 0)),
+            ((s*78, -326, 1280), (0, -1, .2)), ((s*78, -326, 1120), (0, -1, 0))], 24, strap, 4)
+    tile((s*78, -312, 1352), (38, 30, 10), rubber, 3, (-X, Z, -Y), .35)
+    tile((s*132, -232, 1190), (90, 130, 26), web, 10, (Y, Z, X*s), .1, soft=True)
+tile((0, -319, 1236), (112, 34, 8), rubber, 3, (-X, Z, -Y), .1)
+mark((0, -323.6, 1236), 86, 9, red)
+cord([(-44,-214,1446), (-40,-206,1474), (40,-206,1474), (44,-214,1446)], 8, strap)
+part("chest", True, kit="patrol")
+
+# --- Arms -------------------------------------------------------------------------------------
+# A jacket sleeve is about 140 mm thick. The shoulders are 565 mm wide, or 2.7 helmets.
+arms = [((190,10,1404), (272,232,1194), (130,371,1344)), ((-190,10,1404), (-180,332,1220), (49,554,1365))]
+
+
+def sleeve(points, seed):
+    a, b, c = [np.array(q, float) for q in points]
+    upper, lower = np.linalg.norm(b-a), np.linalg.norm(c-b)
+    inner = (a+c)/2 - b
+    inner /= np.linalg.norm(inner)
+    stops = np.array([-40, 0, 70, 160, 250, upper, upper+60, upper+130, upper+lower-46, upper+lower-20, upper+lower])
+    sizes = np.array([60, 70, 71, 67, 64, 65, 64, 60, 53, 50, 45])
+
+    def field(p):
+        found = []
+        for q, r, start in ((a, b, 0), (b, c, upper)):
+            d = r - q
+            size = np.linalg.norm(d)
+            d = d/size
+            t = np.clip((p-q)@d, 0, size)
+            off = p - q - t[:, None]*d
+            found.append((np.linalg.norm(off, axis=1), start+t, off))
+        first = found[0][0] < found[1][0]
+        t = np.where(first, found[0][1], found[1][1])
+        off = np.where(first[:, None], found[0][2], found[1][2])
+        r = np.interp(t, stops, sizes)
+        # Loose cloth hangs below the arm.
+        under = np.clip(-off[:, 2]/np.maximum(np.linalg.norm(off, axis=1), 1), 0, 1)
+        r = r + 11*under*(bump(t, upper*.62, 70) + .8*bump(t, upper + lower*.45, 60))
+        form = join(found[0][0] - r, found[1][0] - r, 40)
+        axis = (c-a)/np.linalg.norm(c-a)
+        turnaway = np.cross(axis, inner)
+        phi = np.arctan2(off@turnaway, off@inner)
+        # Folds gather inside the elbow, twist down the forearm and stack at the cuff.
+        lean = 24*np.cos(phi + .7) + 12*np.sin(2*phi + seed) + 15*drift(p, 55, seed)
+        fold = 7 + 12*bump(t, upper, 100)*(.62 + .38*np.cos(phi)) + 6*bump(t, upper+lower-60, 42) + 5*bump(t, 40, 50)
+        fold *= 1 - .8*bump(t, 133, 44)
+        return form - 1.3*fold*(pleat((t + lean)/86) - .55)
+    return field
+
+
+sleeves = [sleeve(points, i*2.1) for i, points in enumerate(arms)]
+bounds = [((80,-120,1090), (430,430,1550)), ((-330,-120,1110), (120,600,1550))]
+cuff = []
+for points in arms:
+    b, c = np.array(points[1], float), np.array(points[2], float)
+    d = (c-b)/np.linalg.norm(c-b)
+    cuff.append(lambda p, d=d, c=c: (p-c)@d > -12)
+for wide, count, detail in ((8, 92, False), (0, 700, True)):
+    for field, (lo, hi), past in zip(sleeves, bounds, cuff):
+        sculpt(lambda p: field(p) + wide, lo, hi, 13 if wide else 9, count, cloth, relief=.5 if wide else 1.2, soft=13 if wide else 4, hide=past)
+    part("arms", detail, "fabric")
+for points in arms:
+    a, b, c = map(V, points)
+    # The armband identifies the enemy. Keep it in the far mesh.
+    turn(a, (b-a).normalized(), [(94,77), (128,75,snow), (138,75), (172,73)], red, 9, False)
+part("arms")
+for points in arms:
+    a, b, c = map(V, points)
+    turn(a, (b-a).normalized(), [(90,68), (94,80), (128,78,snow), (138,78), (172,76), (176,64)], red, 14, False)
+part("arms", True)
+for field, points in zip(sleeves, arms):
+    a, b, c = map(V, points)
+    d, e = (b-a).normalized(), (c-b).normalized()
+    band(field, c-e*58, e, 20, 4, strap, 12, False)
+    # Elbow pad on the outside of the joint.
+    out = (b - (a+c)/2).normalized()
+    along = (e + d).normalized()
+    across = along.cross(out).normalized()
+    chamfer([(-34,-52), (34,-52), (44,0), (34,52), (-34,52), (-44,0)], 44, 82, rubber, 13, (across, along, out), b, .12, False, True)
+part("arms", True)
+
+
+def fist(p):
+    # The right hand holds the grip, with one finger on the trigger guard.
+    form = join(ball(p, (120,384,1366), (30,42,50)), rope(p, (150,352,1330,36), (128,374,1350,36)), 24)
     for i in range(3):
-        rod((side*17,191-i*3,1607-i*14), (side*68,154-i*3,1593-i*14), 3, rubber, 5)
-    rod((side*71,86,1514), (side*107,15,1633), 15, web)
-    oval((side*116,19,1623), (26,57,69), black, 10, 5)
-    box((side*134,19,1627), (33,80,100), vest, 13)
-    cylinder((side*145,19,1627), X*side, 10, 30, strap)
-    box((side*157,19,1627), (5,41,15), steel)
-rod((-142,41,1602), (-129,123,1579), 5, black)
-rod((-129,123,1579), (-60,193,1577), 5, rubber)
-oval((-56,193,1576), (24,15,13), rubber, 8, 5)
-part("head", True)
+        z = 1382 - 24*i
+        form = join(form, rope(p, (128,408,z,13), (120,436,z-1,13), (92,446,z-3,12.5), (66,432,z-6,12)), 5)
+    form = join(form, rope(p, (130,402,1406,13), (128,446,1412,12), (120,486,1410,10)), 6)
+    return join(form, rope(p, (110,362,1396,15), (78,364,1406,14), (60,398,1408,11.5)), 9)
 
-for role, skin in [('patrol','c18a63'), ('scout','966047')]:
-    # Upper cheeks, eyes, brows and the bridge rising above the mask.
-    oval((0,147,1650), (89,38,42), skin, 18)
-    oval((0,175,1644), (15,17,26), skin)
-    for side in sides:
-        x = side*37
-        oval((x,179,1653), (25,7,12), '613b32', 12, 5)
-        oval((x,184,1654), (18,5,6), 'd3c4ab', 12, 5)
-        cylinder((x,188,1654), Y, 2, 6, '403a29')
-        cylinder((x,190,1654), Y, 1, 4, black)
-        oval((x-2,191,1656), (1.6,1,1.6), snow, 6, 4)
-        rod((side*14,185,1662),(side*48,179,1670), 6, '3e2e29')
-        rod((side*48,179,1670),(side*67,167,1665), 4, '3e2e29')
-        rod((side*15,190,1629),(side*71,169,1631),9,rubber)
-        rod((side*70,169,1631),(side*88,139,1660),9,rubber)
+
+def support(p):
+    # The left hand cups the fore-end.
+    form = join(ball(p, (78,602,1392), (40,58,24)), rope(p, (44,548,1362,37), (62,580,1380,32)), 26)
+    for i in range(4):
+        y = 648 - 25*i
+        form = join(form, rope(p, (88,y,1392,13.5), (122,y+2,1398,13), (142,y+3,1424,12.5), (136,y+1,1458,11)), 5)
+    return join(form, rope(p, (50,584,1392,16), (42,614,1424,14), (46,640,1462,12)), 10)
+
+
+def grips(p, n):
+    # Leather on the fingertips and palm. Knit on the back of the hand.
+    t = np.clip(.5 + drift(p, 16, 2), 0, 1)[:, None]*.25
+    return rgb(glove)*(1-t) + rgb("4a463f")*t
+
+
+hands = [(fist, (40,290,1280), (200,510,1450)), (support, (0,490,1310), (170,680,1490))]
+for hand, lo, hi in hands:
+    sculpt(lambda p: hand(p) + 5, lo, hi, 8, 40, glove, relief=.4, soft=8)
+part("arms")
+for hand, lo, hi in hands:
+    sculpt(hand, lo, hi, 5, 340, grips, soft=3, relief=.7)
+# Moulded knuckle guards.
+for i in range(3):
+    tile((139, 410, 1383-24*i), (20, 26, 8), strap, 4, (Z, Y, X), .2, soft=True)
+for i in range(4):
+    tile((146, 650-25*i, 1410), (18, 28, 8), strap, 4, (Y, Z, X), .2, soft=True)
+part("arms", True)
+
+# --- Carbine ----------------------------------------------------------------------------------
+steelwork = (Y, Z, X)
+
+
+def side_plate(path, half, color, inset=5, wear=.4, x=92):
+    chamfer(path, x-half, x+half, color, inset, steelwork, wear=wear)
+
+
+side_plate([(296,1424), (296,1500), (560,1500), (560,1436), (478,1424)], 27, strap, 6)
+side_plate([(560,1424), (560,1498), (768,1498), (768,1430)], 32, rubber, 10)
+side_plate([(112,1376), (112,1490), (140,1496), (300,1474), (300,1444), (196,1436), (146,1370)], 21, rubber, 7)
+side_plate([(480,1430), (548,1430), (560,1338), (578,1252), (512,1240), (494,1330)], 16, vest, 5)
+side_plate([(366,1426), (412,1426), (392,1300), (346,1308)], 18, rubber, 6)
+turn((92,764,1460), Y, [(0,15), (150,15), (150,13), (232,13), (234,2)], rubber, 7, False)
+part("arms")
+turn((92,976,1460), Y, [(0,14), (0,21), (26,21), (26,17), (34,17), (34,21), (56,21), (58,10), (40,2)], black, 10, False)
+part("arms", True, kit="patrol")
+turn((92,960,1460), Y, [(0,16), (0,25,strap), (74,25), (80,12,black), (50,2)], black, 10, False)
+part("arms", True, kit="heavy")
+# Receiver details: rail teeth, ejection port, charging handle, selector and trigger guard.
+tile((92, 431, 1505), (34, 262, 14), black, 3, (X, Y, Z), .35)
+for i in range(7):
+    tile((92, 308+i*40, 1514), (36, 19, 8), rubber, 2, (X, Y, Z), .45)
+tile((120, 446, 1476), (92, 26, 4), steel, 2, (Y, Z, X), .4)
+mark((122.6, 446, 1474), 64, 15, black, Y)
+tile((66, 322, 1506), (40, 22, 14), rubber, 4, (Y, X, Z), .4)
+tile((122, 392, 1448), (30, 10, 6), steel, 2, (Y, Z, X), .4)
+for y, z in ((330,1440), (470,1440), (540,1486)):
+    turn((119,y,z), X, [(0,5), (3,5)], edge, 6)
+cord([(92,424,1424), (92,430,1394), (92,466,1390), (92,478,1424)], 4, rubber, 5)
+tile((92, 100, 1432), (46, 122, 16), black, 5, (X, Z, -Y), .15)
+for s in sides:
+    # Vents and rail covers on the fore-end.
+    for i in range(6):
+        mark((92+s*32.6, 584+i*31, 1476), 17, 9, black, Y*s)
+        mark((92+s*32.6, 584+i*31, 1452), 17, 9, black, Y*s)
+tile((92, 664, 1502), (30, 200, 10), black, 3, (X, Y, Z), .35)
+tile((92, 748, 1518), (20, 12, 26), rubber, 3, (X, Y, Z), .4)
+part("arms", True)
+
+
+def reflex(kit, color):
+    """Compact sight for the short guns. The coating reflects the sky."""
+    tile((92, 414, 1526), (38, 84, 26), rubber, 4, (X, Y, Z), .4)
+    turn((92,372,1562), Y, [(0,24,black), (0,30), (86,30), (86,25,black), (78,25)], rubber, 12, False)
+    turn((92,451,1562), Y, [(0,26), (1,1)], color, 12, False)
+    tile((92, 414, 1594), (18, 24, 14), strap, 3, (X, Y, Z), .4)
+    turn((122,420,1562), X, [(0,13), (12,13)], strap, 8)
+    part("arms", True, "lens", kit)
+
+
+reflex("patrol", blue)
+reflex("heavy", blue)
+
+# The scout rifle has a long scope, a folded bipod and a wrapped suppressor.
+turn((92,900,1460), Y, [(0,22), (280,22), (281,2)], rubber, 7, False)
+turn((92,300,1572), Y, [(0,24), (70,18), (150,18), (240,34), (249,2)], rubber, 8, False)
+part("arms", kit="scout")
+turn((92,900,1460), Y, [(0,13), (0,24), (4,28), (120,28), (120,30,"4a4b42"), (190,31), (190,28,strap), (278,28), (284,24), (284,12,black), (260,2)], strap, 12, False)
+turn((92,300,1572), Y, [(0,28,black), (0,34), (44,34), (62,21), (148,21), (178,38), (262,41), (262,35,black), (250,35)], rubber, 14, False)
+turn((92,550,1572), Y, [(0,35), (1,1)], blue, 14, False)
+part("arms", True, "lens", "scout")
+for y in (374, 440):
+    tile((92, y, 1534), (46, 17, 44), steel, 5, (X, Y, Z), .4)
+    turn((92,y-11,1572), Y, [(0,21), (0,26), (22,26), (22,21)], steel, 10, False)
+turn((92,407,1590), Z, [(0,15), (20,15), (20,13)], strap, 8)
+turn((110,407,1572), X, [(0,14), (18,14)], strap, 8)
+for s in sides:
+    cord([(92+s*20,760,1428), (92+s*26,600,1408)], 7, steel, 6)
+    tile((92+s*20, 768, 1428), (20, 20, 22), rubber, 4, (X, Z, Y), .3)
+for i, y in enumerate((610, 690, 934, 1010, 1128)):
+    # Strips of burlap break up the outline.
+    r = 44 if y < 800 else 33
+    c = (92, y, 1462 if y < 800 else 1460)
+    ring = [(V(c) + (X*cos(t) + Z*sin(t))*r + Y*(12*cos(t+i)), X*cos(t) + Z*sin(t)) for t in [j*tau/8 for j in range(9)]]
+    ribbon(ring, 20, web if i % 2 else "4d4f45")
+part("arms", True, kit="scout")
+
+# --- Heads --------------------------------------------------------------------------------------
+eye_line = 1657
+
+
+def skull(p):
+    q = np.stack([np.abs(p[:, 0]), p[:, 1], p[:, 2]], 1)
+    form = join(ball(p, (0,40,1682), (77,99,94)), ball(p, (0,68,1614), (61,72,64)), 34)
+    form = join(form, ball(p, (0,120,1566), (25,22,19)), 24)
+    form = join(form, ball(q, (50,94,1634), (20,30,18)), 22)
+    form = join(form, rope(q, (0,124,1677,16), (30,121,1678,14), (56,98,1672,12)), 16)
+    form = cut(form, ball(q, (33,143,1655), (22,19,14)), 14)
+    form = join(form, rope(p, (0,136,1668,8), (0,150,1645,9), (0,157,1631,11.5)), 12)
+    form = join(form, ball(q, (11,146,1627), (8,11,8)), 7)
+    return form
+
+
+def features(p):
+    # Lips, the fold beside the mouth and the lids around each eye.
+    q = np.stack([np.abs(p[:, 0]), p[:, 1], p[:, 2]], 1)
+    form = skull(p)
+    form = join(form, ball(p, (0,134,1602), (25,12,7)), 6)
+    form = join(form, ball(p, (0,133,1590), (20,12,8)), 6)
+    form = cut(form, rope(q, (0,150,1596.5,3.5), (22,141,1595,3)), 5)
+    form = cut(form, rope(q, (17,151,1624,2.5), (31,136,1600,2.5)), 9)
+    form = join(form, rope(q, (20,122,1664,5), (33,127,1667,5.5), (48,115,1660,5)), 7)
+    return join(form, rope(q, (22,121,1648,4.5), (34,124,1646,5), (47,114,1651,4.5)), 7)
+
+
+def flesh(base):
+    def color(p, n):
+        x, z = np.abs(p[:, 0]), p[:, 2]
+        tone = np.tile(rgb(base), (len(p), 1))
+
+        def mix(amount, shade):
+            tone[:] = tone*(1-amount[:, None]) + rgb(shade)*amount[:, None]
+        mix(.35*bump(z, 1630, 16)*(bump(x, 0, 14) + bump(x, 46, 20)), "a8452f")
+        mix(.4*bump(z, eye_line, 13)*bump(x, 33, 20), "5d3a2f")
+        mix(.36*np.clip((1618-z)/18, 0, 1)*(1 - .8*bump(x, 0, 24)*bump(z, 1597, 8)), "4d4440")
+        mix(.6*bump(x, 0, 20)*bump(z, 1596, 9), "8a4437")
+        return tone
+    return color
+
+
+def eyes(iris):
+    def on(x, z, lift):
+        """A point just in front of the face."""
+        y = 60 + girth(features, (x, 60, z), np.array([[0., 1, 0]]))[0]
+        return V((x, y + lift, z))
+
+    def ring(points, inner, colors, inside):
+        for i in range(8):
+            j = (i+1) % 8
+            quad, tint = [points[i], points[j], inner[j], inner[i]], [colors[i], colors[j], inside, inside]
+            flat = (quad[1]-quad[0]).cross(quad[2]-quad[1]).y > 0
+            face(quad if flat else quad[::-1], iris, [(Y*3 + X*q.x*.02).normalized() for q in (quad if flat else quad[::-1])],
+                 tint if flat else tint[::-1])
+
+    for s in sides:
+        # Almond outline from the outer corner over the upper lid to the inner corner.
+        rim = [on(33*s + s*a, eye_line + b, 1.2) for a, b in ((15.5,1.5), (9,6), (0,7.4), (-9,5), (-15,-2), (-8,-5), (0,-6.2), (9,-4.6))]
+        c = V((33*s, sum(q.y for q in rim)/8 + 3, eye_line + .8))
+        disc = [c + V((s*6.2*cos(i*tau/8 + .2), 0, 6.2*sin(i*tau/8 + .2))) for i in range(8)]
+        core = [c + V((s*2.9*cos(i*tau/8 + .2), .2, 2.9*sin(i*tau/8 + .2))) for i in range(8)]
+        ring(rim, [q + V((0,-.2,0)) for q in disc], ["8c7b70", "5f5049", "5f5049", "5f5049", "a5766a", "b4a599", "b9aca1", "b4a599"], "c6bcb0")
+        ring(disc, core, [blend(iris, black, .45)]*8, iris)
+        pupil = core if s < 0 else core[::-1]
+        face(pupil if (pupil[1]-pupil[0]).cross(pupil[2]-pupil[1]).y > 0 else pupil[::-1], black, [Y]*8)
+        # Lash line and brow.
+        ribbon([(on(33*s + s*a, eye_line + b, 2.6), Y) for a, b in ((-16,-1), (-9,5.6), (0,8.2), (9,6.6), (17,1))][::s], 3.4, "1f1613")
+        ribbon([(on(s*a, b, 1.6), (s*a*.012, 1, .1)) for a, b in ((12,1673), (28,1681), (45,1681), (57,1673))][::s], 9, "33251e")
+
+
+def hood(opening):
+    def field(p):
+        z = p[:, 2]
+        a = np.arctan2(p[:, 1]-20, p[:, 0])
+        neck = tube(p, [(1420,74,74,6), (1480,64,66,10), (1540,64,68,22), (1600,68,78,36)])
+        neck = neck - 6*bump(z, 1520, 40)*(pleat((z + 9*np.sin(a*2+1) + 5*np.sin(a*5))/25) - .4)
+        form = join(skull(p) - 6, neck, 26)
+        return cut(form, opening(p), 5)
+    return field
+
+
+def frame(p):
+    # Open from the brow to the chin.
+    return ball(p, (0,150,1628), (54,86,66))
+
+
+def slit(p):
+    return ball(p, (0,160,1659), (62,74,21))
+
+
+helmet_rim = [(-110,1622), (-60,1630), (-22,1652), (4,1700), (50,1708), (110,1702), (190,1706)]
+
+
+def helmet(p, grow=0):
+    form = ball(p, (0,36,1682), (111+grow, 133+grow, 120+grow))
+    # Add a short brow.
+    form = join(form, ball(p, (0,112,1716), (82+grow,62+grow,26)), 16)
+    ys, zs = np.array(helmet_rim, float).T
+    return np.maximum(form, np.interp(p[:, 1], ys, zs) - p[:, 2])
+
+
+def shell(base, trim):
+    def color(p, n):
+        ys, zs = np.array(helmet_rim, float).T
+        t = np.clip(1 - (p[:, 2] - np.interp(p[:, 1], ys, zs) - 5)/6, 0, 1)[:, None]
+        return rgb(base)*(1-t) + rgb(trim)*t
+    return color
+
+
+crown = ((-140,-120,1600), (140,190,1820))
+face_box = ((-96,-90,1410), (96,190,1800))
+for role, skin in (("patrol", "c18a63"), ("scout", "966047")):
+    # The far face is one smooth form with the skin showing through the opening.
+    opening = frame if role == "patrol" else slit
+    sculpt(lambda p: skull(p) + 5, (-96,-80,1540), (96,190,1790), 12, 56,
+           lambda p, n: np.where(((p[:, 1] > 66) & (p[:, 2] < 1700) & ((p[:, 2] > 1630) | (role == "patrol")))[:, None], rgb(skin), rgb(knit)), relief=0, soft=8, mirror=True,
+           hide=lambda p: (p[:, 2] > 1730) | (p[:, 1] < -30))
+    part("head", kit=role)
+    if role == "patrol":
+        sculpt(hood(opening), *face_box, 6, 430, knit, relief=.7, soft=3, mirror=True,
+               hide=lambda p: (p[:, 2] > 1716) | (p[:, 2] < 1450) | (opening(p) < -1.5))
+    sculpt(features, (-78,60,1550), (78,180,1716), 4, 680 if role == "patrol" else 380, flesh(skin), relief=.5, soft=2, mirror=True,
+           hide=lambda p: (opening(p) > 4) | (p[:, 1] < 70) if role == "patrol" else (p[:, 2] < 1612) | (p[:, 1] < 52))
+    eyes("4e4634" if role == "patrol" else "3a2a1c")
     part("head", True, kit=role)
 
-for role, color in [('patrol',cloth), ('heavy',vest)]:
-    stack([(1683,131,147), (1693,137,158), (1732,130,151), (1765,113,134),
-           (1793,80,91), (1808,43,51),(1812,9,11)], color, y=43, n=18)
-    part("head", surface="fabric" if role=='patrol' else "paint", kit=role)
-    stack([(1677,134,154), (1684,137,160), (1695,139,159)], rubber, y=43, n=20)
-    box((0,200,1722), (70,20,65), rubber, 7)
-    box((0,212,1720), (53,11,43), steel, 4)
-    box((0,218,1720), (38,3,26), black)
-    for side in sides:
-        box((side*128,30,1713), (26,157,43), strap, 5)
-        for j in (-1,0,1):
-            cylinder((side*141,30+48*j,1713), X*side, 4, 8, edge, 8)
-        rod((side*124,78,1712), (side*147,22,1641), 8, steel)
-        rod((side*116,-43,1717), (side*60,-73,1764), 6, web)
-        rod((side*118,75,1741), (side*57,93,1795), 7, web)
-    box((0,-110,1704),(92,10,32),red,3)
+for role in ("patrol", "heavy"):
+    fabric = role == "patrol"
+    grow = 0 if fabric else 6
+    base = cloth if fabric else armour
+    def cover(p):
+        crease = 3*(pleat((p[:, 2] + .7*np.abs(p[:, 0]) + 16*drift(p, 40))/58) - .5)*np.clip((p[:, 2]-1712)/30, 0, 1)
+        return helmet(p, grow) - fabric*crease
+    form("head", cover, crown, 7, 64, 240, shell(base, "3b3f42" if fabric else black), 6, None, role,
+         "fabric" if fabric else "paint", .5, 5, True)
+    # Night vision mount, side rails, retention band, rear battery and patch.
+    tile((0, 172+grow, 1738), (52, 50, 16), rubber, 5, (X, V((0,-.34,.94)), V((0,.94,.34))), .4)
+    tile((0, 181+grow, 1741), (32, 30, 8), steel, 3, (X, V((0,-.34,.94)), V((0,.94,.34))), .4)
+    mark((0, 185.4+grow, 1742.4), 14, 24, black, -X, V((0,-.34,.94)))
+    tile((0, -90-grow, 1690), (70, 40, 26), rubber, 7, (-X, Z, -Y), .3)
+    tile((0, -76-grow, 1738), (64, 26, 5), red, 1, (-X, V((0,.5,.87)), V((0,-.87,.5))), 0)
+    for s in sides:
+        tile((s*(110+grow), 46, 1722), (112, 20, 12), rubber, 4, (Y, Z, X*s), .4)
+        for y in (14, 46, 78):
+            tile((s*(118+grow), y, 1722), (16, 10, 5), steel, 2, (Y, Z, X*s), .4)
+        # Ear cup, headband arm and chin strap.
+        chamfer([(-22,-38), (16,-40), (32,-22), (34,18), (18,38), (-18,38), (-32,16), (-32,-18)], 76, 112, vest, 9,
+                (Y, Z, X*s), (0, 22, 1650), .25, False, True)
+        chamfer([(-13,-22), (11,-24), (20,-8), (18,18), (-11,20), (-20,2)], 108, 119, strap, 4,
+                (Y, Z, X*s), (0, 22, 1650), .3, False)
+        cord([(s*104,22,1688), (s*114,24,1706), (s*112,30,1722)], 5, steel)
+        jaw = [((s*88,52,1700), (s,.2,0)), ((s*79,70,1640), (s,.4,0)), ((s*66,92,1590), (s,.6,-.2)), ((s*36,126,1556), (s*.4,1,-.6)), ((0,140,1549), (0,1,-.8))]
+        if fabric:
+            ribbon(jaw, 13, strap, 5)
+            ribbon([((s*84,-10,1660), (s,-.2,0)), ((s*80,20,1610), (s,0,0)), ((s*66,86,1592), (s,.4,-.2))], 11, strap, 7)
+            tile((s*67, 95, 1590), (20, 20, 9), rubber, 3, (V((-.6*s,.8,0)), Z, V((.8*s,.6,0))), .3)
+    if fabric:
+        tile((0, 137, 1552), (38, 20, 12), strap, 5, (X, V((0,-.5,.87)), V((0,.87,.5))), .1, soft=True)
+        cord([(-104,40,1628), (-90,96,1600), (-52,140,1594), (-26,152,1598)], 3, black)
+        tile((-22, 154, 1598), (20, 11, 11), black, 4, (X, Z, Y), 0, soft=True)
     part("head", True, kit=role)
 
-# Wrapped visor follows the curve of the face rather than two flat panes.
-def goggles(role, height, depth):
-    stack([(height-15,132,156),(height+16,132,156)], black, y=43, n=16)
-    for side in sides:
-        for r, color in [(1, black),(.8,'e59337')]:
-            for i in range(6):
-                def corners(j):
-                    x = 55+(j-3)*16*r
-                    z = height + x*.085
-                    y = depth-x*x*.005+(1-r)*49
-                    return [V((x*side,y,z+v*34*r+(14 if j==0 and v<0 else 0))) for v in [-1,1]]
-                a, b = corners(i), corners(i+1)
-                quad = [a[0],a[1],b[1],b[0]]
-                face(quad if side>0 else quad[::-1], color)
-    box((0,depth+5,height+13),(22,16,42),rubber,5)
+
+# Wrapped lenses follow the curve of the face. The game paints the sky on them.
+def goggles(role, height, depth, curve, width):
+    def rim(p):
+        shift = p[:, 1] - depth + curve*p[:, 0]**2
+        q = np.stack([p[:, 0], shift, p[:, 2] - height - np.abs(p[:, 0])*.085], 1)
+        nose = ball(np.stack([p[:, 0], p[:, 1], p[:, 2]], 1), (0, depth, height-37), (20, 60, 26))
+        return cut(slab(q, (0, -14, 0), (width+11, 18, 38), 15), nose, 6)
+    n = 12
+    def at(i, v):
+        x = -width + 2*width*i/n
+        low = -26 + 22*max(0, 1 - abs(x)/26)
+        z = height + abs(x)*.085 + (27 if v else low)*(1 if abs(x) < width-1 else .72)
+        normal = V((2*curve*x, 1, 0)).normalized()
+        return V((x, depth - curve*x*x + 6.5, z)), normal
+    for i in range(n):
+        (a, na), (b, nb), (c, nc), (d, nd) = at(i, 0), at(i+1, 0), at(i+1, 1), at(i, 1)
+        face([b, a, d, c], amber, [nb, na, nd, nc])
     part("head", kit=role, surface="lens")
+    sculpt(rim, (-width-24, depth-curve*(width+12)**2-44, height-46), (width+24, depth+12, height+56), 6, 160, black, relief=.3, soft=3, mirror=True,
+           hide=lambda p: p[:, 1] < depth - curve*p[:, 0]**2 - 28)
+    part("head", True, kit=role)
 
 
-goggles("heavy",1653,222)
-stack([(1521,52,83),(1555,89,118),(1615,88,146),(1649,55,111)], rubber, y=66)
-for side in sides:
-    turn((side*62,175,1570), V((side*.36,.932,0)).normalized(),
-         [(0,35),(17,42,steel),(24,41,strap),(36,39),(40,33)], rubber, 12)
-    for j in range(-2,3):
-        box((side*77,216,1570+j*9), (47,4,5), black)
-box((0,205,1591), (53,26,54), steel, 6)
+goggles("heavy", 1653, 158, .0078, 70)
+
+
+def respirator(p):
+    q = np.stack([np.abs(p[:, 0]), p[:, 1], p[:, 2]], 1)
+    form = join(ball(p, (0,112,1592), (58,58,48)), ball(p, (0,150,1602), (30,28,32)), 18)
+    form = join(form, rope(q, (28,140,1588,24), (52,142,1572,26)), 10)
+    return cut(form, ball(p, (0,150,1652), (90,60,18)), 8)
+
+
+sculpt(lambda p: join(skull(p) - 3, respirator(p) + 5, 10), (-96,-80,1530), (96,196,1790), 12, 72, "2c3132", relief=.3, soft=8, mirror=True,
+       hide=lambda p: p[:, 2] > 1730)
+part("head", kit="heavy")
+sculpt(respirator, (-96,30,1530), (96,196,1660), 6, 180, "2c3132", relief=.45, soft=4, mirror=True, hide=lambda p: p[:, 1] < 60)
+sculpt(hood(lambda p: np.full(len(p), 1e3)), *face_box, 7, 130, knit, relief=.6, soft=4, mirror=True,
+       hide=lambda p: (p[:, 2] > 1700) | (p[:, 2] < 1450) | (respirator(p) < -2) | (p[:, 1] > 130))
+for s in sides:
+    d = V((s*.62, .74, -.26)).normalized()
+    turn(V((s*50,140,1574)) + d*8, d, [(0,28,strap), (14,33,strap), (34,33,steel), (38,29), (38,24,black), (34,5)], strap, 12, False)
+    ribbon([((s*52,112,1622), (s*.6,.8,0)), ((s*78,70,1640), (s,.4,0)), ((s*86,10,1660), (s,0,0))], 14, strap, 6)
+turn((0,176,1604), Y, [(0,20), (7,19,steel), (7,14,black), (4,2)], strap, 12, False)
+for z in (1597, 1604, 1611):
+    mark((0, 183, z), 24, 3, steel, -X)
 part("head", True, kit="heavy")
 
-stack([(1680,123,152),(1722,135,157),(1768,111,137),(1801,67,83),(1811,15,18)],
-      cloth, y=37, fabric=True)
-part("head", surface="fabric", kit="scout")
-goggles("scout",1726,212)
-for side in sides:
-    loft([((side*105,65,1498),67,104), ((side*126,57,1551),47,126),
-          ((side*128,53,1620),41,121), ((side*126,47,1695),36,99),
-          ((side*101,63,1759),35,87), ((side*52,51,1790),32,67)], X, cloth, 12, True)
-oval((0,-48,1643),(158,114,184),cloth,14,9)
-part("head", True, "fabric", "scout")
-turn((-193,-249,1441), X, [(0,53),(17,74),(129,76),(256,73),(369,77),(386,57)], web, 12)
-for x in (-127,98):
-    cylinder((x,-249,1441), X, 30,78, rubber)
-part("chest",kit="scout")
+# --- Scout: hood, scarf, cape and bedroll ---------------------------------------------------------
+goggles("scout", 1726, 158, .0085, 62)
 
 
-# The right hand wraps the grip. The left hand supports the fore-end.
-for shoulder, elbow, wrist in [((206,11,1424),(315,235,1204),(130,371,1344)),
-                               ((-206,11,1424),(-186,336,1238),(49,554,1365))]:
-    a, b, c = map(V, (shoulder, elbow, wrist))
-    d, e = (b-a).normalized(), (c-b).normalized()
-    loft([(a+d*t, r, r*.94, color) for t,r,color in [
-        (-77,39,cloth),(-46,76,cloth),(2,101,cloth),(46,106,cloth),(97,97,cloth),
-        (135,90,cloth),(177,89,fold),(190,84,cloth),(218,94,fold),(236,87,cloth),
-        (262,90,cloth),((b-a).length,79,cloth),((b-a).length+49,53,cloth)]], X, cloth, 12, True)
-    loft([(b+e*t, r, r*.97, color) for t,r,color in [
-        (-46,50,cloth),(0,83,cloth),(42,88,fold),(63,75,cloth),(79,80,cloth),
-        (113,73,cloth),(147,77,fold),(158,69,cloth),(185,72,cloth),
-        ((c-b).length-30,55,cloth),((c-b).length,51,cloth)]], Z, cloth, 12, True)
-    part("arms", surface="fabric")
-    turn(a,d,[(97,100),(102,104),(149,99,snow),(156,97,red),(164,96)],red,14)
-    cylinder(c-e*30,e,39,60,rubber)
-    part("arms")
-    oval(b,(81,82,85),vest,10,6)
-    cylinder(c-e*24,e,8,63,steel)
-    part("arms", True)
-    turn(a,d,[(-47,81),(-20,111),(23,126),(53,127),(91,116)],vest,14)
-    cylinder(a+55*d,d,9,128,web)
-    part("arms",kit="heavy")
+def cowl(p):
+    z = p[:, 2]
+    a = np.arctan2(p[:, 1]-20, p[:, 0])
+    # A deep hood rises to a soft point at the back and falls onto the shoulders.
+    form = join(ball(p, (0,22,1690), (104,126,122)), rope(p, (0,-30,1740,62), (0,-86,1756,34)), 50)
+    form = join(form, tube(p, [(1452,184,138,-6), (1484,146,128,-2), (1520,122,120,4), (1570,104,116,10), (1640,100,112,14)]), 44)
+    form = form - 7*(pleat((z*.8 + 44*np.cos(a) + 18*drift(p, 55, 7))/64) - .5)*(1 - .6*bump(z, 1730, 60)*np.clip(p[:, 1]/60, 0, 1))
+    mouth = ball(p, (0,176,1640), (80,150,88))
+    return cut(form, mouth, 14)
 
-oval((116,396,1373),(62,71,63),rubber)
-oval((73,598,1398),(65,77,54),rubber)
-part("arms")
-for i in range(4):
-    t = 650-22*i
-    loft([((66,t,1385),14,23),((100,t,1396),13,18),((128,t,1412),11,16),
-          ((135,t,1448),10,14),((128,t,1462),9,10)],Y,strap,8)
-    rod((122,420,1335+18*i),(72,440,1335+18*i),10,strap)
-rod((55,555,1392),(51,614,1463),19,strap)
-rod((132,409,1394),(122,476,1397),12,strap)
-part("arms",True)
 
-# Carbine with an extended optic and suppressor on the scout variant.
-box((92,205,1446),(57,194,91),strap)
-box((92,408,1461),(62,342,105),rubber,7)
-box((92,659,1461),(70,225,81),steel,6)
-turn((92,753,1460),Y,[(0,18),(120,18),(120,14),(202,14),(202,23),(292,23)],black,10)
-box((92,390,1351),(42,53,124),black)
-plate([(478,1425),(549,1425),(567,1260),(502,1246)],64,120,vest,4)
-cylinder((92,312,1563),Y,180,35,rubber)
-box((92,390,1527),(53,94,54),black)
-part("arms")
-box((92,526,1269),(61,76,19),black)
-box((92,466,1470),(65,109,31),steel)
-for i in range(10):
-    box((92,531+i*23,1506),(64,11,14),rubber)
-    box((92,540+i*23,1467),(73,11,16),black)
-for t in (330,462):
-    cylinder((92,t,1563),Y,21,42,steel)
-turn((92,461,1563),Y,[(0,38),(19,47),(58,47),(65,41)],strap,12)
-cylinder((92,527,1563),Y,2,35,"399ad3")
-cylinder((92,395,1592),Z,28,19,strap)
-cylinder((92,1044,1460),Y,3,13,"080b11")
-part("arms", True, "lens")
-cylinder((92,909,1460),Y,273,31,rubber)
-cylinder((92,1181,1460),Y,3,14,"080b11")
-turn((92,451,1563),Y,[(0,42),(66,46),(88,54),(130,54)],rubber,12)
-cylinder((92,582,1563),Y,1,46,"399ad3")
-part("arms",surface="lens",kit="scout")
-box((0,222,1305),(271,48,143),steel,12)
+def scarf(p):
+    # Wound over the nose and around the neck.
+    z = p[:, 2]
+    a = np.arctan2(p[:, 1]-20, p[:, 0])
+    form = tube(p, [(1462,122,108,16), (1500,106,108,22), (1540,86,96,30), (1580,72,86,40), (1612,68,84,44)])
+    form = join(form, ball(p, (0,104,1608), (58,59,42)), 26)
+    return form - 11*(pleat((z + 26*np.sin(a+.6) + 10*np.sin(3*a+1))/40) - .45)*np.clip((1640-z)/90, .12, 1)
+
+
+form("head", cowl, ((-190,-150,1450), (190,190,1830)), 9, 84, 300, cloth, 9, lambda p: ball(p, (0,176,1640), (80,150,88)) < -18, "scout")
+sculpt(scarf, (-130,-100,1470), (130,190,1660), 7, 360, "5c5b4b", relief=.8, soft=4, hide=lambda p: (p[:, 1] < 10) | (cowl(p) < -12))
+part("head", True, kit="scout")
+
+
+def rags(p):
+    # Everything below the cape. A slim pack shows as a hump.
+    base = join(tube(p, [(920,184,142), (1000,186,150), (1200,190,154), (1350,192,156), (1430,170,136), (1500,122,110)], 2.3),
+                slab(p, (0,-190,1290), (118,58,136), 56), 90)
+    for s in sides:
+        base = join(base, rope(p, (s*70,4,1450,58), (s*174,6,1404,62)), 40)
+    return base
+
+
+def cape(p):
+    x, z = p[:, 0], p[:, 2]
+    fold = 15*(pleat((x + 26*np.sin(z/120) + 20*drift(p, 80, 3))/92) - .5)*np.clip((1480-z)/220, .1, 1)
+    form = rags(p) - 24 - fold - np.clip((1300-z)/300, 0, 1)*20
+    hem = 936 + 40*np.abs(np.sin(x/37)) + 30*np.sin(x/83 + 1) + np.clip(p[:, 1]+70, 0, 400)*1.7
+    return np.maximum(form, hem - z)
+
+
+form("chest", cape, ((-300,-370,880), (300,150,1560)), 11, 110, 420, cloth, 9,
+     (lambda p: jacket(p) < -30, lambda p: (jacket(p) < 0) | (cowl(p) < -30)), "scout")
+# Rows of torn strips hang from the cape. Each strip has two sides.
+for i in range(27):
+    row, k = divmod(i, 9)
+    x, z = (k-4)*43 + 20*(row % 2) + 8*sin(i*2.4), 1392 - row*146 + 14*sin(i*1.9) - .16*abs(k-4)**2.4
+    y = -345.
+    for _ in range(30):
+        y += cape(np.array([[x, y, z]]))[0]*.8
+    a = V((x, y-2, z))
+    n = V(slope(cape, np.array([a]), 8)[0])
+    lean = V((sin(i*2.4)*.22, 0, -1))
+    down = (lean - n*n.dot(lean)).normalized()
+    side = n.cross(down)
+    long, wide = 104 + 24*sin(i*1.7), 27
+    corners = [a - side*wide, a + down*long - side*wide*.5 + n*5, a + down*long*.86 + side*wide*.7 + n*5, a + side*wide]
+    tone = ["e4e6e3", "d0d3cf", "bcc0bb"][i % 3]
+    for loop, d in ((corners, n), (corners[::-1], -n)):
+        loop = loop if (loop[1]-loop[0]).cross(loop[2]-loop[1]).dot(d) > 0 else loop[::-1]
+        face(loop, tone, [d]*4, [tone if q in (corners[1], corners[2]) else blend(tone, black, .15) for q in loop])
+part("chest", True, "fabric", "scout")
+
+# --- Heavy: layered plates widen the outline --------------------------------------------------------
+def pauldron(s):
+    a, b = [np.array(q, float) for q in arms[0 if s > 0 else 1][:2]]
+    d = (b-a)/np.linalg.norm(b-a)
+
+    def field(p):
+        t = (p-a)@d
+        r = np.linalg.norm(p - a - np.clip(t, 14, 300)[:, None]*d, axis=1)
+        # A round cap over two overlapping plates.
+        lip = 6*np.clip((t-14)/36 % 1, 0, 1)*(t > 14)
+        return -join(-(r - 91 - lip), 84 - t, 8)
+    return field
+
+
+def away(p):
+    # Skip the inner side, which the body hides.
+    x = np.abs(p[:, 0])
+    return (190 - x) - .1*(p[:, 1] - 10) + .1*(p[:, 2] - 1404) > 76
+
+
+form("arms", [pauldron(s) for s in sides], [((min(s*60, s*420), -160, 1250), (max(s*60, s*420), 260, 1580)) for s in sides],
+     9, 40, 156, armour, 7, away, "heavy", "paint", .5, 4)
+for s in sides:
+    a, b = map(V, arms[0 if s > 0 else 1][:2])
+    d = (b-a).normalized()
+    out = V((s, 0, 0)) - d*d.dot(V((s, 0, 0)))
+    out.normalize()
+    for t, r in ((28,94), (66,95)):
+        for turn_to in (-.7, .7):
+            v = (out*cos(turn_to) + d.cross(out)*sin(turn_to)).normalized()
+            turn(a + d*t + v*(r-2), v, [(0,8), (6,6), (6.2,1)], steel, 6, False)
+part("arms", True, kit="heavy")
+
+
+def gorget(p):
+    ring = tube(p, [(1430,150,128,4), (1470,132,122,10), (1530,122,124,20), (1562,126,130,24)], 2.3)
+    ring = np.maximum(ring, -tube(p, [(1476,104,102,16), (1580,108,112,26)], 2.3))
+    return np.maximum(ring, p[:, 2] - 1556 + np.clip(p[:, 1]-10, 0, 200)*.34)
+
+
+sculpt(gorget, (-170,-140,1424), (170,170,1580), 9, 200, armour, relief=.5, soft=4, mirror=True,
+       hide=lambda p: (jacket(p) < -6) | (p[:, 2] < 1436))
+part("chest", True, kit="heavy")
+chamfer([(-118,-142), (118,-142), (134,-60), (134,60), (88,132), (-88,132), (-134,60), (-134,-60)], 178, 214, armour, 16,
+        (X, Z, Y), (0, 0, 1282), .34, False)
+# Square radio pack.
+tile((0, -240, 1262), (270, 330, 130), "41463e", 16, (-X, Z, -Y), .3)
+tile((0, -250, 1440), (238, 66, 100), rubber, 14, (-X, Z, -Y), .25)
+part("chest", kit="heavy")
+
+
+def leg_plate(rows, x, z0, z1, w, thick=22):
+    """A curved plate that follows the front of the leg."""
+    def field(p):
+        limb = tube(p - np.array([x, 0, 0]), rows)
+        z = (p[:, 2] - (z0+z1)/2)/((z1-z0)/2)
+        # Narrow at the foot of the plate, with rounded corners.
+        reach = w*(1 - .1*z*z + .1*z)
+        outline = (np.abs((p[:, 0]-x)/reach)**4 + np.abs(z)**6)**.25 - 1
+        ridge = 7*np.clip(1 - np.abs(p[:, 0]-x)/30, 0, 1)
+        return -join(-(limb - thick - ridge), -outline*w, 10)
+    return field
+
+
+thigh_rows = [(560,88,96), (650,96,104), (740,103,112), (850,103,115)]
+shin_rows = [(210,86,94), (260,90,100,-3), (330,86,98,-8), (420,80,92,-4)]
+form("thigh", [leg_plate(thigh_rows, 108*s, 602, 812, 74) for s in sides], [((108*s-130, 0, 570), (108*s+130, 180, 846)) for s in sides],
+     8, 20, 84, armour, 5, lambda p: p[:, 1] < 40, "heavy", "paint", .5, 4)
+form("shin", [leg_plate(shin_rows, 108*s, 224, 414, 62) for s in sides], [((108*s-110, 0, 200), (108*s+110, 180, 430)) for s in sides],
+     8, 20, 80, armour, 5, lambda p: p[:, 1] < 40, "heavy", "paint", .5, 4)
+form("hip", leg_plate([(740,184,136), (860,187,146), (930,186,146)], 0, 752, 896, 74), ((-120,60,730), (120,220,910)),
+     8, 20, 66, armour, 5, lambda p: p[:, 1] < 100, "heavy", "paint", .5, 4)
 for s in sides:
     for j in range(3):
-        cylinder((s*(41+j*33),254,1269),Z,75,14,strap,8)
-        cylinder((s*(41+j*33),254,1344),Z,9,14,"cba85e",8)
-part("chest",True,kit="heavy")
+        # Shotgun shells across the chest plate.
+        turn((s*(26+j*30), 222, 1218), Z, [(0,12), (15,12,red), (62,11,red), (64,2)], "a37c40", 7, False)
+    tile((s*56, 228, 1236), (96, 20, 24), strap, 5, (X, Z, Y), .1)
+    for x, z in ((104,1174), (112,1330), (70,1392)):
+        turn((s*x, 212, z), Y, [(0,8), (6,6), (6.2,1)], edge, 6, False)
+    tile((s*72, -309, 1250), (92, 230, 14), rubber, 5, (-X, Z, -Y), .3)
+    for i in range(5):
+        mark((s*72, -316.6, 1180+i*28), 66, 9, black)
+    tile((s*100, -308, 1410), (24, 60, 12), steel, 4, (-X, Z, -Y), .4)
+turn((104,-250,1470), Z, [(0,13), (30,11), (34,5), (190,4), (191,1)], black, 6, False)
+part("chest", True, kit="heavy")
+for s in sides:
+    band(thigh(s), (108*s, 0, 760), Z, 24, 4, strap, 12, False)
+part("thigh", True, kit="heavy")
 
-shade(common)
+# Each form only receives shade from the parts that the game draws with it.
+glass = (amber, blue)
+for kit in ("all", "patrol", "scout", "heavy"):
+    keep = ("all", kit)
+    solid = [obj for k, obj in far if k in keep]
+    occlude([obj for k, obj in far if k == kit], solid, keep=glass)
+    occlude([obj for k, obj in near if k == kit], solid + [obj for k, obj in near if k in keep], keep=glass)
 export("guard")

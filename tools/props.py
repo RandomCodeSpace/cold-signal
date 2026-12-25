@@ -1,74 +1,86 @@
 """Blender terminals and fixtures. -Y faces the player. Parts match the collision blocks."""
 from math import atan2, cos, radians, sin
 from pathlib import Path
+from random import Random
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-from mathutils.bvhtree import BVHTree
-from blender_mesh import (V, X, Y, Z, box, cylinder, emit, export, face, faces, finish, plate,
-                          rod, shade, slots, turn, verts)
+from blender_mesh import (V, X, Y, Z, assemble, blend, block, chips, cord, cylinder, emit, export, face, finish,
+                          lifted, rod, rounded, split, stencil, tile, turn, weather)
 
 finish("Painted metal", .18, .64, "")
-ink, rubber, iron, steel, silver = "10161c", "272e32", "424b4c", "707c7b", "adb9b3"
-slate, panel, olive, green = "414f55", "627276", "3e4c45", "68705d"
-chalk, orange, red, amber = "e5edef", "e15428", "a43319", "ffc258"
+ink, rubber, iron, steel, silver = "10161c", "272e32", "424b4c", "707c7b", "a4afa9"
+slate, panel, olive, green = "414f55", "627276", "3e4c45", "5c6451"
+chalk, orange, red, amber = "d3d9d8", "d2512a", "94301c", "e0a94e"
 teal, warm = "67ffcd", "ffe0a0"
+primer, rust = "8d948f", "5a3826"
 sides = (-1, 1)
+rng = Random(53)
+queue = []
 
 
-decals = []
+def late(make, *args):
+    """Paint, labels and chips go on after the hidden faces are gone."""
+    queue.append((make, args))
 
 
 def decal(p, w, h, color, u=X, v=Z):
     """A flat slot, label or lamp just above the panel behind it."""
     p, a, b = V(p), u*w/2, v*h/2
-    decals.append(([p-a-b, p+a-b, p+a+b, p-a+b], color))
+    late(face, [p-a-b, p+a-b, p+a+b, p-a+b], color)
+
+
+def worn(color, size):
+    # Only large metal parts show worn edges.
+    return .4 if max(size) > 790 and color not in (chalk, orange, amber, red, ink) else 0
+
+
+def box(p, size, color, bevel=0, axes=(X, Y, Z)):
+    block(p, size, color, bevel, axes, worn(color, size))
+
+
+def plate(path, lo, hi, color, bevel=0, axes=(Y, Z, X), origin=(0, 0, 0)):
+    rounded(path, lo, hi, color, bevel, axes, origin, worn(color, (hi-lo,)))
+
+
+def pad(p, size, color, inset=5, axes=(X, Z, -Y)):
+    """A pressed or screwed plate. By default it faces the player."""
+    tile(p, size, color, inset, axes, worn(color, size), True)
+
+
+def knocks(a, b, up, out=-Y, color=primer, count=6, size=7, spread=12):
+    late(chips, rng, a, b, up, out, color, round(count*.5), size*1.25, spread)
+
+
+def streak(x, y, z, w, h, base, color=rust):
+    """Rust or dirt that runs down from a fitting."""
+    late(face, [V((x-w*.3, y, z-h)), V((x+w*.2, y, z-h*.92)), V((x+w/2, y, z)), V((x-w/2, y, z))], base, None,
+         [base, base, blend(base, color, .55), blend(base, color, .55)])
+
+
+def hinge(x, y, z, h, r=9, color=steel):
+    cylinder((x, y, z - h/2), Z, h, r, color, 6)
 
 
 def paint():
-    for points, color in decals:
-        face(points, color)
-    decals.clear()
+    for make, args in queue:
+        make(*args)
+    queue.clear()
 
 
-def buried(tree, indices):
-    """Test whether a face lies inside the other closed forms, by winding number."""
-    points = [verts[i] for i in indices]
-    center = sum(points, V())/len(points)
-    d = (points[1]-points[0]).cross(points[2]-points[1]).normalized()
-    samples = [center]
-    for a, b in zip(points, points[1:] + points[:1]):
-        steps = int((b-a).length/.04) + 1
-        samples += [a.lerp(b, i/steps).lerp(center, t) for i in range(steps) for t in (.02, .2, .45, .7)]
-    for p in samples:
-        depth = 0
-        p = p + d*.0004
-        while (hit := tree.ray_cast(p, d))[1]:
-            depth += 1 if hit[1].dot(d) > 0 else -1
-            p = hit[0] + d*.00001
-        if depth < 1:
-            return False
-    return True
-
-
-def prop(name, reach=.17):
-    # Fittings overlap the panels that carry them. Drop the faces nobody can see.
-    tree = BVHTree.FromPolygons(verts, faces)
-    keep = [not buried(tree, f) for f in faces]
-    for data in (faces, slots):
-        data[:] = [item for item, seen in zip(data, keep) if seen]
-    paint()
-    shade([emit(name)], reach)
+def prop(name, reach=.2, grid=850):
+    split(grid)
+    return assemble(name, paint, reach)
 
 
 def lit(name):
     # The game draws these faces without shading, in one batch with its other lamps.
-    paint()
+    lifted(paint, 1.6)
     emit(name + "Lit")
 
 
-def screw(x, y, z, r=9):
-    cylinder((x, y, z), -Y, 6, r, silver, 6)
+def screw(x, y, z, r=9, out=-Y):
+    turn((x, y, z), out, [(0, r), (5, r*.6)], silver, 5)
 
 
 # Both desk parts share this profile. The deck slopes 110 mm over 560 mm.
@@ -89,34 +101,54 @@ def knob(x, s, r, h, color):
 
 def carcass(half):
     plate([(-474, 70), (-474, 868), (-500, 868), (-500, 890), (60, 1000), (500, 1000), (500, 70)],
-          -half, half, slate, 10)
+          -half, half, slate, 12)
     box((0, 0, 40), (2*half-70, 800, 84), ink)
     for s in sides:
-        box((s*(half-22), -486, 468), (44, 30, 800), iron)
+        box((s*(half-24), -487.5, 468), (44, 27, 800), iron, 6)
         for y in (-442, 442):
-            cylinder((s*(half-70), y, -30), Z, 104, 32, steel, 6)
+            cylinder((s*(half-70), y, -30), Z, 104, 32, steel, 8)
+        # A pressed panel stiffens the side skin.
+        tile((s*(half+1), -20, 470), (820, 680, 10), slate, 5, (Y, Z, X*s), 0, True)
+        knocks((s*(half-22), -501.4, 90), (s*(half-22), -501.4, 850), X*s, -Y, primer, 7, 7, 16)
+    knocks((-half+20, -500.2, 879), (half-20, -500.2, 879), Z, -Y, primer, 9, 7, 6)
     # Rear service panel.
-    box((0, 502, 530), (2*half-160, 14, 700), panel)
+    pad((0, 502, 530), (2*half-160, 700, 14), panel, 5, (-X, Z, Y))
+    for s in sides:
+        for z in (210, 850):
+            screw(s*(half-110), 508, z, 11, Y)
     for i in range(6):
-        decal((0, 512, 330 + i*38), half, 17, ink, -X)
+        decal((0, 510, 330 + i*38), half, 17, ink, -X)
 
 
 # Center section with the screen and keyboard.
 carcass(550)
 for x in (-255, 255):
-    box((x, -487, 470), (478, 26, 742), panel)
+    pad((x, -488, 470), (478, 742, 28), panel, 7)
+    outer = x + (228 if x > 0 else -228)
+    for z in (180, 760):
+        hinge(outer, -503, z, 78)
+    knocks((x-225, -502.4, 112), (x+225, -502.4, 112), Z, -Y, primer, 6, 8, 20)
+    knocks((x-225, -502.4, 830), (x+225, -502.4, 830), -Z, -Y, primer, 4, 7, 14)
     for z in (150, 790):
         for s in sides:
-            screw(x + 212*s, -500, z)
+            screw(x + 206*s, -500, z)
 for i in range(9):
     decal((255, -504, 240 + i*36), 330, 17, ink)
-box((255, -501, 690), (240, 8, 84), ink)
-box((255, -505, 690), (212, 8, 18), amber)
-box((-255, -501, 690), (300, 10, 92), ink)
-rod((-375, -516, 690), (-135, -516, 690), 13, silver)
-box((-255, -501, 300), (330, 8, 220), slate)
+pad((255, -504, 690), (240, 84, 10), ink, 4)
+decal((255, -509.4, 706), 208, 15, amber)
+late(stencil, "DANGER", (255, -509.4, 676), 25, amber)
+pad((-255, -503, 690), (300, 92, 12), iron, 5)
+decal((-255, -509.4, 690), 262, 60, ink)
+for x in (-365, -145):
+    box((x, -512, 690), (22, 26, 34), steel, 4)
+rod((-365, -522, 690), (-145, -522, 690), 9, silver)
+pad((-255, -504, 300), (330, 220, 12), slate, 5)
+for x in (-400, -110):
+    for z in (212, 388):
+        screw(x, -508, z, 7)
+late(stencil, "UNIT 07", (-255, -510.4, 345), 46, chalk)
 for i in range(5):
-    decal((-375 + i*60, -508, 225), 34, 24, orange if i == 4 else ink)
+    decal((-375 + i*60, -511, 245), 34, 24, orange if i == 4 else ink)
 deck(-95, 205, (600, 262, 14), ink, 0)
 for row in range(4):
     for i in range(14):
@@ -137,12 +169,17 @@ for i in range(4):
 box((0, 45, 1344), (1090, 120, 712), rubber, 16)
 box((0, 180, 1344), (850, 170, 520), slate, 40)
 for z, h in ((1645, 72), (1036, 92)):
-    box((0, -39, z), (1090, 62, h), iron, 8)
+    box((0, -39, z), (1090, 62, h), iron, 9)
+    for s in sides:
+        screw(s*512, -69, z, 10)
 for s in sides:
-    box((s*512, -39, 1344), (66, 62, 640), iron)
+    # The posts stand behind the rails, so that no faces share a plane.
+    box((s*511, -38, 1344), (62, 56, 640), iron, 9)
+    # A dark lip leads down to the glass.
+    decal((s*476, -20, 1344), 40, 536, ink, Y*-s)
     box((s*546, 40, 1344), (14, 150, 480), ink)
-    plate([(-150, 1700), (-10, 1700), (-10, 1250), (-60, 1250)], s*546-6, s*546+6, rubber)
-box((0, -80, 1700), (1104, 150, 16), rubber)
+    plate([(-150, 1700), (-10, 1700), (-10, 1250), (-60, 1250)], s*536, s*551, rubber)
+box((0, -80, 1700), (1104, 150, 16), rubber, 5)
 for x in range(-420, -180, 52):
     decal((x, -74, 1036), 34, 26, ink)
 for x in range(-280, 281, 70):
@@ -150,11 +187,10 @@ for x in range(-280, 281, 70):
 for s in sides:
     box((s*170, 60, 1000), (120, 190, 40), iron)
 for i, x in enumerate((-90, 0, 90)):
-    path = [(x, 255, 1210), (x*1.5, 372, 1130), (x*1.6, 400, 1012), (x*1.3, 512, 960), (x*.6, 520, 800)]
-    for a, b in zip(path, path[1:]):
-        rod(a, b, 15 - i*2, rubber if i != 1 else orange, 6)
+    path = [(x, 255, 1210), (x*1.25, 330, 1196), (x*1.5, 384, 1130), (x*1.6, 400, 1040), (x*1.5, 440, 1012), (x*1.3, 508, 985), (x*1.1, 520, 930), (x*.6, 520, 800)]
+    cord(path, 15 - i*2, rubber if i != 1 else orange, 6)
 box((0, 512, 790), (210, 40, 74), iron)
-prop("Console")
+weather(prop("Console"), -30, 330, "5a554c", .6)
 decal((400, -74, 1036), 24, 16, teal)
 for i, c in enumerate((teal, amber, amber, teal)):
     p = V((-448, -500, 890)) + along*(135 + i*54) + normal*12
@@ -165,23 +201,35 @@ lit("Console")
 # Equipment bay, stretched to fill each end of a wide desk.
 carcass(500)
 for z, h in ((725, 226), (505, 180)):
-    box((0, -486, z), (886, 26, h), panel)
+    pad((0, -488, z), (886, h, 28), panel, 6)
+    for s in sides:
+        for q in sides:
+            screw(s*425, -501, z + q*(h/2 - 22), 8)
+    knocks((-430, -502.4, z-h/2+6), (430, -502.4, z-h/2+6), Z, -Y, primer, 6, 7, 14)
     for s in sides:
         rod((s*395, -522, z-h*.3), (s*395, -522, z+h*.3), 11, silver, 6)
         for q in sides:
-            box((s*395, -508, z+q*h*.3), (22, 34, 18), silver)
+            box((s*395, -508, z+q*h*.3), (24, 34, 20), silver, 4)
 for i in range(4):
     decal((-165, -503, 660 + i*42), 330, 20, ink)
-box((190, -501, 725), (250, 10, 150), ink)
+pad((190, -503, 725), (264, 164, 12), iron, 5)
+decal((190, -509.4, 725), 244, 144, ink)
 for x in (130, 250):
-    turn((x, -505, 728), -Y, [(0, 53), (9, 53), (9, 44, chalk), (6, 44, chalk)], silver, 14)
-    rod((x, -514, 716), (x+22, -514, 752), 3, orange, 4)
+    turn((x, -505, 728), -Y, [(0, 54), (12, 53), (13, 46), (7, 44, chalk), (6.5, 2, chalk)], silver, 14)
+    for i in range(7):
+        a = radians(210 - i*40)
+        decal((x + 36*cos(a), -512, 728 + 36*sin(a)), 9, 3, ink, V((cos(a), 0, sin(a))), V((-sin(a), 0, cos(a))))
+    rod((x, -514, 716), (x+22, -514, 752), 2.4, orange, 4)
+    turn((x, -511, 728), -Y, [(0, 6), (5, 4)], ink, 6)
 for i in range(7):
-    box((-270 + i*70, -501, 505), (42, 10, 104), slate if i % 3 else iron)
-    decal((-270 + i*70, -510, 480), 24, 18, orange if i == 5 else ink)
-box((0, -486, 262), (886, 24, 268), iron)
+    pad((-270 + i*70, -504, 505), (46, 108, 14), slate if i % 3 else iron, 4)
+    decal((-270 + i*70, -511.6, 480), 24, 18, orange if i == 5 else ink)
+pad((0, -487, 262), (886, 268, 26), iron, 6)
+for s in sides:
+    for z in (150, 374):
+        screw(s*425, -499, z, 8)
 for i in range(6):
-    decal((0, -502, 172 + i*35), 730, 16, ink)
+    decal((0, -501, 172 + i*35), 730, 16, ink)
 deck(80, 232, (640, 310, 10), ink, 0)
 for row in range(2):
     for i in range(7):
@@ -190,7 +238,7 @@ for row in range(2):
         rod(p, p + normal*36 + along*(13 if (i*3 + row) % 4 else -13), 6, orange if i == 6 else silver, 5)
 # Post for the status lamp, then a clipboard and a vent on the flat rear.
 turn((-100, -180, 940), Z, [(0, 46), (24, 46), (34, 27), (96, 27)], iron, 10)
-box((-330, 270, 1006), (230, 320, 12), olive)
+box((-330, 270, 1006), (230, 320, 12), olive, 4)
 box((-330, 262, 1014), (196, 270, 5), chalk)
 box((-330, 412, 1020), (90, 34, 18), silver)
 for i in range(5):
@@ -198,7 +246,7 @@ for i in range(5):
 box((180, 280, 1003), (480, 300, 14), iron)
 for i in range(6):
     decal((180, 175 + i*42, 1013), 420, 18, ink, X, Y)
-prop("Bay")
+weather(prop("Bay"), -30, 330, "5a554c", .6)
 turn((-100, -180, 1036), Z, [(0, 24), (36, 24), (52, 12)], teal, 10)
 for i in range(7):
     decal(V((-170 + i*83, -500, 890)) + along*118 + normal*13, 20, 14, amber if i in (2, 6) else teal, X, along)
@@ -208,50 +256,65 @@ lit("Bay")
 # Field radio on its transit case.
 box((0, 0, 244), (1650, 750, 428), green, 24)
 box((0, 0, 710), (1650, 750, 462), green, 24)
-box((0, 0, 466), (1690, 790, 40), iron)
-box((0, 0, 948), (1700, 800, 46), rubber)
+box((0, 0, 466), (1690, 790, 40), iron, 7)
+box((0, 0, 948), (1700, 800, 46), rubber, 10)
 box((0, 0, 24), (1690, 790, 60), rubber, 12)
 for s in sides:
     for y in sides:
-        box((s*806, y*356, 484), (88, 88, 900), iron)
-        for z in (120, 420, 560, 880):
-            screw(s*806, y*398 if y < 0 else 392, z, 11)
-        box((s*560, y*392, 455), (118, 34, 124), steel)
-        box((s*560, y*408, 470), (62, 16, 78), ink)
+        box((s*806, y*356, 484), (88, 88, 900), iron, 12)
+        knocks((s*806-40*s, y*400.6, 60), (s*806-40*s, y*400.6, 900), X*s, Y*y, primer, 8, 8, 60)
+        if y < 0:
+            for z in (120, 420, 560, 880):
+                screw(s*806, -399, z, 11)
+        # Over-centre latch across the seam.
+        pad((s*560, y*392, 440), (122, 110, 30), iron, 6, (X*-y, Z, Y*y))
+        pad((s*560, y*408, 456), (74, 122, 14), steel, 4, (X*-y, Z, Y*y))
+        rod((s*560-28, y*411, 500), (s*560-28, y*411, 540), 5, silver, 5)
+        rod((s*560+28, y*411, 500), (s*560+28, y*411, 540), 5, silver, 5)
+        pad((s*560, y*402, 552), (94, 36, 24), steel, 5, (X*-y, Z, Y*y))
         cylinder((s*600, y*250, -60), Z, 80, 60, rubber, 8)
     # Folding side handles.
-    box((s*838, 0, 700), (24, 330, 130), iron)
-    rod((s*846, -115, 700), (s*846, 115, 700), 14, rubber, 6)
-box((0, -388, 680), (1420, 26, 412), iron)
-box((0, -399, 680), (1360, 14, 366), ink)
+    pad((s*840, 0, 700), (330, 130, 20), iron, 5, (Y, Z, X*s))
+    for y in (-115, 115):
+        box((s*848, y, 700), (20, 26, 40), steel, 4)
+    rod((s*848, -115, 700), (s*848, 115, 700), 10, rubber, 7)
+pad((0, -390, 680), (1420, 412, 30), iron, 6)
+decal((0, -406, 680), 1360, 366, ink)
 for i in range(9):
-    box((-440 + i*110, -378, 235), (56, 22, 230), olive)
-box((0, -379, 90), (1440, 12, 26), orange)
+    pad((-440 + i*110, -378, 235), (60, 232, 22), green, 9)
+decal((0, -376.4, 90), 1440, 22, orange)
+knocks((-700, -377.4, 82), (700, -377.4, 82), Z, -Y, primer, 12, 9, 18)
+late(stencil, "R-107 M", (610, -376.4, 330), 46, "b9bba6")
 for i in range(9):
-    box((-440 + i*110, 378, 235), (56, 22, 230), olive)
-box((0, 379, 700), (900, 14, 260), iron)
+    decal((-440 + i*110, 376.4, 235), 40, 210, green, -X)
+pad((0, 380, 700), (900, 260, 18), iron, 5, (-X, Z, Y))
 # Receiver: display on the left and tuning controls on the right.
 box((-50, 58, 1294), (1100, 260, 612), slate, 18)
 for z, h in ((1569, 64), (1046, 118)):
     box((-50, -110, z), (1100, 84, h), panel, 9)
-box((-586, -110, 1310), (32, 84, 560), panel)
-box((386, -110, 1310), (228, 84, 560), panel, 9)
+box((-586, -110, 1310), (32, 78, 560), panel, 6)
+for x in (-586, 486):
+    for z in (1562, 1052):
+        screw(x + (8 if x < 0 else -10), -152, z, 9)
+box((384, -110, 1310), (224, 78, 560), panel, 9)
 for z, r in ((1440, 52), (1300, 37)):
-    turn((386, -150, z), -Y, [(0, r*1.35, ink), (7, r*1.35, iron), (7, r), (42, r*.88)], iron, 14, teeth=3)
+    turn((386, -150, z), -Y, [(0, r*1.35, ink), (7, r), (38, r*.92), (43, r*.8)], iron, 16)
+    for i in range(9):
+        a = radians(225 - i*33.75)
+        decal((386 + r*1.55*cos(a), -152.6, z + r*1.55*sin(a)), 9, 3, chalk, V((cos(a), 0, sin(a))), V((-sin(a), 0, cos(a))))
     box((386, -193, z + r*.45), (7, 4, r*.8), chalk)
 for i in range(4):
-    box((310 + i*50, -155, 1206), (32, 12, 30), orange if i == 3 else ink)
+    pad((310 + i*50, -156, 1206), (34, 32, 14), orange if i == 3 else ink, 4)
 for i in range(4):
     decal((386, -156, 1145 - i*23), 166, 10, ink)
 for i in range(9):
-    box((-520 + i*48, -154, 1046), (31, 12, 40), ink)
+    pad((-520 + i*48, -156, 1046), (33, 42, 14), ink, 4)
 for x in (-30, 60, 150):
     cylinder((x, -152, 1046), -Y, 18, 21, silver, 8)
     cylinder((x, -166, 1046), -Y, 8, 13, ink, 8)
 for s in sides:
     x = -50 + s*572
-    for a, b in (((x, -150, 1020), (x, -205, 1060)), ((x, -205, 1060), (x, -205, 1540)), ((x, -205, 1540), (x, -150, 1580))):
-        rod(a, b, 13, steel, 6)
+    cord([(x, -150, 1020), (x, -196, 1046), (x, -205, 1070), (x, -205, 1530), (x, -196, 1554), (x, -150, 1580)], 12, steel, 7)
     rod((x*.62, 60, 1590), (x*.62, 60, 1650), 11, steel, 6)
 rod((-385, 60, 1650), (324, 60, 1650), 17, rubber)
 for i in range(7):
@@ -261,13 +324,12 @@ rod((-650, -300, 1012), (-360, -300, 1012), 25, ink)
 for x in (-650, -360):
     turn((x, -300, 970), Z, [(0, 48), (34, 52), (62, 34)], ink, 10)
 lead = [(-318, -300, 1000)] + [(-290 + i*24, -262 + i*14 + (22 if i % 2 else -22), 992) for i in range(7)] + [(-30, -166, 1046)]
-for a, b in zip(lead, lead[1:]):
-    rod(a, b, 9, rubber, 5)
+cord(lead, 9, rubber, 5)
 # Whip antenna.
 box((600, 0, 985), (170, 190, 40), iron)
 turn((600, 0, 1000), Z, [(0, 58), (46, 58, rubber), (60, 40), (150, 34, steel), (160, 21), (228, 21, ink),
      (236, 12), (760, 9, orange), (820, 9, ink), (1240, 5)], rubber, 8)
-prop("Radio")
+weather(prop("Radio"), -20, 420, "5a554c", .7)
 for i, c in enumerate((teal, amber)):
     decal((250, -155, 1064 - i*36), 18, 16, c)
 turn((600, 0, 2234), Z, [(0, 13), (14, 17), (28, 8)], orange, 8)
@@ -275,34 +337,51 @@ lit("Radio")
 
 
 # Wall cabinet. The back is at Y=0 and the sign covers the plate at the top.
-box((0, -12, 1170), (1200, 24, 2000), rubber)
+# Each sheet ends a little inside the next one, so that no faces share a plane.
+box((0, -12, 1170), (1196, 24, 2000), rubber)
 for s in sides:
-    box((s*590, -148, 1170), (24, 296, 2000), slate)
-box((0, -148, 182), (1200, 296, 24), slate)
-plate([(0, 2160), (0, 2226), (-60, 2226), (-336, 2182), (-336, 2160)], -622, 622, slate, 6)
+    box((s*590, -148, 1170), (24, 291, 1994), slate)
+box((0, -148, 188), (1190, 286, 24), slate)
+plate([(-5, 2160), (-5, 2226), (-60, 2226), (-336, 2182), (-336, 2160)], -622, 622, slate, 6)
 box((-114, -140, 960), (24, 270, 1540), iron)
 box((0, -140, 1950), (1160, 276, 420), slate, 5)
-box((0, -283, 1950), (1160, 22, 376), iron)
+pad((0, -281, 1950), (1160, 376, 24), iron, 6)
 for x in (-560, 560):
     for z in (1790, 2110):
         screw(x, -294, z)
 # Closed section.
-box((240, -262, 960), (680, 24, 1530), panel)
+pad((240, -262, 960), (680, 1530, 24), panel, 7)
+# A pressed border stiffens the door. A gasket shows around it.
+for z in (218, 1702):
+    decal((240, -274.6, z), 640, 5, ink)
+for x in (-78, 562):
+    decal((x, -274.6, 960), 5, 1484, ink)
+knocks((-90, -275.4, 204), (570, -275.4, 204), Z, -Y, primer, 9, 9, 40)
+knocks((-92, -275.4, 760), (-92, -275.4, 1200), X, -Y, primer, 9, 7, 22)
+for x, z, h in ((50, 300, 90), (430, 300, 70), (76, 1390, 160), (404, 1390, 130)):
+    streak(x, -275 if z > 700 else -281.6, z, 10, h, panel if z > 700 else slate)
+late(stencil, "400 V", (240, -275.4, 1090), 58, ink)
+late(stencil, "B 2", (240, -275.4, 742), 46, chalk)
 for i in range(9):
     plate([(-272, 1390 + i*32), (-290, 1394 + i*32), (-276, 1412 + i*32)], 60, 420, iron)
-box((-40, -284, 960), (52, 22, 210), ink)
-turn((-40, -292, 1000), -Y, [(0, 20), (24, 20)], silver, 8)
-box((-40, -312, 966), (24, 18, 124), silver)
+pad((-40, -284, 960), (58, 220, 20), iron, 5)
+decal((-40, -294.6, 948), 34, 176, ink)
+turn((-40, -292, 1026), -Y, [(0, 22), (6, 22), (9, 16), (22, 15)], silver, 10)
+box((-40, -311, 972), (22, 14, 132), silver, 5)
+turn((-40, -294, 868), -Y, [(0, 11), (4, 11), (5, 3, ink)], steel, 8)
 plate([(120, 1130), (360, 1130), (240, 1330)], -280, -274, amber, 0, (X, Z, Y))
 plate([(252, 1294), (208, 1224), (236, 1224), (222, 1160), (276, 1238), (246, 1238), (264, 1294)], -286, -279, ink, 0, (X, Z, Y))
 for i in range(3):
-    box((130 + i*110, -278, 860), (76, 12, 76), ink)
-box((240, -277, 470), (440, 8, 300), slate)
+    turn((130 + i*110, -273, 860), -Y, [(0, 42), (10, 37)], steel, 12)
+    decal((130 + i*110, -277.6, 800), 62, 22, chalk)
+    decal((130 + i*110, -278.4, 800), 44, 5, ink)
+pad((240, -277, 470), (440, 300, 9), slate, 4)
 for z in (300, 640):
     for x in (50, 430):
         screw(x, -280, z)
 for z in (330, 1600):
-    box((584, -270, z), (22, 34, 90), silver)
+    hinge(586, -283, z, 118, 10)
+    pad((556, -276, z), (44, 96, 8), steel, 3)
 # Open section with three breaker rails, wiring and the main switch.
 box((-350, -30, 960), (440, 14, 1500), iron)
 for row, z in enumerate((1530, 1240, 950)):
@@ -310,43 +389,46 @@ for row, z in enumerate((1530, 1240, 950)):
     for i in range(5):
         x = -510 + i*80
         off = (row, i) in ((0, 3), (2, 1))
-        box((x, -110, z), (70, 120, 156), steel if row != 1 else panel, 5)
-        box((x, -178, z + (-22 if off else 22)), (26, 40, 34), orange if off else chalk)
-        rod((x, -80, z + 78), (x + (12 if i % 2 else -10), -70, z + 145), 8,
-            (red, amber, ink)[(i + row) % 3], 5)
+        box((x, -110, z), (72, 120, 156), "8b9390" if row != 1 else "7a8785", 7)
+        decal((x, -170.8, z), 36, 74, ink)
+        box((x, -178, z + (-20 if off else 20)), (24, 34, 30), orange if off else "b9bfbb", 5)
+        cord([(x, -80, z + 78), (x + (12 if i % 2 else -10), -70, z + 145)], 8, (red, amber, ink)[(i + row) % 3], 6)
 box((-350, -84, 1395), (430, 60, 34), ink)
 box((-350, -84, 1105), (430, 60, 34), ink)
 box((-350, -90, 610), (330, 130, 330), ink, 10)
-box((-350, -160, 610), (270, 18, 270), iron)
+pad((-350, -160, 610), (270, 270, 18), iron, 6)
+late(stencil, "MAIN", (-350, -169.6, 520), 44, chalk)
 for x in (-430, -270):
     rod((x, -166, 560), (x, -240, 690), 13, silver, 6)
-rod((-450, -240, 690), (-250, -240, 690), 26, red)
+turn((-460, -240, 690), X, [(0, 18), (8, 25), (212, 25), (220, 18)], red, 10)
 for i, x in enumerate((-480, -410, -340, -270)):
-    rod((x, -80, 440), (x + 18, -70, 205), 13, (red, amber, ink, orange)[i], 5)
+    bend = [(x, -80, 446), (x + 6, -96, 380), (x + 16, -92, 310), (x + 8 - i*9, -74, 250), (x - i*14 + 26, -70, 196)]
+    cord(bend, 13, (red, amber, ink, orange)[i], 6)
 # The door rests against the wall beside the case.
 swing = radians(170)
 across, out = V((cos(swing), -sin(swing), 0)), V((sin(swing), cos(swing), 0))
-hinge = V((-604, -296, 960))
-box(hinge + across*236, (464, 22, 1500), panel, 0, (across, out, Z))
+edge = V((-604, -296, 960))
+box(edge + across*236, (464, 22, 1500), panel, 6, (across, out, Z))
 for s in sides:
-    box(hinge + across*236 + Z*s*715 + out*15, (450, 16, 32), iron, 0, (across, out, Z))
-box(hinge + across*240 + out*18 - Z*190, (300, 26, 330), slate, 0, (across, out, Z))
-box(hinge + across*240 + out*24 - Z*60, (250, 10, 250), chalk, 0, (across, out, Z))
+    box(edge + across*236 + Z*s*715 + out*15, (450, 16, 32), iron, 4, (across, out, Z))
+box(edge + across*240 + out*18 - Z*190, (300, 26, 330), slate, 7, (across, out, Z))
+box(edge + across*240 + out*24 - Z*60, (250, 10, 250), chalk, 0, (across, out, Z))
 for i in range(4):
-    decal(hinge + across*240 + out*32 - Z*(20 + i*20), 200 - i % 2*50, 8, steel, -across)
-box(hinge + across*428 + out*20, (34, 34, 160), silver, 0, (across, out, Z))
+    decal(edge + across*240 + out*32 - Z*(20 + i*20), 200 - i % 2*50, 8, steel, -across)
+box(edge + across*428 + out*20, (34, 34, 160), silver, 5, (across, out, Z))
 for z in (330, 960, 1590):
-    cylinder((-606, -296, z - 60), Z, 120, 15, steel, 8)
+    hinge(-606, -296, z, 130, 15)
 # Conduits into the wall and floor.
 for x in (-380, 60, 190):
     rod((x, -52, 2200), (x, -52, 2510), 27, steel)
     rod((x, -52, 2494), (x, 40, 2550), 27, steel)
-    box((x, -40, 2380), (92, 60, 30), iron)
+    box((x, -40, 2380), (92, 60, 30), iron, 5)
+    turn((x, -52, 2222), Z, [(0, 40), (16, 40), (22, 32), (40, 32)], iron, 8)
 for x in (-330, 330):
     rod((x, -80, -40), (x, -80, 180), 36, rubber)
-prop("Cabinet", .13)
+weather(prop("Cabinet", .16), 150, 520, "5a4c40", .6)
 for i, c in enumerate((teal, teal, orange)):
-    decal((130 + i*110, -287, 860), 46, 46, c)
+    turn((130 + i*110, -284, 860), -Y, [(0, 30), (9, 24)], c, 9)
 for row, z in enumerate((1530, 1240, 950)):
     for i in range(5):
         if (row, i) not in ((0, 3), (2, 1)):
@@ -358,11 +440,12 @@ lit("Cabinet")
 for s in sides:
     box((s*930, 0, 1240), (120, 460, 2480), slate, 12)
     for y in sides:
-        box((s*930, y*232, 1240), (74, 14, 2330), iron)
+        pad((s*930, y*232, 1240), (78, 2330, 16), iron, 5, (X*-y, Z, Y*y))
+        knocks((s*930-36, y*240.8, 90), (s*930-36, y*240.8, 1300), X, Y*y, primer, 5, 9, 60)
         for z in (180, 900, 1560, 2260):
-            screw(s*930, y*239 if y < 0 else 234, z, 13)
+            screw(s*930, y*239, z, 13, Y*y)
         for i in range(4):
-            decal((s*930, y*243, 460 + i*104), 74, 52, amber, -X*y, Z + X*(.65*s))
+            decal((s*930, y*240.6, 460 + i*104), 74, 52, amber, -X*y, Z + X*(.65*s))
     box((s*872, 0, 1220), (10, 300, 2440), ink)
 box((0, 0, 2490), (2100, 580, 160), slate, 14)
 box((0, -292, 2446), (1830, 26, 26), iron)
@@ -373,7 +456,7 @@ for x in (-990, 990):
 box((0, 0, 6), (1760, 330, 28), steel)
 for x in range(-800, 801, 100):
     box((x, 0, 22), (40, 290, 8), iron)
-prop("Frame")
+weather(prop("Frame", .2, 900), 0, 420, "5a554c", .7)
 
 # Sliding shutter, thinner than the wall that hides it.
 for i in range(12):
@@ -381,24 +464,28 @@ for i in range(12):
     plate([(-46, z), (-104, z+34), (-104, z+158), (-46, z+192), (46, z+192), (104, z+158), (104, z+34), (46, z)],
           -845, 845, panel if i % 4 else slate)
 for s in sides:
-    box((s*862, 0, 1230), (76, 236, 2460), iron, 9)
+    box((s*862, 0, 1230), (76, 236, 2460), iron, 10)
+    for y in sides:
+        knocks((s*828, y*118.8, 90), (s*828, y*118.8, 1200), X*s, Y*y, primer, 6, 9, 40)
     for y in sides:
         for z in (240, 860, 1720, 2300):
-            screw(s*862, y*118 if y < 0 else 114, z, 11)
-box((0, 0, 42), (1720, 236, 84), rubber, 8)
-box((0, 0, 2424), (1720, 236, 72), iron, 8)
+            screw(s*862, y*118, z, 11, Y*y)
+box((0, 0, 44), (1720, 230, 80), rubber, 8)
+box((0, 0, 2420), (1720, 230, 72), iron, 8)
 box((0, 0, 1420), (1330, 236, 530), iron, 9)
 box((0, 0, 1420), (1262, 242, 462), ink)
 for y in sides:
-    box((-640, y*92, 860), (170, 46, 330), iron)
-    box((-640, y*104, 860), (112, 28, 262), ink)
-    rod((-640, y*112, 760), (-640, y*112, 960), 14, silver)
-    box((640, y*100, 880), (150, 38, 210), slate)
+    pad((-640, y*98, 860), (174, 334, 36), iron, 7, (X*-y, Z, Y*y))
+    decal((-640, y*117, 860), 116, 266, ink, X*-y)
+    for z in (752, 968):
+        box((-640, y*116, z), (30, 14, 34), steel, 3)
+    rod((-640, y*116, 760), (-640, y*116, 960), 9, silver, 8)
+    pad((640, y*102, 880), (154, 214, 28), slate, 6, (X*-y, Z, Y*y))
     turn((640, y*112, 910), Y*y, [(0, 38), (9, 34)], silver, 10)
     box((640, y*120, 906), (9, 5, 32), ink)
     for i in range(14):
-        decal((-780 + i*120, y*121, 44), 56, 40, amber, -X*y)
-prop("Shutter", .1)
+        decal((-780 + i*120, y*116.4, 44), 56, 40, amber, -X*y)
+weather(prop("Shutter", .14, 1200), 20, 640, "5a554c", .7)
 
 # Supply locker with a slotted back rack. The case rests on its top.
 box((0, 14, 425), (2560, 950, 770), slate, 14)
@@ -409,11 +496,15 @@ for s in sides:
         box((s*1262, y, 415), (84, 84, 800), iron)
 for i, x in enumerate((-815, 0, 815)):
     for z, h in ((625, 290), (270, 370)):
-        box((x, -470, z), (780, 40, h), panel)
-        box((x, -492, z+h*.2), (300, 12, 66), ink)
+        pad((x, -472, z), (780, h, 40), panel, 7)
+        pad((x, -493, z+h*.2), (300, 70, 10), iron, 4)
+        decal((x, -498.6, z+h*.2), 272, 46, ink)
+        knocks((x-370, -492.8, z-h/2+8), (x+370, -492.8, z-h/2+8), Z, -Y, primer, 3, 9, 16)
         rod((x-120, -506, z+h*.2), (x+120, -506, z+h*.2), 12, silver, 6)
-        decal((x-285, -495, z+h*.2), 120, 62, chalk)
-        box((x+318, -492, z+h*.2), (46, 10, 46), orange if i == 1 and h > 300 else steel)
+        decal((x-285, -492.8, z+h*.2), 120, 62, chalk)
+        for j in range(2):
+            decal((x-290, -493.6, z+h*.2 + 12 - j*22), 90 - j*34, 7, ink)
+        pad((x+318, -494, z+h*.2), (46, 46, 12), orange if i == 1 and h > 300 else steel, 4)
 box((0, 460, 1300), (2640, 100, 60), iron, 8)
 for z in (930, 1735):
     box((0, 460, z), (2640, 110, 70), iron, 9)
@@ -424,19 +515,29 @@ for x in (-860, 0, 860):
     for i in range(6):
         decal((x, 454, 1010 + i*55), 680, 20, ink)
         decal((x, 454, 1390 + i*55), 680, 20, ink)
-prop("Shelf")
+weather(prop("Shelf", .2, 900), 0, 300, "5a554c", .6)
 
 # Lamp post. The lens throws light toward -Y.
-box((0, 0, 14), (330, 330, 68), iron, 8)
+box((0, 0, 14), (330, 330, 68), "7c7f7b", 14)
+box((0, 0, 50), (290, 290, 14), iron, 3)
 for sx in sides:
     for sy in sides:
-        cylinder((sx*125, sy*125, 44), Z, 26, 17, silver, 6)
+        turn((sx*122, sy*122, 56), Z, [(0, 19), (16, 18), (17, 9, steel), (30, 8)], silver, 6)
 for u, v in ((X, Y), (Y, X)):
     plate([(-150, 46), (-60, 250), (60, 250), (150, 46)], -9, 9, iron, 0, (u, Z, v))
 turn((0, 0, 40), Z, [(0, 92), (900, 88, iron), (915, 97), (965, 97, slate), (980, 80), (5180, 60, iron),
      (5190, 78), (5290, 78, slate), (5300, 56), (5500, 52)], slate, 10)
-box((0, -90, 640), (92, 24, 270), iron)
-screw(0, -100, 740, 8)
+pad((0, -90, 640), (96, 280, 26), iron, 5)
+for z in (524, 756):
+    screw(0, -102, z, 8)
+hinge(-46, -98, 640, 90, 6)
+late(stencil, "17", (0, -103.6, 660), 60, amber)
+# A conduit climbs the post to the lamp.
+rod((96, 0, 60), (92, 0, 1500), 12, iron, 6)
+rod((92, 0, 1500), (70, 0, 1560), 12, iron, 6)
+for z in (300, 800, 1300):
+    box((92, 0, z), (34, 40, 16), steel, 3)
+knocks((-40, -93.4, 130), (40, -93.4, 460), Z, -Y, rust, 6, 9, 60)
 rod((0, 30, 5290), (0, -210, 5590), 34, slate)
 box((0, -40, 5560), (150, 300, 80), iron, 12)
 # Hood: a sloped cover, side cheeks and cooling ribs around a recessed lens.
@@ -448,7 +549,7 @@ box((0, 156, 5490), (880, 22, 110), slate)
 box((0, -414, 5520), (906, 24, 56), slate)
 for x in range(-320, 321, 80):
     plate([(110, 5660), (60, 5752), (-210, 5736), (-250, 5690)], x-8, x+8, iron)
-prop("Lamp")
+weather(prop("Lamp", .2, 700), 0, 620, "5a4c40", .75)
 box((0, -128, 5508), (830, 500, 36), warm)
 lit("Lamp")
 

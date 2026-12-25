@@ -1,8 +1,9 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { ground, trace, clamp, roleIndex, level } from './mission.js'
+import { ground, trace, clamp, roleIndex, level, eye, sight } from './mission.js'
 
-const yAxis=new T.Vector3(0,1,0)
+const xAxis=new T.Vector3(1,0,0),yAxis=new T.Vector3(0,1,0)
+const sole=new T.Quaternion(),lifted=new T.Quaternion()
 const joints=['hip','chest','head','arms','thigh','shin','foot']
 const kits=['patrol','scout','heavy']
 // Blender exports bind-pose parts tagged by joint, role, detail and finish.
@@ -116,10 +117,11 @@ export function guardKit(root,cloth) {
   const spot=document.createElement('canvas')
   spot.width=spot.height=64
   const brush=spot.getContext('2d'),fade=brush.createRadialGradient(32,32,0,32,32,32)
-  for(const [at,alpha] of [[0,.78],[.3,.6],[.62,.2],[1,0]]) fade.addColorStop(at,'rgba(8,13,19,'+alpha+')')
+  for(const [at,alpha] of [[0,.78],[.3,.6],[.62,.2],[1,0]]) fade.addColorStop(at,'rgba(0,0,0,'+alpha+')')
   brush.fillStyle=fade
   brush.fillRect(0,0,64,64)
-  set.shade=new T.MeshBasicMaterial({map:new T.CanvasTexture(spot),transparent:true,depthWrite:false})
+  // Black: the blue-grey of the picture is lighter than the night floors.
+  set.shade=new T.MeshBasicMaterial({color:0,map:new T.CanvasTexture(spot),transparent:true,depthWrite:false})
   return set
 }
 
@@ -170,8 +172,15 @@ function stride(leg,vertical,forward,across,lift) {
   const flex=Math.atan2(b*Math.sin(knee),a+b*Math.cos(knee))
   thigh.rotation.set(flex+Math.atan2(forward,Math.hypot(drop,across)),0,Math.atan2(across,drop),'ZXY')
   shin.rotation.x=-knee
-  foot.quaternion.multiplyQuaternions(thigh.quaternion,shin.quaternion).invert()
-  foot.rotateX(-lift*1.7)
+  // Each change of a bone also converts its angles, so set the bone once.
+  sole.multiplyQuaternions(thigh.quaternion,shin.quaternion).invert()
+  foot.quaternion.copy(sole.multiply(lifted.setFromAxisAngle(xAxis,-lift*1.7)))
+}
+
+// A guard and its shadow fit in 2.5 m. The plane through the camera is correct for each screen shape and zoom.
+function behind(g,y,player) {
+  const {pitch,yaw}=sight(player),flat=Math.cos(pitch)
+  return (g.x-player.x)*Math.sin(yaw)*flat-(g.z-player.z)*Math.cos(yaw)*flat+(y+.94-eye(player))*Math.sin(pitch)<-2.5
 }
 
 export function soldier(scene,kits,i,glow) {
@@ -183,14 +192,32 @@ export function soldier(scene,kits,i,glow) {
   shadow.rotation.x=-Math.PI/2
   scene.add(body,shadow)
   const axis=new T.Vector3(),hip=new T.Vector3(),tilt=new T.Quaternion()
-  let gait=i,fallen,dir,last,lastGuard,pace=0,forward=0,across=0,aim=0,raised=0
+  let gait=i,fallen,dir,last,lastGuard,lastX=0,lastZ=0,pace=0,forward=0,across=0,aim=0,raised=0,still
+
+  // The renderer asks for the bones of each guard in the picture. Do not calculate the others.
+  const {skeleton}=body,[root]=skeleton.bones
+  let posed=true
+  root.updateMatrixWorld=force=>{
+    if(body.visible && flash.visible) T.Bone.prototype.updateMatrixWorld.call(root,force)
+  }
+  skeleton.update=()=>{
+    if(!posed) return
+    posed=false
+    T.Bone.prototype.updateMatrixWorld.call(root,true)
+    T.Skeleton.prototype.update.call(skeleton)
+  }
+  function show(visible,moves=visible) {
+    body.visible=shadow.visible=visible
+    body.matrixAutoUpdate=shadow.matrixAutoUpdate=moves
+  }
 
   return (g,y,t,player,scoped)=>{
-    body.visible=shadow.visible=!g.reserve
-    if(g.reserve) return
-    const dx=g.x-body.position.x,dz=g.z-body.position.z,d=Math.hypot(dx,dz)
+    if(g.reserve) return show(false)
+    const dx=g.x-lastX,dz=g.z-lastZ,d=Math.hypot(dx,dz)
     const dt=last===undefined?0:t-last
     last=t
+    lastX=g.x
+    lastZ=g.z
     const fresh=lastGuard!==g || dt<=0 || d>1
     lastGuard=g
     const moving=!fresh && d>.0001 && g.hp
@@ -206,7 +233,14 @@ export function soldier(scene,kits,i,glow) {
     pace+=((moving?1:0)-pace)*blend
     raised+=((ready?1:0)-raised)*blend
     aim+=((ready?(g.aim||0):-.37)-aim)*blend
+    if(behind(g,y,player)) return show(false)
+    body.geometry=scoped || (g.x-player.x)**2+(g.z-player.z)**2<24**2?kit.near:kit.far
+    // A body at rest keeps its last pose.
+    if(still===g && !g.hp) return show(true,false)
+    show(true)
+    posed=true
     const age=t-(g.strike?.time??-1)
+    still=!g.hp && age>3?g:null
     const fired=t-(g.lastShot??-1)
     const low=g.strike?.height<.85
     const flinch=age<.42?Math.sin(age*9)*Math.exp(-age*6):0
@@ -216,7 +250,6 @@ export function soldier(scene,kits,i,glow) {
     const breathe=Math.sin(t*2.6+i)*.012
     const scan=ready?0:Math.sin(t*1.65+i*2.2)*.32
     const height=.89-sway*sway*(g.search?.071:.045)-.17*bend
-    body.geometry=scoped || (g.x-player.x)**2+(g.z-player.z)**2<24**2?kit.near:kit.far
     body.rotation.set(0,-g.yaw,0)
     hip.set(g.x,y+height,g.z)
     chest.rotation.set(-.062+breathe-.046*pace-.07*raised,sway*(ready?.026:.087),-.032*sway)

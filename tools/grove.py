@@ -13,11 +13,12 @@ from blender_mesh import X, Y, Z, basis, emit, export, face
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 rng = Random(407)
 rand = rng.uniform
+splits = Random(11)  # Bark cracks have their own numbers, so that they do not change the branches.
 uvs = []
 
 
-def panel(points, uv, normals=None):
-    face(points, "ffffff", normals)
+def panel(points, uv, normals, tint):
+    face(points, "", normals, tint)
     uvs.extend(uv)
 
 
@@ -28,28 +29,37 @@ def finish_part(name):
     uvs.clear()
 
 
-def limb(points, radii, sides, wrap, lumps=0):
-    """A bent branch. The bark repeats around it and keeps its scale along it."""
-    rings, dirs, run = [], [], [0]
+def grey(light):
+    return f"{round(255*max(0, min(1, light))):02x}"*3
+
+
+def limb(points, radii, sides, wrap, form=None, light=(1, 1), cracks=0):
+    """A bent branch. The bark repeats around it and keeps its scale along it.
+    The form changes the radius: it takes the angle and the point on the axis.
+    Cracks are ridges along the bark that break off and start again beside the old line."""
+    rings, frame, run, tints = [], None, [0], []
     for k, p in enumerate(points):
         axis = (points[min(k+1, len(points)-1)]-points[max(k-1, 0)]).normalized()
-        u, v = basis(axis)
-        if dirs:  # Carry the frame along the branch so that the bark does not twist.
-            u = (dirs[-1][0]-axis*dirs[-1][0].dot(axis)).normalized()
-            v = axis.cross(u)
-        around = [u*cos(i*tau/sides)+v*sin(i*tau/sides) for i in range(sides)]
-        dirs.append(around)
-        rings.append([p+d*radii[k]*(1+lumps*(sin(i*tau/sides*3+k*.9)+.6*rand(-1, 1)))
-                      for i, d in enumerate(around)])
+        # Carry the frame along the branch so that the bark does not twist.
+        u = (frame-axis*frame.dot(axis)).normalized() if frame else basis(axis)[0]
+        frame, v = u, axis.cross(u)
+        swell = [form(i*tau/sides, p) if form else 1 for i in range(sides)]
+        if cracks:
+            swell = [s+cracks*splits.uniform(.3, 1)*(1 if (i+(k+i//4)//3) % 2 else -1) for i, s in enumerate(swell)]
+        rings.append([p+(u*cos(i*tau/sides)+v*sin(i*tau/sides))*radii[k]*swell[i] for i in range(sides)])
+        base = light[0]+(light[1]-light[0])*k/(len(points)-1)
+        tints.append([grey(base*(1+1.5*(s-sum(swell)/sides))) for s in swell])  # Grooves are darker than ridges.
         if k:
             run.append(run[-1]+(p-points[k-1]).length/1500)
+    ns = [[(ring[(i+1) % sides]-ring[i-1]).cross(rings[min(k+1, len(rings)-1)][i]-rings[max(k-1, 0)][i]).normalized()
+           for i in range(sides)] for k, ring in enumerate(rings)]
     for k in range(len(rings)-1):
-        a, b = rings[k], rings[k+1]
         for i in range(sides):
             j = (i+1) % sides
             s, t = i/sides*wrap, (i+1)/sides*wrap
-            panel([a[i], a[j], b[j], b[i]], [(s, run[k]), (t, run[k]), (t, run[k+1]), (s, run[k+1])],
-                  [dirs[k][i], dirs[k][j], dirs[k+1][j], dirs[k+1][i]])
+            corners = (k, i), (k, j), (k+1, j), (k+1, i)
+            panel([rings[r][c] for r, c in corners], [(s, run[k]), (t, run[k]), (t, run[k+1]), (s, run[k+1])],
+                  [ns[r][c] for r, c in corners], [tints[r][c] for r, c in corners])
 
 
 def path(start, direction, length, steps, bend, lift):
@@ -60,23 +70,56 @@ def path(start, direction, length, steps, bend, lift):
     return points
 
 
-def crown(tips, centre, size, low, half, wall=None):
-    """Leaf cards around the branch tips. Outward normals light the crown as one soft volume."""
-    for p, d in tips:
-        a = (d+V((rand(-.7, .7), rand(-.7, .7), rand(-.5, .4)))).normalized()
-        b = a.cross(V((rand(-1, 1), rand(-1, 1), rand(-1, 1)))).normalized()
-        w = size*rand(.78, 1.22)
-        base = p-a*w*.42
-        card = [base-b*w/2, base+b*w/2, base+b*w/2+a*w, base-b*w/2+a*w]
-        drop = max(0, low-min(q.z for q in card))
-        card = [q+Z*drop for q in card]
-        if wall:
-            card = [q-X*max(0, max(q.x for q in card)-wall) for q in card]
-        ns = [((q-centre).normalized()+Z*.35).normalized() for q in card]
-        uv = [(half, 0), (half+.5, 0), (half+.5, 1), (half, 1)]
-        panel(card, uv, ns)
-        behind = a.cross(b)*2  # A back face needs its own points.
-        panel([q+behind for q in card[::-1]], uv[::-1], ns[::-1])
+def jitter(k):
+    return V((rand(-k, k), rand(-k, k), rand(-k, k)))
+
+
+def spray_card(p, grow, facing, size, half, soft, low=0, wall=None):
+    """A leafy twig on a card with a fold along the middle, so that no view shows it as a line. The sides
+    bend outward: leaves make the outline, not the fold. `soft` gives the light normal and the brightness."""
+    a = grow.normalized()
+    n = (facing-a*facing.dot(a)).normalized()
+    b = a.cross(n)
+    w = size*rand(.82, 1.2)
+    card = [p+b*c*w*.46+a*(v-.46)*w+n*w*(.32*abs(c)-.18-.06*v) for v in (0, 1) for c in (-1, 0, 1)]
+    lift = low-min(q.z for q in card)
+    if lift > 0:
+        lift += rand(0, .16)*w
+        card = [q+Z*lift for q in card]
+    if wall:
+        card = [q-X*max(0, max(q.x for q in card)-wall) for q in card]
+    uv = [(half+.25*c, v) for v in (0, 1) for c in (0, 1, 2)]
+    ns, tint = zip(*[soft(q, i > 2) for i, q in enumerate(card)])
+    # The back uses the same points. It is cut in triangles, because Blender refuses the same face twice.
+    for f in ((0, 1, 4, 3), (1, 2, 5, 4), (3, 4, 1), (3, 1, 0), (4, 5, 2), (4, 2, 1)):
+        panel([card[i] for i in f], [uv[i] for i in f], [ns[i] for i in f], [tint[i] for i in f])
+
+
+def crown(lobes, count, size, half, low, wall=None):
+    """Leaves on several round clumps. Each clump has a light top, a dark underside and a dark middle."""
+    centre = sum((c for c, _ in lobes), V())/len(lobes)
+    for c, r in lobes:
+        def soft(q, tip):
+            out = V((x/s for x, s in zip(q-c, r)))
+            depth = max(0, min(1, (out.length-.35)/.75))
+            n = out.normalized()+(q-centre).normalized()*.5+Z*.25
+            n = (n.normalized()*depth-Z*.75*(1-depth)).normalized()
+            return n, grey(.55+.36*depth+.08*n.z+(.08 if tip else -.05))
+        turned = rand(0, tau)
+        for i in range(count):
+            h = 1-2*(i+.5)/count
+            a = turned+i*2.399963
+            o = V((cos(a)*(1-h*h)**.5, sin(a)*(1-h*h)**.5, h))
+            p = c+V((x*s for x, s in zip(o, r)))*rand(.72, .98)
+            if any(c is not d and V((x/s for x, s in zip(p-d, e))).length < .68 for d, e in lobes):
+                continue  # Another clump hides this place.
+            away = (p-centre).normalized()
+            if i % 3 or h < .3:  # Most cards lie on the clump, so that they show their face from below.
+                facing = V((o.x, o.y, max(o.z, -.55)))  # No card is level. The player sees the lowest leaves from the side.
+                spray_card(p, away*.6+Z*.3+jitter(.6), facing+jitter(.22), size, half, soft, low, wall)
+            else:  # The others stand out and break the outline.
+                spray_card(p, o+jitter(.35), away.cross(o+jitter(1)), size, half, soft, low, wall)
+        spray_card(c-Z*r.z*.2, X+jitter(.6), jitter(.6)-Z, size*1.1, half, soft, low, wall)
 
 
 def lean(points):
@@ -84,65 +127,74 @@ def lean(points):
     return [V((p.x if p.x < 700 else 700+(p.x-700)*.3, p.y, p.z)) for p in points]
 
 
+def roots(places, height, spread, *flutes):
+    """Roots at some angles that grow out near the ground, and flutes (count, depth, twist, start) along the trunk."""
+    def form(t, p):
+        near = 2.718281828**(-max(0, p.z)/height)
+        out = sum(max(0, cos(t-a))**6*k for a, k in places)*spread*near
+        return 1+out+sum(depth*sin(t*n+p.z*twist+start) for n, depth, twist, start in flutes)
+    return form
+
+
 def plane_tree():
-    trunk = [V((0, 0, z)) for z in (-250, 60, 500, 1500, 2700)]
-    trunk[3] += X*60
-    trunk[4] += X*30+Y*70
-    limb(trunk, [430, 345, 300, 262, 250], 14, 1, .035)
-    tips = []
+    trunk = [V((60*sin(z*.0011), 26*sin(z*.0023), z)) for z in (-250, -10, 70, 190, 420, 850, 1450, 2050, 2450, 2640)]
+    bark = roots([(.3, 1), (1.7, .8), (2.7, 1.1), (4.1, .9), (5.3, .7)], 190, .62, (3, .045, .0009, 0), (7, .028, -.0016, 1), (5, .03, .0031, 2))
+    limb(trunk, [385, 365, 345, 325, 300, 280, 262, 262, 262, 90], 16, 1, bark, (.92, .98), .018)
+    lobes = []
     for k in range(5):
-        a = k*tau/5+rand(-.25, .25)
+        a = k*tau/5+rand(-.2, .2)
         out = X*cos(a)+Y*sin(a)
-        main = lean(path(trunk[-1]-Z*120, out*rand(.75, 1)+Z*rand(.75, 1.1), rand(2300, 2900), 5, .16, .02))
-        limb(main, [165, 135, 110, 88, 66, 42], 8, .5, .03)
-        for j in (2, 3, 4, 5):
-            for side in (-1, 1):
-                turned = Matrix.Rotation(side*rand(.5, 1.1), 3, "Z") @ out
-                twig = lean(path(main[j], turned+Z*rand(-.1, .75), rand(900, 1500), 3, .22, .03))
-                limb(twig, [46, 32, 20, 8], 4, .25)
-                for q in (1, 2, 3):
-                    tips.append((twig[q], twig[q]-twig[q-1]))
-    for k in range(16):  # Close the top, where the main limbs leave a gap.
-        a, r = k*2.4, 1700*(k/16)**.5
-        tips.append((V((cos(a)*r, sin(a)*r, rand(4900, 5900))), V((cos(a), sin(a), .8))))
+        rise = rand(.8, 1.15)
+        main = lean(path(trunk[-2]+out*60-Z*60, out*1.1+Z*rise, rand(2650, 3150), 6, .15, .02))
+        # The foot of each limb is wide, so that the fork grows out of the trunk.
+        limb(main, [205, 150, 122, 98, 74, 48, 14], 8, .5, lambda t, p: 1+.07*sin(t*3+p.z*.004), (.9, .75))
+        for j, side in ((2, 1), (3, -1), (4, 1), (4, -1), (5, 1)):
+            turned = Matrix.Rotation(side*rand(.5, 1.1), 3, "Z") @ out
+            limb(lean(path(main[j], turned+Z*rand(.1, .8), rand(850, 1350), 3, .25, .03)), [52, 34, 20, 5], 3, .25, None, (.75, .75))
+        lobes.append((main[5]*.7+main[4]*.3+Z*100, V((1, 1, .76))*rand(1380, 1560)))
+    lobes.append((V((-250, 60, 5150)), V((1500, 1500, 850))))
     finish_part("PlaneTrunk")
-    crown(tips, V((0, 0, 4000)), 1500, 2700, 0, 1800)
+    crown(lobes, 23, 1620, 0, 2700, 1800)
     finish_part("PlaneCrown")
 
 
 def olive_tree():
-    trunk = path(V((0, 0, -200)), Z+X*.12, 1450, 5, .2, .1)
-    limb(trunk, [330, 270, 225, 205, 215, 190], 12, 1, .1)
-    tips = []
+    trunk = [V((z*.1+35*sin(z*.006), 45*sin(z*.0042), z)) for z in (-265, -10, 70, 170, 310, 500, 750, 1010, 1170)]
+    bark = roots([(.2, .9), (1.5, .8), (2.6, 1), (3.9, .9), (5.2, .8)], 190, .46, (3, .11, .0019, 1), (5, .06, -.0023, 0), (2, .07, .0024, 2))
+    limb(trunk, [290, 280, 262, 244, 224, 212, 214, 222, 80], 14, 1, bark, (.92, .98), .05)
+    lobes = []
     for k in range(4):
-        a = k*tau/4+rand(-.4, .4)
+        a = k*tau/4+rand(-.35, .35)
         out = X*cos(a)+Y*sin(a)
-        main = path(trunk[-1]-Z*110, out+Z*rand(.6, 1.1), rand(1000, 1350), 4, .3, .04)
-        limb(main, [125, 95, 68, 46, 24], 7, .5, .08)
-        for j in (2, 3, 4):
-            for side in (-1, 1):
-                turned = Matrix.Rotation(side*rand(.4, 1.2), 3, "Z") @ out
-                twig = path(main[j], turned+Z*rand(-.1, .9), rand(420, 760), 2, .3, .04)
-                limb(twig, [22, 14, 5], 3, .25)
-                tips.extend((twig[q], twig[q]-twig[q-1]) for q in (1, 2))
-    for k in range(9):
-        a, r = k*2.4, 800*(k/9)**.5
-        tips.append((V((cos(a)*r, sin(a)*r, rand(2500, 3000))), V((cos(a), sin(a), 1))))
+        main = path(trunk[-2]+out*40-Z*40, out*.85+Z*rand(1, 1.3), rand(1300, 1550), 5, .24, 0)
+        foot = main[0].z
+        reach = max(1, (2350-foot)/(main[-1].z-foot))  # Each limb ends in the leaves.
+        main = [V((p.x, p.y, foot+(p.z-foot)*reach)) for p in main]
+        limb(main, [158, 116, 84, 60, 38, 9], 7, .5, lambda t, p: 1+.12*sin(t*3+p.z*.008), (.9, .75), .04)
+        for j, side in ((3, 1), (3, -1), (4, 1), (4, -1)):
+            turned = Matrix.Rotation(side*rand(.4, 1.2), 3, "Z") @ out
+            twig = path(main[j], turned+Z*rand(.3, .9), rand(420, 700), 2, .3, .04)
+            if main[j].z > 1750:  # No bare twigs below the leaves.
+                limb(twig, [26, 15, 3], 3, .25, None, (.75, .75))
+        lobes.append((main[4]+out*160+Z*(2330-main[4].z)*.8, V((1, 1, .66))*rand(740, 860)))
+    lobes.append((V((60, 0, 2700)), V((880, 880, 480))))
     finish_part("OliveTrunk")
-    crown(tips, V((0, 0, 2150)), 1050, 1800, .5)  # Leaves start above eye height.
+    crown(lobes, 15, 1000, .5, 1800)  # Leaves start above eye height.
     finish_part("OliveCrown")
 
 
 def cypress():
     """A closed spindle, 8 m tall. The village scales the height."""
-    tips = []
-    for k in range(58):
-        t = (k+.5)/58
-        a = k*2.4
-        r = 560*min(1, t*5)**.5*(1-t)**.62
+    count = 52
+    for k in range(count):
+        t = (k+.5)/count
+        a = k*2.399963
+        r = 640*min(1, t*6)**.5*(1-t)**.6*rand(.86, 1.1)
         out = X*cos(a)+Y*sin(a)
-        tips.append((out*r+Z*(350+7100*t), out*.25+Z*1.6))
-    crown(tips, V((0, 0, 3000)), 1250, 240, .5)
+        def soft(q, tip):
+            n = (V((q.x, q.y, 0)).normalized()+out*.6+Z*(.45 if tip else -.75)).normalized()
+            return n, grey(1 if tip else .62)
+        spray_card(out*r+Z*(760+6700*t), Z+out*.22+jitter(.18), out+jitter(.3), 1280, .5, soft, 240)
     finish_part("Cypress")
 
 

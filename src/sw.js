@@ -4,7 +4,8 @@ const urls=files.map(file=>new URL(file,self.registration.scope).href)
 self.addEventListener('install',event=>{
   event.waitUntil((async()=>{
     const cache=await caches.open(name)
-    await cache.addAll(urls.map(url=>new Request(url,{cache:'reload'})))
+    // The browser asks the server if its own copy of each file is still correct.
+    await cache.addAll(urls.map(url=>new Request(url,{cache:'no-cache'})))
     await self.skipWaiting()
   })())
 })

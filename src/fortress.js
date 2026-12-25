@@ -1,7 +1,8 @@
 import { finishSurface } from './freight.js'
 
 const bulwarks=[
-  [-25,21,14,4,9],[13,21,44,4,8],[55,21,18,4,9],
+  // The middle wall ends inside the gate towers, so no two faces share a plane.
+  [-25,21,14,4,9],[13,21,43.9,4,8],[55,21,18,4,9],
   [-23,18,7,10,13],[-6,18,6,10,12],[32,18,6,10,12],[51,18,7,10,13],
   [2,-11,5,8,6],[18,-11,5,8,6],[10,-30,8,5,8],[39,-15,16,9,6],
   [-15,-18,11,7,5],[55,-30,14,10,6],[-28,-8,7,9,7]
@@ -57,7 +58,7 @@ export const fortress={
     // The reserve comes from behind the east buildings, out of sight of the mast.
     [[51,-13],[39,-25]],[[57,-36],[30,-32]],[[56,-12],[34,-22]],[[60,-14],[18,-35]]
   ],
-  build({scene,T,b,metal,glass,cement,ice,field,glow,sign,tower,lights,ground,batch,wear}) {
+  build({scene,T,b,glass,cement,ice,field,glow,mesh,sign,texture,tower,lights,ground,batch,wear}) {
     const iron=0x333e4a,black=0x1c242d,oxide=0xb63f25
     // The radio lies beside an abandoned transport. Its wheels have sunk into the snow.
     field.Hauler.position.set(-8,ground(-8,71)-.2,71)
@@ -98,7 +99,11 @@ export const fortress={
       const w=wide?3.65:1.48,h=wide?3.23:2.46
       steel.box(black,x,h/2,z+.05,w+.32,h+.16,.18)
       if(wide) {
-        metal.box(0x848c95,x,h/2,z+.14,w,h,.045)
+        // Two steel leaves meet at a dark joint.
+        steel.box(0x58646b,x,h/2,z+.14,w,h,.045)
+        steel.box(black,x,h/2,z+.165,.05,h,.03)
+        steel.box(0xd39a35,x,.15,z+.175,w,.2,.05)
+        for(const side of sides) steel.box(black,x+side*.24,1.15,z+.22,.07,.5,.1)
         for(let j=1;j<7;j++) steel.box(iron,x,j*h/7,z+.18,w,.055,.06)
       } else {
         steel.box(0x798b90,x,h/2,z+.14,w,h,.054)
@@ -174,14 +179,41 @@ export const fortress={
         }
       }
     }
+    const bolt=new T.CircleGeometry(.042,6),slash=new T.BufferGeometry()
+    slash.setAttribute('position',new T.Float32BufferAttribute([-.5,-.5,0,.5,0,0,.5,.5,0,-.5,-.5,0,.5,.5,0,-.5,0,0],3))
+    slash.computeVertexNormals()
+    const facing=turn=>new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),turn)
+    const inward={[-1]:facing(Math.PI/2),1:facing(-Math.PI/2)}
     for(const [x,w,label] of [[-13.5,9,'01   /   WEST'],[40.5,11,'02   /   EAST']]) {
-      metal.box(iron,x,6.75,21,w,2.5,4.5)
+      steel.box(iron,x,6.75,21,w,2.5,4.5)
       sign(scene,label,x,6.6,23.29,w*.68,1.3)
-      for(const side of [-1,1]) {
+      // Flanges with bolts at the front, stiffeners beside the sign and ribs on the underside.
+      for(const y of [5.59,7.91]) {
+        steel.box(0x4d5b68,x,y,23.27,w+.04,.2,.12)
+        for(let j=0;j<=w*2;j++) steel.shape(bolt,0xc3c9cc,x-w/2+.1+j*(w-.2)/Math.floor(w*2),y,23.335,1,1,1)
+      }
+      for(const u of [-.46,-.38,.38,.46]) steel.box(0x4d5b68,x+u*w,6.75,23.26,.08,2.1,.1)
+      for(const z of [19,19.9,20.8,21.7]) steel.box(0x4d5b68,x,5.46,z,w-.7,.12,.14)
+      for(const u of [-.25,.25]) steel.box(0x566572,x+u*w,5.45,20.4,.16,.16,3.2)
+      steel.box(black,x,5.48,22.6,w*.68+.22,.14,.4)
+      for(const side of sides) {
         const u=x+side*(w/2-.24)
-        b.box(oxide,u,2.74,22,.43,5.46,2.54)
-        for(let j=0;j<5;j++) b.box(black,u,.32+j*.52,23.32,.48,.18,.2)
-        glow(scene,u,5.21,23.47,0xff461a,4)
+        steel.box(oxide,u,2.74,22,.43,5.46,2.54)
+        steel.box(iron,u,.32,22,.58,.64,2.7)
+        steel.box(iron,u,5.36,22,.52,.24,2.64)
+        steel.box(0x8f3120,u,3.42,22,.49,.62,2.6)
+        for(const y of [3.2,3.64]) {
+          for(const dx of [-.15,0,.15]) steel.shape(bolt,0xd2ccc2,u+dx,y,23.304,1,1,1)
+          for(let j=0;j<7;j++) steel.shape(bolt,0xd2ccc2,u-side*.249,y,20.95+j*.35,1,1,1,inward[side])
+        }
+        for(const z of [20.78,22,23.22]) steel.box(0x9d3621,u-side*.23,2.9,z,.06,4.6,.12)
+        // A hazard panel at vehicle height.
+        steel.box(0xe5a634,u,1.6,23.28,.38,1.9,.05)
+        for(let j=0;j<5;j++) steel.shape(slash,black,u,.89+j*.355,23.31,.38,.4,1)
+        // The lamp stands clear of the column, so nothing cuts its glow.
+        steel.box(black,u,4.86,23.5,.34,.32,.52)
+        glass.box(0xff6a3c,u,4.86,23.79,.24,.2,.07)
+        glow(scene,u,4.86,23.98,0xff461a,2.8)
       }
       glass.box(0xffd487,x,5.42,22.6,w*.68,.15,.23)
     }
@@ -189,9 +221,7 @@ export const fortress={
     const flag=new T.PlaneGeometry(1.82,5.2,16,16).toNonIndexed()
     const vertices=flag.attributes.position,colors=[]
     for(let i=0;i<vertices.count;i+=3) {
-      const row=Math.floor(i/96),column=Math.floor(i/6)%16
-      const stripe=row===1 || row===14 || (Math.abs(column-7.5)+Math.abs(row-7.5)===4)
-      const tint=new T.Color(stripe?0xffe4ad:0xee4526)
+      const tint=new T.Color(0xee4526)
       for(let j=i;j<i+3;j++) {
         const x=vertices.getX(j),y=vertices.getY(j),t=.5-y/5.2
         const fold=Math.cos(x*14+t*1.5)
@@ -201,6 +231,33 @@ export const fortress={
     }
     flag.setAttribute('color',new T.Float32BufferAttribute(new Float32Array(colors),3))
     flag.computeVertexNormals()
+    // The emblem is painted on the same folds. It takes its shade from the cloth.
+    const emblem=texture(384,(ctx,n)=>{
+      ctx.fillStyle=ctx.strokeStyle='#ffe4ad'
+      ctx.globalAlpha=.008
+      ctx.fillRect(0,0,n,2*n)
+      ctx.globalAlpha=.94
+      ctx.scale(n/1.82,2*n/5.2)
+      ctx.translate(.91,2.6)
+      const diamond=(w,h)=>{
+        ctx.beginPath()
+        for(const [x,y] of [[0,-h],[w,0],[0,h],[-w,0]]) ctx.lineTo(x,y)
+        ctx.closePath()
+      }
+      ctx.lineWidth=.12
+      diamond(.5,1.4)
+      ctx.stroke()
+      diamond(.2,.56)
+      ctx.fill()
+      for(const y of [-2.24,1.94]) ctx.fillRect(-.91,y,1.82,.3)
+    },768)
+    emblem.anisotropy=4
+    const paint=flag.clone(),red=new T.Color(0xee4526).r
+    paint.setAttribute('color',new T.Float32BufferAttribute(colors.map((_,i)=>colors[i-i%3]/red),3))
+    const prints=new T.InstancedMesh(paint,new T.MeshLambertMaterial({map:emblem,vertexColors:true,transparent:true,depthWrite:false,
+      polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2}),4)
+    for(const [i,x] of [1,25,53,-23].entries()) prints.setMatrixAt(i,new T.Matrix4().makeTranslation(x,5.07,23.48))
+    scene.add(prints)
     for(const x of [1,25,53,-23]) {
       steel.beam(iron,x-1.24,7.68,23.48,x+1.24,7.68,23.48,.075)
       for(const side of sides) steel.box(iron,x+side*1.11,7.68,23.23,.12,.18,.66)
@@ -223,6 +280,79 @@ export const fortress={
         rust.box(0xc4a086,x+side*1.08,.11,z,.13,.16,1.02)
       }
     }
+    // The ground rises behind z=-38 and trees stand there. A painted wall closes the tunnel in front
+    // of them and continues its walls, lamps, pipes and rails into the dark.
+    function tunnel() {
+      const back=-38.1,far=texture(512,(ctx,n)=>{
+        const m=n/8,high=5.25*m,sizes=Array.from({length:15},(_,i)=>7/(7+i*3))
+        // Points of the tunnel section at one depth. The vanishing point is at eye height.
+        const at=(x,y,k)=>[n/2+x*k*m,high-(1.6+(y-1.6)*k)*m]
+        const fill=(color,...points)=>{
+          ctx.fillStyle=color
+          ctx.beginPath()
+          for(const point of points) ctx.lineTo(...point)
+          ctx.fill()
+        }
+        ctx.fillStyle='#05070a'
+        ctx.fillRect(0,0,n,high)
+        for(let i=sizes.length-2;i>=0;i--) {
+          const a=sizes[i],c=sizes[i+1],dim=.86**i
+          const tone=(r,g,b)=>'rgb('+[r,g,b].map(v=>Math.round(4+v*dim))+')'
+          const wall=(x,y,u,v,color)=>fill(color,at(x,y,a),at(u,v,a),at(u,v,c),at(x,y,c))
+          wall(-4,0,4,0,tone(44,52,58))
+          wall(-4,5.25,4,5.25,tone(76,74,64))
+          for(const side of [-1,1]) {
+            wall(side*4,0,side*4,5.25,tone(66,64,56))
+            wall(side*.7,.1,side*.82,.1,tone(120,124,128))
+          }
+          for(const y of [3.62,4]) wall(-3.86,y,-3.86,y+.17,tone(118,74,46))
+          wall(3.8,3.7,3.8,3.95,tone(34,40,46))
+          // A dark joint in the concrete at each step, then one lamp.
+          ctx.strokeStyle='rgba(0,0,0,.45)'
+          ctx.lineWidth=3*c
+          ctx.strokeRect(...at(-4,5.25,c),8*c*m,5.25*c*m)
+          const near=a*.8+c*.2,rear=a*.4+c*.6
+          fill('rgba(255,226,170,'+(.25+.75*dim)+')',at(-.68,5.1,near),at(.68,5.1,near),at(.68,5.1,rear),at(-.68,5.1,rear))
+          const [x,y]=at(0,5,near),halo=ctx.createRadialGradient(x,y,0,x,y,150*a)
+          halo.addColorStop(0,'rgba(255,196,120,'+.3*dim+')')
+          halo.addColorStop(1,'rgba(255,196,120,0)')
+          ctx.fillStyle=halo
+          ctx.fillRect(0,0,n,high)
+        }
+      },336)
+      mesh(scene,new T.PlaneGeometry(8,5.25),new T.MeshBasicMaterial({map:far}),-25,2.625,back)
+      cement.box(0x8e979d,-25,0,-36.5,8,.2,3.3)
+      // Thin linings hold the light of the lamps in their vertex colours.
+      const length=-35-back,middle=(back-35)/2
+      for(const lining of [
+        new T.PlaneGeometry(length,5.25,3,5).rotateY(Math.PI/2).translate(-28.98,2.625,middle),
+        new T.PlaneGeometry(length,5.25,3,5).rotateY(-Math.PI/2).translate(-21.02,2.625,middle),
+        new T.PlaneGeometry(8,length,8,3).rotateX(Math.PI/2).translate(-25,5.23,middle)
+      ]) {
+        const {position}=lining.attributes,shades=[]
+        for(let i=0;i<position.count;i++) {
+          const reach=Math.hypot((position.getX(i)+25)*.55,position.getY(i)-5,position.getZ(i)-middle)
+          new T.Color(0xb7a68e).multiplyScalar(.75+2.6/(1+.55*reach*reach)).toArray(shades,i*3)
+        }
+        lining.setAttribute('color',new T.Float32BufferAttribute(shades,3))
+        cement.shape(lining,null,0,0,0,1,1,1)
+      }
+      // Colours above one make the lamps bright. In the glass batch they would add a draw call here.
+      const tube=new T.BoxGeometry(1.36,.05,.32)
+      tube.setAttribute('color',new T.Float32BufferAttribute(Array.from({length:24},()=>[24,9,2.6]).flat(),3))
+      for(const z of [-35.9,-37.4]) {
+        steel.box(black,-25,5.16,z,1.56,.16,.5)
+        steel.shape(tube,null,-25,5.08,z,1,1,1)
+      }
+      for(const y of [3.7,4.08]) steel.beam(0xa85a30,-28.86,y,-35.05,-28.86,y,back,.085)
+      for(const z of [-35.5,-37]) steel.box(iron,-28.88,3.89,z,.24,.72,.08)
+      steel.box(iron,-21.2,3.82,middle,.3,.26,length)
+      for(const side of sides) {
+        steel.box(0x9ba6ad,-25+side*.76,.16,middle,.1,.13,length)
+        steel.box(iron,-25+side*3.95,2.62,-34.98,.22,5.25,.14)
+      }
+      steel.box(iron,-25,5.2,-34.98,8.12,.18,.14)
+    }
     // Anchor the mast in a low concrete plinth. Keep the cabinets inside the mast footprint.
     cement.box(0xacb8c1,10,.35,-26.6,2,.7,1.6)
     steel.box(iron,10,.74,-26.6,2,.1,1.6)
@@ -239,6 +369,7 @@ export const fortress={
         steel.beam(black,u,5+j*.32,-26.32,10,5.45+j*.32,-26.6,.049)
       }
     }
+    tunnel()
     finishSurface(T,steel,wear,'steel',1,2.4)
     finishSurface(T,stone,wear,'masonry',2,1.48)
     finishSurface(T,rust,wear,'rust',2.5,1.2)

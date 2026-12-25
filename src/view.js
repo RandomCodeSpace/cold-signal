@@ -5,12 +5,13 @@ import { level, target, ground, eye, objectives, clamp, sight, cabins, guns } fr
 
 import { createEffects, createSplashes, flakeTexture, flashTexture, smokeTexture } from './effects.js'
 import { soldier, guardKit } from './guard.js'
+import { arrived, progress } from './models.js'
 
 // Reflections for the gun. The sky tint keeps metal consistent with the chapter.
-function reflections(renderer,tint) {
+function reflections(renderer) {
   const room=new T.Scene(),box=new T.BoxGeometry()
   const panel=(color,power,x,y,z,w,h,d)=>{
-    const part=new T.Mesh(box,new T.MeshBasicMaterial({color:new T.Color(color).multiply(tint).multiplyScalar(power),side:T.DoubleSide}))
+    const part=new T.Mesh(box,new T.MeshBasicMaterial({color:new T.Color(color).multiplyScalar(power),side:T.DoubleSide}))
     part.position.set(x,y,z)
     part.scale.set(w,h,d)
     room.add(part)
@@ -19,40 +20,141 @@ function reflections(renderer,tint) {
   panel(0xffffff,3.4,0,9,-2,13,.2,9)
   panel(0xffffff,2.1,-9,2,1,.2,7,5)
   panel(0xffffff,1.2,9,1,-4,.2,3,11)
-  const generator=new T.PMREMGenerator(renderer)
-  const map=generator.fromScene(room,.035).texture
-  generator.dispose()
-  return map
+  const generator=new T.PMREMGenerator(renderer),{render}=renderer
+  // Start the compilation of these shaders without a picture. They are complete when the files arrive.
+  renderer.render=(scene,camera)=>{renderer.compile(scene,camera)}
+  generator.fromScene(room,.035).dispose()
+  renderer.render=render
+  return tint=>{
+    for(const {material} of room.children) material.color.multiply(tint)
+    const map=generator.fromScene(room,.035).texture
+    generator.dispose()
+    return map
+  }
 }
 
-export async function createView(state) {
+const textures=material=>Object.values(material??{}).filter(value=>value?.isTexture)
+// The browser decodes these files outside the main thread and turns them for WebGL, which cannot turn an ImageBitmap.
+let turned=false
+const decoding={premultiplyAlpha:'none',colorSpaceConversion:'none',get imageOrientation() {turned=true;return 'flipY'}}
+async function decode(url) {
+  const file=await fetch(url,{cache:'force-cache'})
+  const bitmap=await createImageBitmap(await file.blob(),decoding)
+  if(turned) return bitmap // An old browser does not read this option.
+}
+// Send all images to the graphics memory, a few at a time. An image element would decode again during the upload.
+async function upload(renderer,roots,rest) {
+  const sources=new Map()
+  for(const root of roots) root.traverse(({material})=>{
+    for(const map of textures(material)) sources.set(map.source,(sources.get(map.source)??new Set()).add(map))
+  })
+  const waiting=[...sources]
+  async function next() {
+    for(let entry;entry=waiting.pop();) {
+      const [source,maps]=entry,image=source.data
+      const bitmap=image instanceof HTMLImageElement && await decode(image.src).catch(()=>{})
+      await rest()
+      if(bitmap) {
+        source.data=bitmap
+        for(const map of maps) map.flipY=false
+      }
+      for(const map of maps) renderer.initTexture(map)
+      if(!bitmap) continue
+      // The image element is small. The renderer needs it again if the browser takes the graphics memory.
+      source.data=image
+      for(const map of maps) map.flipY=true
+      bitmap.close()
+    }
+  }
+  await Promise.all([next(),next(),next()])
+}
+
+// The browser compiles shaders in parallel. The first use of an incomplete one would stop the page.
+async function compiled({info:{programs}},rest,report) {
+  for(;;) {
+    const part=programs.filter(program=>program.isReady()).length/programs.length
+    report?.(part)
+    if(part===1) return
+    await new Promise(done=>setTimeout(done,10))
+    await rest()
+  }
+}
+
+// The shadow pass has its own materials. Compile equal ones first, so that it finds complete programs.
+function compileShadows(renderer,scene,camera) {
+  const casters=new T.Group(),known=new Set(),target=new T.WebGLRenderTarget(1,1),{fog}=scene
+  scene.traverse(part=>{
+    if(!part.castShadow || !part.material) return
+    const {side,map,alphaTest}=part.material,key=[part.type,part.isInstancedMesh,side,!!map,alphaTest].join()
+    if(known.has(key)) return
+    known.add(key)
+    const twin=part.clone(false)
+    twin.material=new T.MeshDepthMaterial({side:[T.BackSide,T.FrontSide,T.DoubleSide][side],map,alphaTest})
+    casters.add(twin)
+  })
+  scene.fog=null
+  renderer.setRenderTarget(target)
+  renderer.compile(casters,camera,scene)
+  renderer.setRenderTarget(null)
+  scene.fog=fog
+}
+
+// `rest` gives the browser time between two parts of the work. It fails if the player selected another chapter.
+export async function createView(state,rest) {
   const renderer=new T.WebGLRenderer({antialias:true,alpha:false})
+  renderer.debug.checkShaderErrors=false // Each check waits for the graphics process.
+  const roots=[new T.Scene(),new T.Scene()],listeners=new AbortController()
+  function dispose() {
+    listeners.abort()
+    // Some materials and textures belong to all chapters. They must not keep this renderer.
+    for(const root of roots) root.traverse(({geometry,material})=>{
+      geometry?.dispose()
+      for(const map of textures(material)) map.dispose()
+      material?.dispose()
+    })
+    renderer.dispose()
+    renderer.forceContextLoss()
+    renderer.domElement.remove()
+  }
+  try {
+    return {...await build(state,rest,renderer,...roots,listeners.signal),canvas:renderer.domElement,dispose,
+      lost:()=>renderer.getContext().isContextLost()}
+  } catch(error) {
+    dispose()
+    throw error
+  }
+}
+
+async function build(state,rest,renderer,scene,fore,signal) {
   renderer.toneMapping=T.ReinhardToneMapping
   renderer.toneMappingExposure=[1.36,1.55,1.4,1.22,1.22,1.65,1.24,1.48][level.id-1]
   renderer.shadowMap.enabled=true
   renderer.shadowMap.autoUpdate=false
   renderer.shadowMap.needsUpdate=true
   renderer.autoClear=false
-  const scene=new T.Scene(), camera=new T.PerspectiveCamera(60,1,.05,285)
-  const fore=new T.Scene(), eyeCam=new T.PerspectiveCamera(57,1,.015,3)
+  const camera=new T.PerspectiveCamera(60,1,.05,285),eyeCam=new T.PerspectiveCamera(57,1,.015,3)
   eyeCam.position.set(-.15,.166,.018)
   const light=new T.DirectionalLight(0xfff4de,2.6)
   light.position.set(-2,4,-2)
   const fill=new T.HemisphereLight(0xe7f4ff,0xa7c5e0,1.35)
   fore.add(light,fill)
+  const reflect=reflections(renderer)
   const [world,model,cloth,guardModel,loadout]=await Promise.all([
-    scenery(scene),new GLTFLoader().loadAsync('./assets/rifle.glb'),
+    scenery(scene,rest),new GLTFLoader().loadAsync('./assets/rifle.glb'),
     new T.TextureLoader().loadAsync('./assets/ripstop.webp'),new GLTFLoader().loadAsync('./assets/guard.glb'),
     new GLTFLoader().loadAsync('./assets/loadout.glb')
   ])
+  await rest()
+  await compiled(renderer,rest)
   // Light the gun with the colours of the chapter, but keep it easy to see.
   const sun=scene.children.find(part=>part.isDirectionalLight)
   light.color.lerp(sun.color,.6)
   const tint=scene.fog.color.clone()
   tint.multiplyScalar(1/Math.max(tint.r,tint.g,tint.b)).lerp(new T.Color(0xffffff),.55)
   fill.color.multiply(tint)
-  fore.environment=reflections(renderer,tint)
+  fore.environment=reflect(tint)
   fore.environmentIntensity=.85
+  await rest()
   cloth.colorSpace=T.SRGBColorSpace
   cloth.wrapS=cloth.wrapT=T.MirroredRepeatWrapping
   // The gun exports have vertex colours only. Project the cloth along the forearm in model space.
@@ -92,6 +194,7 @@ export async function createView(state) {
   }
   model.scene.traverse(dress)
   loadout.scene.traverse(dress)
+  await rest()
   const gun=group(fore)
   gun.add(model.scene,loadout.scene)
   const {K9,V9,M12,Support,Slide,Pump}=Object.fromEntries(loadout.scene.children.map(part=>[part.name,part]))
@@ -104,12 +207,17 @@ export async function createView(state) {
   const blast=glow(scene,0,0,0,0xff9a2c,9)
   const kits=guardKit(guardModel.scene,cloth)
   const guards=state.guards.map((_,i)=>soldier(scene,kits,i,glow))
+  const barrel=new T.CylinderGeometry(1,1,1,16).rotateX(Math.PI/2)
   const cameras=state.cameras.map(()=>{
     const body=group(scene), b=batch(body)
-    b.box(0x16232c,0,0,-.13,.44,.33,.78)
-    b.box(0xb9c5cb,0,.17,-.16,.53,.09,.95)
+    b.box(0xaeb8bd,0,0,-.12,.36,.27,.7)
+    b.box(0xc9d1d5,0,.17,-.18,.45,.045,.92)
+    b.box(0x2a343a,0,0,.25,.3,.21,.06)
+    b.box(0x2a343a,0,-.2,-.02,.11,.2,.13)
+    for(const [color,r,z,long] of [[0x20292e,.125,-.53,.16],[0x8d979c,.105,-.6,.05],[0x07141f,.082,-.62,.03]]) b.shape(barrel,color,0,-.01,z,r,r,long)
+    b.box(0x5b1008,.12,.085,-.475,.045,.045,.02)
     b.finish().castShadow=false
-    return {body,lamp:glow(body,0,0,-.56,0xff290d,1.12)}
+    return {body,lamp:glow(body,.12,.085,-.53,0xff290d,.95)}
   })
   const exit=objectives.at(-1)
   // Signal smoke leaves one flare, widens and drifts with the wind.
@@ -154,12 +262,12 @@ export async function createView(state) {
   let scale=1
   function resize() {
     const w=document.body.clientWidth,h=document.body.clientHeight
-    renderer.setPixelRatio(Math.min(devicePixelRatio,1.8,Math.sqrt(1650000/(w*h)))*scale)
-    renderer.setSize(w,h,false)
+    renderer.setDrawingBufferSize(w,h,Math.min(devicePixelRatio,1.8,Math.sqrt(1650000/(w*h)))*scale)
     camera.aspect=eyeCam.aspect=w/h
     eyeCam.updateProjectionMatrix()
   }
   resize()
+  addEventListener('resize',resize,{signal})
   const covered=(x,z)=>level.roofs?.some(([cx,cz,w,d])=>Math.abs(x-cx)<w/2 && Math.abs(z-cz)<d/2) ||
     level.hangars.some(([hx,hz])=>Math.abs(hx-x)<8 && Math.abs(hz-z)<8) ||
     cabins.some(c=>Math.abs(x-c.x)<c.w/2 && Math.abs(z-c.z)<c.d/2)
@@ -172,16 +280,15 @@ export async function createView(state) {
     }
     effects.impact(hit)
   }
-  addEventListener('resize',resize)
-  document.body.prepend(renderer.domElement)
-  const projected=new T.Vector3()
+  const projected=new T.Vector3(),calm=matchMedia('(prefers-reduced-motion: reduce)')
   function render(s,input,dt) {
     const p=s.player,t=s.time+(s.fall||0),pace=Math.hypot(input.x,input.z)
     walk+=dt*(p.prone?3:p.crouch?6:10)*pace
     const aim=sight(p),fall=s.fall||0
     const drop=Math.min(eye(p)-ground(p.x,p.z)-.28,4.905*fall*fall)
     camera.position.set(p.x,eye(p)-drop,p.z)
-    camera.rotation.set(aim.pitch-.22*fall,-aim.yaw,aim.roll-.77*fall,'YXZ')
+    const sway=calm.matches?0:1
+    camera.rotation.set(aim.pitch-.22*fall*sway,-aim.yaw,(aim.roll-.77*fall)*sway,'YXZ')
     const fov=clamp(95/camera.aspect,53,69)
     camera.fov=input.scope?fov*guns[p.weapon].zoom:fov
     camera.updateProjectionMatrix()
@@ -276,7 +383,7 @@ export async function createView(state) {
       Support.visible=M12.visible || K9.visible
       Support.position.set(0,M12.visible?-.04:0,M12.visible?Pump.position.z:0)
       const kick=age<.235 ? 32*age*Math.exp(1-32*age) : 0
-      gun.position.set(Math.sin(walk)*.009*pace,Math.sin(t*1.74)*.002+Math.cos(2*walk)*.005*pace-.08*reload-.46*fall,kick*.05)
+      gun.position.set(Math.sin(walk)*.009*pace*sway,(Math.sin(t*1.74)*.002+Math.cos(2*walk)*.005*pace)*sway-.08*reload-.46*fall,kick*.05)
       if(p.weapon==='V9') {
         gun.position.y+=.041
         gun.position.x+=.021
@@ -327,16 +434,25 @@ export async function createView(state) {
     for(const [part,values] of saved) Object.assign(part,values)
     renderer.shadowMap.needsUpdate=true
   }
+  // Some chapters exchange their materials after the first load.
+  await arrived()
+  await new Promise(done=>setTimeout(done))
+  await rest()
+  // The browser compiles all shaders at the same time while the images go to the graphics memory.
+  world.pickups(state)
+  if(splash) splash(state.player,0)
+  renderer.compile(scene,camera)
+  await rest()
+  renderer.compile(fore,eyeCam)
+  compileShadows(renderer,scene,camera)
+  await upload(renderer,[scene,fore],rest)
+  await compiled(renderer,rest,part=>{progress.shaders=part})
   warm()
+  await rest()
+  T.Cache.clear()
   function detail(value) {
     scale=value
     resize()
   }
-  function dispose() {
-    removeEventListener('resize',resize)
-    renderer.dispose()
-    renderer.forceContextLoss()
-    renderer.domElement.remove()
-  }
-  return {render,impact,detail,dispose}
+  return {render,impact,detail}
 }

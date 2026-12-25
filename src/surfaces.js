@@ -5,8 +5,284 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
+// ---- Weathering. Every large surface shares this shader patch, so a chapter compiles few programs. ----
+
+// One small tile of noise breaks up every surface. Red and green hold the slope of a fine grain,
+// blue holds its height and alpha holds broad stains.
+function grainTile() {
+  const n=256,data=new Uint8Array(n*n*4),fine=new Float32Array(n*n),broad=new Float32Array(n*n)
+  let seed=20611
+  const rng=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+  function octave(out,cells,gain) {
+    const grid=Float32Array.from({length:cells*cells},()=>rng()*gain-gain/2),step=cells/n
+    const near=new Uint8Array(n),next=new Uint8Array(n),part=new Float32Array(n)
+    for(let x=0;x<n;x++) {
+      const f=x*step%1
+      near[x]=x*step
+      next[x]=(near[x]+1)%cells
+      part[x]=f*f*(3-2*f)
+    }
+    for(let y=0,i=0;y<n;y++) {
+      const a=near[y]*cells,b=next[y]*cells,ty=part[y]
+      for(let x=0;x<n;x++,i++) {
+        const k=near[x],l=next[x],tx=part[x],top=grid[a+k]+(grid[a+l]-grid[a+k])*tx,low=grid[b+k]+(grid[b+l]-grid[b+k])*tx
+        out[i]+=top+(low-top)*ty
+      }
+    }
+  }
+  for(const [cells,gain] of [[5,.62],[11,.44],[23,.3],[47,.2],[97,.12]]) octave(broad,cells,gain)
+  for(const [cells,gain] of [[31,.4],[64,.45],[128,.4]]) octave(fine,cells,gain)
+  const byte=v=>Math.max(0,Math.min(255,v*255+.5))
+  for(let y=0,i=0;y<n;y++) for(let x=0;x<n;x++,i++) {
+    const row=y*n,left=row+(x+n-1)%n,right=row+(x+1)%n,below=(y+n-1)%n*n+x,above=(y+1)%n*n+x
+    data[i*4]=byte(.5+fine[left]-fine[right])
+    data[i*4+1]=byte(.5+fine[below]-fine[above])
+    data[i*4+2]=byte(.5+fine[i])
+    data[i*4+3]=byte(.5+broad[i])
+  }
+  const tile=new T.DataTexture(data,n,n)
+  tile.wrapS=tile.wrapT=T.RepeatWrapping
+  tile.magFilter=T.LinearFilter
+  tile.minFilter=T.LinearMipmapLinearFilter
+  tile.generateMipmaps=true
+  tile.needsUpdate=true
+  return tile
+}
+const shared={grain:{value:null},heavens:{value:null},turn:{value:new T.Vector2()},bulbs:{value:[]}}
+// Wet ground reflects the painted sky and the lamps of the chapter.
+export function reflectSky(map,lamps) {
+  shared.heavens.value=map
+  shared.turn.value.set(map.repeat.x,map.offset.x)
+  shared.bulbs.value=lamps
+}
+
+// Four fixed taps, each filtered over four texels. The original turns five taps with sines for every pixel.
+const shadows=T.ShaderChunk.shadowmap_pars_fragment,taps=/float phi = [\s\S]*?\) \* 0\.2;/
+T.ShaderChunk.shadowmap_pars_fragment=shadows.replace(taps,`vec4 spread = vec4( - .9, - .3, .3, .9 ) * radius.x;
+				shadow = (
+					texture( shadowMap, vec3( shadowCoord.xy + spread.yx, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + spread.wy, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + spread.zw, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + spread.xz, shadowCoord.z ) )
+				) * 0.25;`)
+
+const include=(...names)=>names.map(name=>'#include <'+name+'>\n').join('')
+const fragment=`uniform vec3 diffuse,emissive;
+uniform float opacity;
+${include('common','color_pars_fragment','uv_pars_fragment','map_pars_fragment','alphatest_pars_fragment','aomap_pars_fragment',
+  'fog_pars_fragment','lights_pars_begin','normal_pars_fragment','shadowmap_pars_fragment','normalmap_pars_fragment')}
+varying vec3 vViewPosition,vSpot,vFace;
+uniform mat3 normalMatrix;
+uniform sampler2D grain;
+uniform vec4 stain,cover;
+uniform vec3 polish;
+uniform float tile;
+uniform vec2 beds;
+#ifdef WET
+  uniform sampler2D heavens;
+  uniform vec2 turn;
+  uniform vec3 bulbs[WET];
+#endif
+void main() {
+  vec4 diffuseColor=vec4(diffuse,opacity);
+  float gleam=polish.y;
+  // The top uses x and -z and the sides use one horizontal axis and y. This agrees with \`project\` in scenery.js.
+  #ifdef ROCK
+    // Blend the two planes that face the surface most. The third plane always has no weight.
+    // The true face of the triangle has a share in the choice, so a smooth normal cannot stretch the texture.
+    vec3 at=vSpot*tile,gx=dFdx(at),gy=dFdy(at),facing=normalize(vFace),flank=abs(facing);
+    flank=normalize(flank*(abs(cross(gx,gy))/(length(cross(gx,gy))+1e-12)+.04));
+    bool topA=flank.x<flank.y && flank.x<flank.z,topB=!topA && flank.z<flank.y;
+    vec3 share=saturate((flank-.5773)*2.366);
+    float a=topA?share.y:share.x,b=topB?share.y:share.z,k=(a+1e-4)/(a+b+2e-4);
+    vec2 ua=topA?vec2(at.x,-at.z):at.zy,ax=topA?vec2(gx.x,-gx.z):gx.zy,ay=topA?vec2(gy.x,-gy.z):gy.zy;
+    vec2 ub=topB?vec2(at.x,-at.z):at.xy,bx=topB?vec2(gx.x,-gx.z):gx.xy,by=topB?vec2(gy.x,-gy.z):gy.xy;
+    diffuseColor.rgb*=mix(textureGrad(map,ub,bx,by).rgb,textureGrad(map,ua,ax,ay).rgb,k);
+    bool first=k>.5;
+    float close=GRAIN/tile;
+    vec4 fine=textureGrad(grain,(first?ua:ub)*close,(first?ax:bx)*close,(first?ay:by)*close);
+    vec4 broad=texture2D(grain,vSpot.xz*beds.x+vSpot.y*vec2(.04,beds.y));
+    vec2 grit=(fine.xy*2.-1.)*stain.z;
+    vec3 ta=textureGrad(normalMap,ua,ax,ay).xyz*2.-1.,tb=textureGrad(normalMap,ub,bx,by).xyz*2.-1.;
+    ta.xy=ta.xy*normalScale+grit;
+    tb.xy=tb.xy*normalScale+grit;
+    vec3 bump=facing*mix(tb.z,ta.z,k)+k*(topA?vec3(ta.x,0.,-ta.y):vec3(0.,ta.y,ta.x))+(1.-k)*(topB?vec3(tb.x,0.,-tb.y):vec3(tb.xy,0.));
+  #else
+    vec3 facing=vFace,flank=abs(facing);
+    bool top=flank.y>.65;
+    vec2 spot=top?vec2(vSpot.x,-vSpot.z):vec2(vSpot.x+vSpot.z,vSpot.y);
+    vec4 fine=texture2D(grain,spot*GRAIN);
+    // Rain draws the stains down the walls.
+    vec4 broad=texture2D(grain,spot*(top?vec2(.043):vec2(.19,.047)));
+    #ifdef USE_MAP
+      diffuseColor*=texture2D(map,vMapUv);
+    #endif
+  #endif
+  #ifdef USE_COLOR
+    diffuseColor.rgb*=vColor.rgb;
+  #endif
+  ${include('alphatest_fragment')}
+  diffuseColor.rgb*=(1.+stain.x*(broad.a*2.-1.)+stain.y*(fine.b*2.-1.))*mix(vec3(.95,1.,1.05),vec3(1.05,1.,.95),broad.a);
+  diffuseColor.rgb*=1.-vec3(.48,.58,.66)*(stain.w*smoothstep(.54,.8,broad.a*.55+fine.b*.45));
+  #ifdef COVER
+    // Snow, sand or dust rests on the parts that face up. The rock is damp and dark along its edge.
+    float rest=smoothstep(cover.a,cover.a+.13,bump.y*.35+facing.y*.65+(broad.a-.5)*.75+(fine.b-.5)*.12);
+    diffuseColor.rgb=mix(diffuseColor.rgb*(1.-.5*min(1.,rest*3.)),cover.rgb*(.84+.32*broad.a),rest);
+    bump=mix(bump,facing+vec3(fine.x-.5,0.,fine.y-.5)*.35,rest);
+    gleam=mix(gleam,.3,rest);
+  #endif
+  #ifndef ROCK
+    #if defined(USE_NORMALMAP_TANGENTSPACE)
+      vec3 slope=texture2D(normalMap,vMapUv).xyz*2.-1.;
+      slope.xy=slope.xy*normalScale+(fine.xy*2.-1.)*stain.z;
+    #else
+      vec3 slope=vec3((fine.xy*2.-1.)*stain.z,1.);
+    #endif
+    #ifdef USE_AOMAP
+      // The wind leaves smooth crust between rough drifts.
+      slope.xy*=mix(.25,1.7,broad.a);
+      gleam+=.35*(.5-broad.a);
+    #endif
+    #ifdef WET
+      // Water stands in the low places. It is smooth and hides the stones below.
+      float pool=smoothstep(.56,.62,broad.a)*smoothstep(.96,.99,facing.y);
+      gleam=mix(gleam,.96,pool);
+      slope.xy*=1.-.93*pool;
+      diffuseColor.rgb*=mix(.8,.34,pool);
+    #endif
+    vec3 bump=facing*slope.z+(top?vec3(slope.x,0.,-slope.y):flank.x>flank.z?vec3(0.,slope.y,slope.x):vec3(slope.xy,0.));
+  #endif
+  vec3 glow=emissive*(diffuseColor.g*2.);
+  #ifdef USE_AOMAP
+    #ifdef USE_COLOR
+      // The frozen river has a blue vertex colour.
+      float ice=smoothstep(.17,.27,vColor.b-vColor.r);
+      gleam=mix(gleam,.9,ice);
+      bump=mix(bump,facing,ice*.8);
+    #endif
+  #endif
+  #ifdef PROJECTED
+    vec3 normal=normalize(normalMatrix*bump);
+    #ifdef DOUBLE_SIDED
+      normal*=gl_FrontFacing?1.:-1.;
+    #endif
+  #else
+    vec3 normal=normalize(getTangentFrame(-vViewPosition,normalize(vNormal),vMapUv)*slope);
+  #endif
+
+  // Skip every lamp that is dark or out of reach, and the shadow on faces that the sun does not reach.
+  vec3 eye=normalize(vViewPosition),glint=vec3(0.),light=ambientLightColor;
+  float lobe=exp2(1.5+7.5*gleam);
+  #if NUM_HEMI_LIGHTS > 0
+    light+=mix(hemisphereLights[0].groundColor,hemisphereLights[0].skyColor,.5*dot(normal,hemisphereLights[0].direction)+.5);
+  #endif
+  #ifdef USE_AOMAP
+    float shade=(texture2D(aoMap,vAoMapUv).r-1.)*aoMapIntensity+1.;
+    light*=shade;
+  #endif
+  #if NUM_POINT_LIGHTS > 0
+    for(int i=0;i<NUM_POINT_LIGHTS;i++) {
+      vec3 to=pointLights[i].position+vViewPosition;
+      float far=dot(to,to),end=pointLights[i].distance,edge=end>0.?far/(end*end):0.;
+      if(edge<1. && pointLights[i].color.r>0.) {
+        to*=inversesqrt(far);
+        edge=1.-edge*edge;
+        vec3 ray=pointLights[i].color*(edge*edge*saturate(dot(normal,to))/max(pow(far,.5*pointLights[i].decay),.01));
+        light+=ray;
+        glint+=ray*exp2(lobe*(dot(normal,normalize(to+eye))-1.));
+      }
+    }
+  #endif
+  #if NUM_DIR_LIGHTS > 0
+    float sun=dot(normal,directionalLights[0].direction);
+    if(sun>0.) {
+      #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+        if(receiveShadow) sun*=getShadow(directionalShadowMap[0],directionalLightShadows[0].shadowMapSize,directionalLightShadows[0].shadowIntensity,
+          directionalLightShadows[0].shadowBias,directionalLightShadows[0].shadowRadius,vDirectionalShadowCoord[0]);
+      #endif
+      vec3 ray=directionalLights[0].color*sun;
+      light+=ray;
+      glint+=ray*exp2(lobe*(dot(normal,normalize(directionalLights[0].direction+eye))-1.));
+    }
+  #endif
+
+  vec3 base=mix(vec3(polish.x),diffuseColor.rgb,polish.z);
+  float graze=1.-saturate(dot(normal,eye));
+  graze*=graze;
+  graze*=graze;
+  vec3 mirror=base+max(gleam*gleam-base,0.)*graze,ray=reflect(-eye,normal),seen=vec3(0.);
+  #ifdef WET
+    ray=inverseTransformDirection(ray,viewMatrix);
+    float reach=1./max(.05,length(ray.xz)),rise=.5+.93*max(0.,ray.y)*reach;
+    seen=textureLod(heavens,vec2(atan(ray.x,ray.z)*.15915*turn.x+turn.y,rise>1.?max(.5,1.4-rise*.4):rise),mix(6.,1.5,gleam)).rgb;
+    // Lamps draw long streaks over the wet ground.
+    float narrow=exp2(mix(4.,9.5,gleam));
+    for(int i=0;i<WET;i++) {
+      vec3 to=bulbs[i]-vSpot;
+      float far=inversesqrt(dot(to,to));
+      seen+=vec3(1.,.62,.3)*(exp2(narrow*(dot(to,ray)*far-1.))*min(1.,far*9.)*2.6);
+    }
+  #elif NUM_HEMI_LIGHTS > 0
+    seen=mix(hemisphereLights[0].groundColor,hemisphereLights[0].skyColor,smoothstep(-.2,.6,dot(ray,hemisphereLights[0].direction)))*(.7*RECIPROCAL_PI);
+  #endif
+  // Faces that look down do not see the sky.
+  seen*=min(1.,1.+facing.y);
+  #ifdef USE_AOMAP
+    seen*=shade;
+  #endif
+  vec3 outgoingLight=light*diffuseColor.rgb*(RECIPROCAL_PI*(1.-.7*polish.z))+glow+mirror*(seen+glint*(lobe*.055+.16));
+  ${include('opaque_fragment','tonemapping_fragment','colorspace_fragment','fog_fragment')}
+}`
+
+function patch(shader) {
+  shared.grain.value??=grainTile()
+  Object.assign(shader.uniforms,shared,this.userData.look)
+  shader.vertexShader='varying vec3 vSpot,vFace;\n'+shader.vertexShader.replace(include('begin_vertex'),include('begin_vertex')+`
+    #ifdef USE_INSTANCING
+      vSpot=(instanceMatrix*vec4(position,1.)).xyz;
+      vFace=mat3(instanceMatrix)*normal;
+    #else
+      vSpot=position;
+      vFace=normal;
+    #endif
+`)
+  shader.fragmentShader=fragment
+}
+const cacheKey=()=>'weathered'
+// Add stains, a fine grain near the camera and reflections to a Lambert material.
+// `stain` is the contrast of the broad stains and of the grain, the relief of the grain and the amount of rust and dirt.
+// `polish` is the reflection seen from the front, the smoothness and the share of bare metal.
+// `rock` blends the projection. It also needs `metres` for one tile. `beds` stretches the stains of rock into layers. `cover` is [colour, threshold] of what rests on top.
+// `relief` scales the normal map. `wet` is the number of lamps that the puddles reflect.
+export function weathered(material,{stain=[.16,.14,.16,0],polish=[.04,.3,0],rock=false,metres=3,beds=[.0625,.083],relief=1,cover,wet=0,projected=true}={}) {
+  const [colour,edge]=cover??[0xffffff,9]
+  material.userData.look={stain:{value:new T.Vector4(...stain)},polish:{value:new T.Vector3(...polish)},tile:{value:1/metres},beds:{value:new T.Vector2(...beds)},
+    cover:{value:new T.Vector4(...new T.Color(colour).toArray(),edge)}}
+  material.defines={...material.defines,GRAIN:'2.75',...rock && {ROCK:''},...cover && {COVER:''},...(rock || projected) && {PROJECTED:''},...wet && {WET:wet}}
+  material.normalScale.setScalar(relief)
+  material.onBeforeCompile=patch
+  material.customProgramCacheKey=cacheKey
+  return material
+}
+
 // Metres for each tile, then a gain that keeps dark images readable at night.
 const tiles={planks:[1.2,2.7],plaster:[2.5,1.05],masonry:[2,1.25],steel:[1,1.8],asphalt:[2.5,1.8]}
+// Stains, then the reflection of each surface. The arguments of `weathered` give the meaning.
+export const finishes={
+  granite:{stain:[.24,.2,.32,0],polish:[.02,.42,0]},
+  snow:{stain:[.1,.06,.2,0],polish:[.02,.45,0]},
+  sand:{stain:[.2,.2,.24,0],polish:[.012,.25,0]},
+  concrete:{stain:[.22,.12,.08,.3],polish:[.018,.34,0]},
+  siding:{stain:[.2,.16,.05,.45],polish:[.02,.45,.08],relief:.4},
+  planks:{stain:[.26,.22,.2,.3],polish:[.02,.36,0]},
+  plaster:{stain:[.24,.1,.12,.3],polish:[.012,.2,0]},
+  masonry:{stain:[.26,.16,.2,.25],polish:[.02,.3,0]},
+  steel:{stain:[.2,.16,.08,.5],polish:[.04,.55,.15]},
+  treadplate:{stain:[.26,.14,.06,.3],polish:[.05,.6,.3]},
+  rust:{stain:[.2,.2,.2,0],polish:[.015,.3,0]},
+  fabric:{stain:[.16,.1,.08,0],polish:[.01,.15,0]},
+  asphalt:{stain:[.2,.18,.2,0],polish:[.02,.4,0]}
+}
 const loaded={}
 // Load the images before a level is built. The service worker keeps them for offline play.
 export async function loadSurfaces(names=[]) {
@@ -98,18 +374,16 @@ export function surfaces(texture,seed=977) {
   // The one source of every large tiling material. `metres` is the width of one tile.
   // `tint` multiplies the texture and the vertex colours of the batch.
   // `sheen` from 0 to 1 gives a wet or polished surface that reflects the key light.
-  function surface(name,{metres,tint=0xffffff,sheen=0}={}) {
+  function surface(name,{metres,tint=0xffffff,sheen=0,wet=0,...look}={}) {
     const [scale,gain]=tiles[name],{map,normalMap}=loaded[name]
-    const look={map,normalMap,color:new T.Color(tint).multiplyScalar(gain),vertexColors:true}
-    const material=sheen?new T.MeshPhongMaterial({...look,specular:new T.Color().setScalar(sheen*.5),shininess:20+sheen*60}):
-      new T.MeshLambertMaterial(look)
-    return {map,metres:metres??scale,material}
+    const material=new T.MeshLambertMaterial({map,normalMap,color:new T.Color(tint).multiplyScalar(gain),vertexColors:true})
+    if(sheen) look.polish=[.03+.03*sheen,.4+.3*sheen,.2*sheen]
+    return {map,metres:metres??scale,material:weathered(material,{...finishes[name],...look,wet})}
   }
   // Bake a batch from scenery.js with one of the surfaces.
   function skin(batch,name,options) {
-    const {map,metres,material}=surface(name,options),model=batch.finish(map,metres)
-    if(model) model.material=material
-    return model
+    const {map,metres,material}=surface(name,options)
+    return batch.finish(map,metres,material)
   }
 
   // ---- Painted detail. Each painter fills one cell of an atlas. ----

@@ -163,25 +163,50 @@ export const village={
     const gable=flat(new T.CylinderGeometry(1,1,1,3).rotateZ(Math.PI/2).rotateX(-Math.PI/2).translate(0,.5,0).scale(1,1/1.5,1/1.732))
     const spire=flat(new T.ConeGeometry(Math.SQRT1_2,1,4).rotateY(Math.PI/4).translate(0,.5,0))
     const drum=new T.CylinderGeometry(.5,.5,1,14), cone=new T.ConeGeometry(.5,1,10)
+    const pot=new T.CylinderGeometry(.5,.36,1,7)
     const {box,beam,stone}=b
-    const noise=(ctx,n,base,spots,count,size)=>{
-      ctx.fillStyle=base
+    // These textures have their own random values. Skip the values of earlier textures, so that all objects keep their places.
+    let own=977
+    const dice=()=>((own=Math.imul(own,1664525)+1013904223>>>0)/4294967296)
+    for(let i=0;i<36264;i++) rng()
+    // Dry summer grass: earth below, then short blades. A blade that crosses the edge continues on the other side.
+    const grassMap=tile(512,(ctx,n)=>{
+      ctx.fillStyle='#8d8a62'
       ctx.fillRect(0,0,n,n)
-      for(let i=0;i<count;i++) {
-        ctx.fillStyle=spots[i%spots.length]
-        ctx.fillRect(rng()*n,rng()*n,1+rng()*size,1+rng()*size)
-      }
-    }
-    const grassMap=tile(256,(ctx,n)=>noise(ctx,n,'#c9d2b0',['#aab98a','#e0dcb8','#9fae80','#d8cfa8'],5000,4))
-    const cobbleMap=tile(256,(ctx,n)=>{
-      ctx.fillStyle='#6f6a63'
-      ctx.fillRect(0,0,n,n)
-      for(let y=0;y<n;y+=16) for(let x=-(y%32)/2;x<n;x+=16) {
-        const v=170+rng()*60|0
-        ctx.fillStyle='rgb('+v+','+(v*.95|0)+','+(v*.88|0)+')'
+      const tones=['#6f7a45','#8f9a5c','#a9ab70','#5d6a3d','#c2bd86','#7d8750']
+      ctx.lineWidth=1.6
+      for(let i=0;i<tones.length*3;i++) {
+        ctx.strokeStyle=tones[i%tones.length]
         ctx.beginPath()
-        ctx.roundRect(x+1.5,y+1.5,13,13,4)
+        for(let j=0;j<420;j++) {
+          const x=dice()*n,y=dice()*n,a=dice()*6.28,r=4+dice()*9
+          for(const u of x<13?[0,n]:x>n-13?[0,-n]:[0]) for(const v of y<13?[0,n]:y>n-13?[0,-n]:[0]) {
+            ctx.moveTo(x+u,y+v)
+            ctx.lineTo(x+u+Math.cos(a)*r,y+v+Math.sin(a)*r)
+          }
+        }
+        ctx.stroke()
+      }
+    })
+    // Setts of uneven size and tone with worn, rounded tops and dark joints.
+    const cobbleMap=tile(512,(ctx,n)=>{
+      ctx.fillStyle='#4b463f'
+      ctx.fillRect(0,0,n,n)
+      for(let row=0;row<16;row++) for(let i=0;i<=16;i++) {
+        const edge=k=>((k%16+16)%16*7+row*5)%9-4
+        const x=i*32-(row%2)*16+edge(i)*.7,w=32+(edge(i+1)-edge(i))*.7-4,y=row*32+2+(i%16*3+row)%3-1
+        const v=138+((i%16)*37+row*53)%64
+        const top=ctx.createLinearGradient(x,y,x+w*.5,y+28)
+        top.addColorStop(0,'rgb('+(v*1.16|0)+','+(v*1.1|0)+','+(v|0)+')')
+        top.addColorStop(1,'rgb('+(v*.84|0)+','+(v*.79|0)+','+(v*.72|0)+')')
+        ctx.fillStyle=top
+        ctx.beginPath()
+        ctx.roundRect(x+2,y,w,27,9)
         ctx.fill()
+      }
+      for(let i=0;i<5200;i++) {
+        ctx.fillStyle=i%2?'#ffffff1c':'#0000002a'
+        ctx.fillRect(dice()*n,dice()*n,1+dice()*2,1+dice()*2)
       }
     })
     const tileMap=tile(256,(ctx,n)=>{
@@ -198,7 +223,21 @@ export const village={
         ctx.fill()
       }
     })
-    const waterMap=tile(128,(ctx,n)=>noise(ctx,n,'#6f9fb0',['#a8d2de','#4f8597','#d8f0f4'],700,6))
+    for(let i=0;i<3600;i++) rng()
+    // Long soft ripples. The shader derives the waves from them.
+    const waterMap=tile(256,(ctx,n)=>{
+      ctx.fillStyle='#5f8f9e'
+      ctx.fillRect(0,0,n,n)
+      for(let i=0;i<900;i++) {
+        const x=dice()*n,y=dice()*n,w=4+dice()*13,h=1+dice()*2.6
+        ctx.fillStyle=i%2?'#a8d2de2c':'#2d566538'
+        for(const u of [0,x<17?n:-n]) for(const v of [0,y<4?n:-n]) {
+          ctx.beginPath()
+          ctx.ellipse(x+u,y+v,w,h,0,0,7)
+          ctx.fill()
+        }
+      }
+    })
     const terrain=batch(scene), street=batch(scene), plaster=batch(scene), tiles=batch(scene), masonry=batch(scene), floor=batch(scene)
     const {skin,paint,atlas,decals}=surfaces(texture,4242)
     const blinds=[[63,111,142],[79,125,88],[138,74,58],[53,106,116]]
@@ -231,8 +270,69 @@ export const village={
       ['poster',96,128,paint.sheet({page:'#e2d6b4',head:'CURFEW',rows:7,ink:'#5b1f1a'})],
       ['vignette',128,128,paint.soft({shape:'frame',alpha:.45})],
       ['shadow',64,64,paint.soft({alpha:.55})],
-      ['books',256,64,paint.spines()]
+      ['books',256,64,paint.spines()],
+      // Church glass: a stone ring round twelve petals, and a leaded window with a round top.
+      ['rose',128,128,(ctx,w)=>{
+        ctx.translate(w/2,w/2)
+        const disc=(r,c,x=0,y=0,ry=r)=>{
+          ctx.fillStyle=c
+          ctx.beginPath()
+          ctx.ellipse(x,y,r,ry,0,0,Math.PI*2)
+          ctx.fill()
+        }
+        disc(63,'#a89c84')
+        disc(54,'#221d1b')
+        for(let k=0;k<12;k++) {
+          disc(7.6,['#a8582c','#345f7a','#b98a38'][k%3],0,-31,15)
+          disc(4,'#b98a38',0,-49.5)
+          ctx.rotate(Math.PI/6)
+        }
+        disc(12,'#a89c84')
+        disc(9,'#7c3a34')
+      }],
+      ['drain',64,64,paint.grille({base:[62,62,60]})],
+      ['pane',64,160,(ctx,w,h)=>{
+        const arch=(inset,c)=>{
+          ctx.fillStyle=c
+          ctx.beginPath()
+          ctx.arc(w/2,w/2,w/2-inset,Math.PI,0)
+          ctx.lineTo(w-inset,h-inset)
+          ctx.lineTo(inset,h-inset)
+          ctx.fill()
+        }
+        arch(1,'#b3a68c')
+        arch(6,'#8a6434')
+        ctx.clip()
+        for(let y=0,k=0;y<h;y+=13) for(let x=0;x<w;x+=13,k++) {
+          ctx.fillStyle=['#94703c','#7c5a30','#a5814a','#5a6a5c'][k*7%11%4]
+          ctx.fillRect(x+1,y+1,11,11)
+        }
+      }],
+      ['hay',128,32,(ctx,w,h)=>{
+        ctx.fillStyle='#b99a52'
+        ctx.fillRect(0,0,w,h)
+        for(let k=0;k<420;k++) {
+          ctx.fillStyle=['#cbb06a','#a38645','#c2a45c'][k%3]
+          ctx.fillRect(rng()*w-8,rng()*h,5+rng()*16,1)
+        }
+      }],
+      ['haycut',128,128,(ctx,w)=>{
+        ctx.beginPath()
+        ctx.arc(w/2,w/2,w/2-1,0,Math.PI*2)
+        ctx.fillStyle='#b99a52'
+        ctx.fill()
+        ctx.lineWidth=1.3
+        for(let k=0;k<420;k++) {
+          const a=rng()*7
+          ctx.strokeStyle=['#96793a','#cbb06a','#aa8c47'][k%3]
+          ctx.beginPath()
+          ctx.arc(w/2,w/2,Math.sqrt(rng())*(w/2-3),a,a+.15+rng()*.5)
+          ctx.stroke()
+        }
+      }]
     ]))
+    // Leaf cards for the vines and the plant pots: x, y, z, yaw, lean, width, height.
+    const leaves=[]
     // Doorway of an enterable building: timber frame, an open barred transom below the floor slab and wall above it.
     function doorway(x,z,alongX,base,slab,top,skinned,colour,t=.4) {
       for(const s of [-1,1]) box(0x4a3424,alongX?x+s*1.03:x,base+slab/2,alongX?z:z+s*1.03,alongX?.08:t+.1,slab,alongX?t+.1:.08)
@@ -256,10 +356,18 @@ export const village={
       glass.box(0xffe6b8,x,y+.39,z,.05,.04,.05)
       glow(scene,x,y+.36,z,0xffd59a,.9)
     }
+    // Hanging lamp below a joist at height y.
+    function pendant(x,y,z,drop) {
+      beam(0x2a2a2a,x,y,z,x,y-drop,z,.012)
+      b.shape(cone,0x4f7d58,x,y-drop,z,.6,.26,.6)
+      glass.box(0xffe6b8,x,y-drop-.15,z,.1,.08,.1)
+      glow(scene,x,y-drop-.18,z,0xffd59a,1.5).material.opacity=.6
+    }
     function indoor(x,y,z,power=12) {
       const light=new T.PointLight(0xffd9a0,power,10)
       light.position.set(x,y,z)
       scene.add(light)
+      return light
     }
 
     // Ground: two tiers split by the stream channel, with ramps and paved streets.
@@ -269,21 +377,37 @@ export const village={
     terrain.box(upper,-35.75,TOP/2-.3,-74,130.5,TOP+.6,172)
     terrain.box(upper,90.25,TOP/2-.3,-74,115.5,TOP+.6,172)
     for(const [y,z,d] of [[TOP-1,-74,172],[-1,86,148]]) masonry.box(0x6c6a60,31,y-.15,z,3,.3,d)
-    for(const x of [29.35,32.65]) {
-      masonry.box(0x9a948a,x,TOP/2-.6,-74,.3,TOP+.6,172)
-      masonry.box(0x9a948a,x,-.6,86,.3,1.2,148)
+    // The kerbs stand 3 cm proud of the grass on each side, so that no two faces share a plane.
+    for(const x of [29.38,32.62]) {
+      masonry.box(0x9a948a,x,TOP/2-.27,-74,.3,TOP+.6,172)
+      masonry.box(0x9a948a,x,-.57,86,.3,1.2,148)
     }
-    masonry.box(0x6c6a60,31,.5,11.9,3,3,.2)
-    const flow=new T.MeshLambertMaterial({map:waterMap,color:0x8fb9c4,transparent:true,opacity:.86})
+    masonry.box(0x6c6a60,31,.75,11.9,3,3.5,.2)
+    const flow=surface(waterMap,false,{projected:true,stain:[.3,.1,.12,0],polish:[.05,.85,0]})
+    flow.color.set(0x8fb9c4)
+    flow.transparent=true
+    flow.opacity=.86
     waterMap.repeat.set(1,40)
     for(const [y,z,d] of [[TOP-.45,-74,172],[-.45,86,148]]) {
-      const surface=mesh(scene,new T.PlaneGeometry(3,d),flow,31,y,z)
-      surface.rotation.x=-Math.PI/2
+      const water=mesh(scene,new T.PlaneGeometry(3,d),flow,31,y,z)
+      water.rotation.x=-Math.PI/2
     }
-    const fall=mesh(scene,new T.PlaneGeometry(3,TOP),new T.MeshBasicMaterial({map:waterMap,color:0xe8f6f8,transparent:true,opacity:.75}),31,TOP/2-.45,12.15)
-    glow(scene,31,.2,13.2,0xffffff,4).material.opacity=.35
+    // A thin sheet of water with white threads.
+    const sheet=tile(64,(ctx,n)=>{
+      ctx.fillStyle='rgba(128,168,182,.72)'
+      ctx.fillRect(0,0,n,n)
+      for(let k=0;k<90;k++) {
+        ctx.fillStyle='rgba(240,250,252,'+(.12+rng()*.4)+')'
+        const x=rng()*n,y=rng()*n,h=12+rng()*40
+        for(const v of [y,y-n]) ctx.fillRect(x,v,.6+rng()*1.6,h)
+      }
+    })
+    const fall=mesh(scene,new T.PlaneGeometry(3,TOP),new T.MeshBasicMaterial({map:sheet,transparent:true,opacity:.75,depthWrite:false}),31,TOP/2-.45,12.15)
+    const foam=glow(scene,31,-.2,12.5,0xffffff,1)
+    foam.scale.set(4.4,1.2,1)
+    foam.material.opacity=.4
     for(const [x0,z0,x1,z1,y] of [[2,-2,8,12,TOP],[-14,-18,14,-2,TOP],[16,-22,29.5,-20,TOP],[-14,-2,-10,12,TOP],
-      [2,20,8,70,0],[-6,28,10,40,0],[8,31,29.5,35,0],[-28,41,2,43,0],[40,20,44,50,0],[-12,20,-10,28,0]])
+      [2,20,8,70,0],[-6,28,10,40,0],[8,31,29.5,35,0],[-28,40,2,43.8,0],[39.3,20,44,22.5,0],[39.3,22.5,41.7,50,0],[-12,20,-10,28,0]])
       street.box(0xd8d2c6,(x0+x1)/2,y+.01,(z0+z1)/2,x1-x0,.02,z1-z0)
     for(const [a,c] of RAMPS) {
       const mid=(a+c)/2
@@ -298,9 +422,16 @@ export const village={
       masonry.box(0xa8a092,x,h/2-.3,z,w,h+.6,d)
       box(0xc9c1b0,x,h-.25,z,w+.1,.12,d+.12)
     }
+    for(const [x,w] of [[-66,70],[98,100]]) {
+      masonry.box(0xa8a092,x,TOP/2+.25,12.2,w,TOP+1.7,.4)
+      box(0xc9c1b0,x,TOP+.85,12.2,w,.12,.52)
+    }
     // Footbridge to the mill, stone bridge on the bridge street and the ford.
     for(let z=-21.9;z<-20;z+=.3) b.box(0x7a6550,31,TOP+.04,z,3.4,.1,.26)
-    for(const z of [-22,-20]) beam(0x5b4836,29.5,TOP+.95,z,32.6,TOP+.95,z,.05)
+    for(const z of [-22,-20]) {
+      beam(0x5b4836,29.5,TOP+.95,z,32.6,TOP+.95,z,.05)
+      for(const x of [29.6,31.05,32.5]) box(0x5b4836,x,TOP+.42,z,.08,1.04,.08)
+    }
     masonry.box(0xb8af9e,31,-.3,33,3.6,.6,5.2)
     for(const z of [30.75,35.25]) masonry.box(0xc2b9a6,31,.45,z,3.4,.9,.4)
     for(let i=0;i<5;i++) stone(0xa39c90,30+i*.5-.5+(i%2)*.3,-.35,56.6+(i%3)*.4,.45,.25,.4)
@@ -328,7 +459,7 @@ export const village={
             for(const s of [-1,1]) art.slab(b,shutter,'shutter'+i%4,px+(alongX?s*.67:side*.01),y+level,pz+(alongX?side*.01:s*.67),.48,1.2,yaw,.05)
             box(0xc9c1b0,px+(alongX?0:side*.05),y+level-.64,pz+(alongX?side*.05:0),alongX?1:.16,.07,alongX?.16:1)
             if(level>2 && rng()<.6) {
-              box(0x6a4a34,px+(alongX?0:side*.15),y+level-.65,pz+(alongX?side*.15:0),alongX?1:.3,.2,alongX?.3:1)
+              box(0x6a4a34,px+(alongX?0:side*.15),y+level-.65,pz+(alongX?side*.15:0),alongX?.96:.3,.2,alongX?.3:.96)
               box([0xd8434a,0xf0a63a,0xe86aa0][i%3],px+(alongX?0:side*.2),y+level-.47,pz+(alongX?side*.2:0),alongX?.9:.18,.18,alongX?.18:.9)
             }
           }
@@ -349,17 +480,48 @@ export const village={
       const cx=x-w*.25, cz=z-d*.15
       masonry.box(0xbfb5a3,cx,y+h+1.3,cz,.7,1.6,.7)
       box(0x6e5d50,cx,y+h+2.15,cz,.85,.1,.85)
+      // Wall lamp and plant pots at the door, a downpipe at the corner.
+      box(0x2a2a2a,x+.95,y+2.12,front+.06,.05,.05,.2)
+      box(0x2a2a2a,x+.95,y+2.1,front+.16,.2,.04,.2)
+      glass.box(0xffdf9c,x+.95,y+1.97,front+.16,.13,.22,.13)
+      box(0x6d7378,x-w/2+.12,y+h/2,front,.09,h,.07)
+      for(const s of i%3?[-1,1]:[-1]) {
+        b.shape(pot,0xb0633f,x+s*.95,y+.17,front+.2,.34,.34,.34)
+        for(const a of [.4,1.9]) leaves.push([x+s*.95,y+.55,front+.2,a+i,0,.5,.55])
+      }
+      if(alongX) continue
+      for(const u of [-1.75,1.75]) {
+        art.quad('window',x+u,y+h-1.9,front-.028,.86,1.2)
+        for(const s of [-1,1]) art.slab(b,shutters[i%4],'shutter'+i%4,x+u+s*.67,y+h-1.9,front-.01,.48,1.2,0,.05)
+        box(0xc9c1b0,x+u,y+h-2.54,front+.01,1,.07,.16)
+      }
     }
+    // Opposite the safe house: a bench, a climbing vine and wires across the street.
+    for(const y of [.44,.72]) box(0x6a4a34,-24.05,y,y>.5?40.09:40.28,1.3,y>.5?.14:.05,y>.5?.05:.36)
+    for(const x of [-24.55,-23.55]) box(0x3a3f42,x,.22,40.28,.06,.42,.32)
+    for(let k=0;k<7;k++) leaves.push([-20.1+(k%2)*.45,.7+k*.62,40.13+(k%3)*.03,0,(k%2-.5)*.2,1.5-k*.07,1.3])
+    for(const [x0,z0,x1,z1,y] of [[-19.4,40,-20.6,43.8,5.3],[-24.6,40,-25.4,43.8,5.5],[-7,24.9,1.6,44,5.9]]) {
+      let last=[x0,y,z0]
+      for(let k=1;k<=4;k++) {
+        const f=k/4, point=[x0+(x1-x0)*f,y-1.6*f*(1-f),z0+(z1-z0)*f]
+        beam(0x1b1b1b,...last,...point,.012)
+        last=point
+      }
+    }
+    for(const [x,z] of [[-18,42.9],[-6.5,41.2],[4.2,46],[6,30],[19,31.9],[5,3]]) art.quad('drain',x,ground(x,z)+.027,z,.62,.62,0,-Math.PI/2)
     // Laundry between the lower houses, animated as one cloth strip each.
     const laundry=[]
     for(const [x0,z0,x1,z1,y] of [[-16,24,-7,22.5,4.6],[18,41,21,41,4.4],[-19,40,-13,46,4]]) {
       beam(0x2a2a2a,x0,y,z0,x1,y,z1,.012)
       const len=Math.hypot(x1-x0,z1-z0), n=Math.floor(len/.7)
-      const geo=new T.PlaneGeometry(len*.9,.7,n*2,1)
+      // Each cloth has two columns, then one column stays open.
+      const geo=new T.PlaneGeometry(len*.9,.7,n*2,1), low=geo.attributes.position
+      geo.setIndex([...geo.index.array].filter((_,k)=>(k/6|0)%3<2))
       const colors=[]
       for(let k=0;k<geo.attributes.position.count;k++) {
-        const c=new T.Color([0xf5f2ea,0x7fa6c8,0xe6c46a,0xd76a5a,0xf5f2ea][Math.floor((geo.attributes.position.getX(k)/len+.5)*5)%5])
+        const item=k%(n*2+1)/3|0, c=new T.Color([0xf5f2ea,0x7fa6c8,0xe6c46a,0xd76a5a,0xf5f2ea][item%5])
         colors.push(c.r,c.g,c.b)
+        if(k>n*2) low.setY(k,-.35+item%3*.13)
       }
       geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
       const cloth=mesh(scene,geo,new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}),(x0+x1)/2,y-.38,(z0+z1)/2)
@@ -374,8 +536,8 @@ export const village={
     box(0x3b2e25,sx,3.15,sz,7.6,.15,7.6)
     floor.box(0xa58a6a,sx,.015,sz,7.6,.03,7.6)
     ceiling(sx,3.075,sz,7.6,7.6,[floor,0x8a7458,0x5a4a38],0x4a3a2c)
-    doorway(-24.5,44,true,0,3.075,5.75,masonry,0xc9bda6)
-    doorway(-20,49,false,0,3.075,5.75,masonry,0xc9bda6)
+    doorway(-24.5,44,true,0,3.075,6,masonry,0xc9bda6)
+    doorway(-20,49,false,0,3.075,6,masonry,0xc9bda6)
     art.slab(b,0x4a3020,'door',-22.95,1.1,43.775,1,2.2,Math.PI)
     art.slab(b,0x4a3020,'door',-19.775,1.1,50.55,1,2.2,Math.PI/2)
     indoor(-24.4,2.5,48,11)
@@ -424,11 +586,11 @@ export const village={
     box(0x3b3430,17,3.65,23,9.6,.12,9.6)
     floor.box(0xa08768,17,.015,23,9.6,.03,9.6)
     ceiling(17,3.59,23,9.6,9.6,[floor,0x8a7458,0x5a4a38],0x4a3a2c)
-    doorway(20,18,true,0,3.59,5.75,plaster,0xe3d2b0)
-    doorway(16,28,true,0,3.59,5.75,plaster,0xe3d2b0)
+    doorway(20,18,true,0,3.59,6,plaster,0xe3d2b0)
+    doorway(16,28,true,0,3.59,6,plaster,0xe3d2b0)
     art.slab(b,0x4a3020,'doorB',18.45,1.1,17.775,1,2.2,Math.PI)
     art.slab(b,0x4a3020,'doorB',17.55,1.1,28.225,1,2.2,0)
-    indoor(16,3,23)
+    const office=indoor(16,3,23)
     sign(scene,'POST  &  TELEGRAPH',16,4.3,28.24,4.6,.6,'#2f4f5e','#f2e6c8')
     for(let k=0;k<3;k++) {
       art.quad('window',13.5+k*3.5,4.5,17.788,.9,1.2,Math.PI)
@@ -451,7 +613,7 @@ export const village={
     sign(scene,'SWITCHBOARD',13.05,2.48,23,1.6,.3,'#2b2520','#e8d7a8').rotation.y=Math.PI/2
     art.slab(b,0x5a422e,'board',21.77,1.85,23,1.5,.94,-Math.PI/2)
     for(const [x,name] of [[17.6,'poster'],[18.2,'order']]) art.quad(name,x,1.7,18.214,.5,.66,0)
-    glow(scene,15,3.2,23,0xffd59a,3).material.opacity=.4
+    pendant(16.3,3.36,23,.5)
     for(const [x,z] of [[11.4,29.4],[9.6,20.5],[1.6,44]]) {
       beam(0x5b4836,x,0,z,x,6.4,z,.1)
       box(0x5b4836,x,6.2,z,1.2,.1,.1)
@@ -505,16 +667,17 @@ export const village={
     // Church and bell tower on the upper terrace.
     const cy=TOP
     plaster.box(0xe8dcc0,-8,cy+5,-27,12,10,14)
-    roof(-8,cy+10,-27,12,14.4,3.2,0xb86a48)
-    masonry.box(0xd5c9ae,-8,cy+6.5,-19.9,12.4,13,.4)
-    masonry.shape(gable,0xd5c9ae,-8,cy+13,-19.9,12.4,2.4,.4)
+    roof(-8,cy+10,-27.3,12,13.8,3.2,0xb86a48)
+    // The front wall ends in a gable that is a little higher and wider than the roof.
+    masonry.box(0xd5c9ae,-8,cy+5,-19.9,12.4,10,.4)
+    masonry.shape(gable,0xd5c9ae,-8,cy+9.9,-19.9,.4,3.8,13.3,turn(0,1,0,Math.PI/2))
     masonry.shape(new T.CylinderGeometry(4,4,10,12,1,false,Math.PI/2,Math.PI),0xe8dcc0,-8,cy+5,-34,1,1,1)
-    glass.shape(drum,0xc98a3a,-8,cy+9,-19.68,2.6,.04,2.6,turn(1,0,0,Math.PI/2))
+    art.glow('rose',-8,cy+9,-19.69,3.4,3.4)
     box(0x4a3020,-8,cy+1.6,-19.66,2,3.2,.1)
     for(const s of [-1,1]) art.quad('gate',-8+s*.5,cy+1.6,-19.606,.98,3.16)
     masonry.box(0xbfb5a3,-8,cy+3.4,-19.64,2.6,.3,.2)
     for(let k=0;k<3;k++) masonry.box(0xbfb5a3,-8,cy+.08+k*.16,-19.3+k*.3,4-k*.6,.16,.6)
-    for(let k=0;k<4;k++) for(const s of [-1,1]) glass.box(0x8a6a3a,-8+s*6.03,cy+5,-31+k*3,.04,2.4,.9)
+    for(let k=0;k<4;k++) for(const s of [-1,1]) art.glow('pane',-8+s*6.012,cy+5,-31+k*3,1.05,2.6,s*Math.PI/2)
     const tx=-16,tz=-21
     masonry.box(0xd8ccb2,tx,cy+8,tz,4,16,4)
     for(const sx2 of [-1,1]) for(const sz2 of [-1,1]) masonry.box(0xd8ccb2,tx+sx2*1.6,cy+18,tz+sz2*1.6,.8,4,.8)
@@ -569,8 +732,8 @@ export const village={
       floor.box(0x7a5c40,alongX?x:x+off*1.05,cy+.54,alongX?z+off*1.05:z,alongX?w:.04,1.08,alongX?.04:d)
     }
     ceiling(10,cy+3.525,-27,11.6,9.6,[plaster,0xe0d8c4,0xa8a090],0x5a4632)
-    doorway(10,-22,true,cy,3.525,cy+7.25,masonry,0xd9c8a8)
-    doorway(16,-27,false,cy,3.525,cy+7.25,masonry,0xd9c8a8)
+    doorway(10,-22,true,cy,3.525,cy+7.5,masonry,0xd9c8a8)
+    doorway(16,-27,false,cy,3.525,cy+7.5,masonry,0xd9c8a8)
     for(const s of [-1,1]) art.slab(b,0x4a3020,'gate',10+s*1.55,cy+1.15,-21.775,1,2.3,0)
     art.slab(b,0x4a3020,'gate',16.225,cy+1.15,-28.55,1,2.3,Math.PI/2)
     indoor(10,cy+3,-27.4,14)
@@ -599,7 +762,7 @@ export const village={
         ctx.fillRect(n*.38,0,n*.24,n)
         ctx.fillStyle='#d8c9a6'
         ctx.beginPath()
-        ctx.arc(n/2,n*.3,n*.14,0,Math.PI*2)
+        ctx.ellipse(n/2,n*.3,n*.26,n*.092,0,0,Math.PI*2)
         ctx.fill()
       }),side:T.DoubleSide}),x,cy+4.2,-21.5)
       banners.push({flag,rest:geo.attributes.position.array.slice()})
@@ -626,8 +789,11 @@ export const village={
     art.slab(b,0x5a422e,'board',15.77,cy+1.85,-30,1.5,.94,-Math.PI/2)
     art.quad('poster',12.4,cy+1.9,-31.774,.5,.66)
     sign(scene,'ARRESTS  /  06',10,cy+2,-31.77,1.6,.9,'#e6dcc0','#5b1f1a')
-    glow(scene,10,cy+3.2,-27,0xffd59a,3.4).material.opacity=.4
-    for(const [x,z] of [[8,-19],[3.5,-2.6]]) for(let k=0;k<6;k++) b.box(0x9a8a62,x-1.1+(k%3)*1.1,cy+.25+(k>2?.5:0),z,1.05,.5,.85)
+    pendant(10.7,cy+3.3,-27.4,.5)
+    const bag=new T.SphereGeometry(.5,8,5), seam=bag.attributes.position
+    for(let k=0;k<seam.count*3;k++) seam.array[k]=Math.sign(seam.array[k])*.5*Math.abs(seam.array[k]*2)**.6
+    bag.computeVertexNormals()
+    for(const [x,z] of [[8,-19],[3.5,-2.6]]) for(let k=0;k<6;k++) b.shape(bag,[0x9a8a62,0x877850,0xa69668][k*5%7%3],x+(k%3-1)*(k>2?.92:.98),cy+(k>2?.7:.25),z,k>2?1:1.1,.54,.9)
     masonry.box(0xbfb5a3,0,cy+.4,-11,2.4,.8,2.4)
     masonry.box(0xd8ccb2,0,cy+2,-11,1,3.2,1)
     masonry.shape(spire,0xd8ccb2,0,cy+3.6,-11,1,1.2,1)
@@ -638,11 +804,11 @@ export const village={
     // Mill on the east bank. The wheel turns in the stream.
     for(const [,x,z,w,d,h] of extra.filter(e=>e[0]==='mill')) masonry.box(0xbfb3a0,x,cy+h/2-.25,z,w,h+.5,d)
     roof(37.9,cy+7,-23,10.8,10.8,2.4,0x8a5a44)
-    box(0x3b3430,37.9,cy+3.6,-23,9.8,.12,9.8)
+    box(0x3b3430,37.9,cy+3.6,-23,9.35,.12,9.55)
     street.box(0xb8b0a0,37.9,cy+.015,-23,9.35,.03,9.55)
     ceiling(37.9,cy+3.54,-23,9.35,9.55,[floor,0x6f5c46,0x4a3c2e],0x4a3a2c)
-    doorway(38,-18,true,cy,3.54,cy+6.75,masonry,0xbfb3a0,.45)
-    doorway(33,-21,false,cy,3.54,cy+6.75,masonry,0xbfb3a0,.45)
+    doorway(38,-18,true,cy,3.54,cy+7,masonry,0xbfb3a0,.45)
+    doorway(33,-21,false,cy,3.54,cy+7,masonry,0xbfb3a0,.45)
     art.slab(b,0x4a3020,'gate',39.55,cy+1.15,-17.75,1,2.3,0)
     art.slab(b,0x4a3020,'gate',32.75,cy+1.15,-22.55,1,2.3,-Math.PI/2)
     masonry.shape(drum,0x8d877c,35.5,cy+.5,-23.5,2,1,2)
@@ -652,16 +818,20 @@ export const village={
     const bars=batch(grille)
     for(let k=0;k<8;k++) bars.beam(0x2a2a2a,-1.47+k*.42,0,0,-1.47+k*.42,2.4,0,.026)
     for(const y of [.1,.88,2.35]) bars.box(0x2a2a2a,0,y,0,3,.06,.06)
-    bars.box(0xd99c42,1.24,.94,0,.24,.25,.12)
+    bars.box(0xb98a3c,1.24,.76,.06,.13,.15,.06)
+    bars.shape(new T.TorusGeometry(.045,.012,5,10,Math.PI),0x9aa0a4,1.24,.835,.06,1,1,1)
     bars.finish()
-    for(const s of [-1,1]) box(0x2a2a2a,39.5+s*1.5,cy+1.2,-26.6,.06,2.4,2)
+    for(const s of [-1,1]) {
+      for(let k=0;k<5;k++) box(0x2a2a2a,39.5+s*1.5,cy+1.2,-27.5+k*.42,.045,2.4,.045)
+      for(const y of [.1,.88,2.35]) box(0x2a2a2a,39.5+s*1.5,cy+y,-26.6,.06,.06,2)
+    }
     box(0x674531,39.5,cy+.405,-26.95,2,.09,.5)
     for(const side of [-1,1]) box(0x443023,39.5+side*.85,cy+.18,-26.95,.12,.36,.49)
     const aurel=field.Aurel
     aurel.position.set(39.5,cy,-26.87)
     aurel.rotation.y=Math.PI
     scene.add(aurel)
-    glow(scene,39.5,cy+2.9,-24,0xffb060,2.2).material.opacity=.45
+    pendant(39.2,cy+3.31,-24,.5)
     sign(scene,'MULINO',37.9,cy+5.5,-17.75,2.2,.5,'#bfb3a0','#3a2e24')
     const wheel=group(scene,31,cy+.6,-24.6)
     const paddles=batch(wheel)
@@ -678,14 +848,31 @@ export const village={
     for(const [,x,z,w] of extra.filter(e=>e[0]==='vines')) {
       for(let k=0;k<=w;k+=1.5) beam(0x6a5440,x-w/2+k,cy,z,x-w/2+k,cy+1.3,z,.04)
       box(0x2a2a2a,x,cy+1.1,z,w,.02,.02)
-      for(let k=0;k<w;k++) stone(rng()<.15?0x5a3a5a:0x5f7f3a,x-w/2+.5+k,cy+.8+rng()*.25,z,.6,.4,.32)
+      for(let k=0;k<w;k++) {
+        const y=cy+.64+rng()*.14
+        for(const s of [-1,1]) leaves.push([x-w/2+.5+k,y,z+s*.12,k%2*Math.PI,s*.22,1.5,1.2])
+        if(rng()<.5) for(const s of [-1,1]) stone(0x43304a,x-w/2+.3+k+rng()*.4,y-.18,z+s*.2,.045,.085,.045)
+      }
     }
     // Turn and size each tree differently. One draw call covers all trunks or crowns of a kind.
     const {bark,sprays,sycamore}=grove
     sprays.anisotropy=4
-    const leaf=new T.MeshLambertMaterial({map:sprays,color:0xffedc4,alphaTest:.4})
+    const leaf=new T.MeshLambertMaterial({map:sprays,color:0xffedc4,alphaTest:.4,vertexColors:true})
     const pose=new T.Object3D()
-    const pale=surface(sycamore,false),rough=surface(bark,false)
+    const card=new T.PlaneGeometry(1,1), half=card.attributes.uv
+    for(let k=0;k<4;k++) half.setXY(k,.03+half.getX(k)*.46,.04+half.getY(k)*.95)
+    const vines=new T.InstancedMesh(card,new T.MeshLambertMaterial({map:sprays,color:0xe6dcae,alphaTest:.4,side:T.DoubleSide}),leaves.length)
+    for(const [k,[x,y,z,yaw,lean,w,h]] of leaves.entries()) {
+      pose.position.set(x,y,z)
+      pose.rotation.set(lean,yaw,0)
+      pose.scale.set(w,h,1)
+      pose.updateMatrix()
+      vines.setMatrixAt(k,pose.matrix)
+    }
+    pose.rotation.set(0,0,0)
+    vines.castShadow=vines.receiveShadow=true
+    scene.add(vines)
+    const pale=surface(sycamore),rough=surface(bark)
     rough.color.set(0xc9c2b4)
     for(const [kind,wood,places] of [['Plane',pale,planes],['Olive',rough,olives]]) {
       const parts=[[kind+'Trunk',wood],[kind+'Crown',leaf]].map(([name,material])=>{
@@ -707,10 +894,17 @@ export const village={
     // Checkpoint, depot signs and the meadow landing zone.
     sign(scene,'HALT  /  CHECKPOINT 3',5,2.4,57.4,2.8,.6,'#5b1f1a','#f2e6c8').rotation.y=Math.PI
     for(const x of [1.9,8.1]) beam(0x2a2a2a,x,0,57.5,x,2.8,57.5,.06)
+    beam(0x2a2a2a,1.9,2.74,57.5,8.1,2.74,57.5,.045)
     for(let k=0;k<5;k++) beam(k%2?0xe8e2d0:0xb8352a,2+k*.6,1.1+k*.66,57.5,2.6+k*.6,1.76+k*.66,57.5,.06)
     const search=group(scene,-2,7.2,66)
     mesh(search,new T.CylinderGeometry(.2,3.6,26,32,1,true).translate(0,-13,0),shaft(0xfff2c8,.22)).rotation.x=-1.2
-    for(const [x,z] of [[36,56],[37,59.5],[45,64]]) b.shape(drum,0xd9b860,x,.7,z,1.6,1.6,1.4,turn(1,0,0,Math.PI/2))
+    for(const [x,z] of [[36,56],[37,59.5],[45,64]]) {
+      for(let k=0;k<14;k++) {
+        const a=k*Math.PI/7
+        art.quad('hay',x+Math.cos(a)*.78,.7+Math.sin(a)*.78,z,1.4,.36,Math.PI/2,-a)
+      }
+      for(const s of [-1,1]) art.quad('haycut',x,.7,z+s*.7,1.6,1.6,s>0?0:Math.PI)
+    }
     for(let k=0;k<8;k++) {
       const a=k*Math.PI/4
       box(0xff6a2a,41+Math.sin(a)*4.5,.02,62+Math.cos(a)*4.5,.8,.03,.8)
@@ -723,13 +917,25 @@ export const village={
 
     // Backdrop: rising hills, cypress lines and mountains.
     const hills=batch(scene)
+    // Smooth hills with a bell profile. Each one has its own low waves, and only the side towards the village.
+    function hill(k) {
+      const bell=new T.SphereGeometry(1,14,7,0,3.9,0,1).rotateY(Math.PI-1.95), crest=bell.attributes.position
+      const tint=new T.Color(), fields=new Float32Array(crest.count*3)
+      for(let i=0;i<crest.count;i++) {
+        const out=Math.acos(Math.min(1,crest.getY(i))), x=crest.getX(i),z=crest.getZ(i), far=out/Math.max(.01,Math.sin(out))
+        const wave=Math.sin(x*4+k*1.7)*Math.cos(z*4.4+k)+.5*Math.sin(z*8+k*2.3)
+        crest.setXYZ(i,x*far*1.4,(.5+.5*Math.cos(Math.PI*out))*(1+wave*.12),z*far*1.4)
+        tint.set(0x7f9468).lerp(new T.Color(0xb5a46c),T.MathUtils.clamp(.4+wave*.5,0,1)).toArray(fields,i*3)
+      }
+      bell.computeVertexNormals()
+      bell.setAttribute('color',new T.BufferAttribute(fields,3))
+      return bell
+    }
     for(let k=0;k<26;k++) {
       const a=k/26*Math.PI*2, r=120+rng()*40
-      hills.stone(0x7f9468,8+Math.cos(a)*r,-8,16+Math.sin(a)*r,40+rng()*20,18+rng()*16,30+rng()*10)
+      hills.shape(hill(k),null,8+Math.cos(a)*r,-1,16+Math.sin(a)*r,40+rng()*20,12+rng()*17,42+rng()*12,turn(0,1,0,Math.PI-a))
     }
-    for(let k=0;k<7;k++) hills.stone(0x8a96a8,-120+k*45,-10,-230-rng()*30,60,70+rng()*40,40)
-    for(let k=0;k<5;k++) hills.stone(0xeef2f6,-120+k*45+rng()*8,40+rng()*12,-232,22,14,18)
-    const cypresses=new T.InstancedMesh(grove.Cypress.geometry,new T.MeshLambertMaterial({map:sprays,color:0x7d8a5c,alphaTest:.4}),70)
+    const cypresses=new T.InstancedMesh(grove.Cypress.geometry,new T.MeshLambertMaterial({map:sprays,color:0x7d8a5c,alphaTest:.4,vertexColors:true}),70)
     const soft=texture(64,(ctx,n)=>{
       const fade=ctx.createRadialGradient(n/2,n/2,0,n/2,n/2,n/2)
       fade.addColorStop(0,'#1c2417c0')
@@ -751,7 +957,7 @@ export const village={
       pose.updateMatrix()
       cypresses.setMatrixAt(k,pose.matrix)
       shadows.setMatrixAt(k,pose.matrix)
-      hills.shape(drum,0x4d4034,x,y+.3,z,.34,.7,.34)
+      hills.beam(0x4d4034,x,y-.05,z,x,y+.65,z,.17)
     }
     scene.add(cypresses,shadows)
     hills.finish()
@@ -768,6 +974,7 @@ export const village={
       fan.position.set(.21,1.42,7)
       for(const s of [-1,1]) glow(heli,s*1.32,.5,.7,s>0?0x20ffc0:0xff3810,.82)
     }
+    const under=mesh(scene,new T.PlaneGeometry(6,13).rotateX(-Math.PI/2),new T.MeshBasicMaterial({map:soft,transparent:true,depthWrite:false}),41,.05,64)
     let arrival=null
     const smoke=[]
     for(let k=0;k<5;k++) {
@@ -776,10 +983,10 @@ export const village={
       smoke.push(puff)
     }
 
-    terrain.finish(grassMap,6)
-    street.finish(cobbleMap,2.5)
+    terrain.finish(grassMap,3.4,{flat:true,stain:[.34,.22,.24,.2],polish:[.012,.2,0]})
+    street.finish(cobbleMap,2.5,{stain:[.24,.16,.16,.2],polish:[.025,.52,0]})
     skin(plaster,'plaster')
-    tiles.finish(tileMap,1.6)
+    tiles.finish(tileMap,1.6,{flat:true,stain:[.3,.16,.12,.3],polish:[.015,.3,0]})
     skin(masonry,'masonry')
     skin(floor,'planks')
     art.finish()
@@ -787,9 +994,14 @@ export const village={
     return (s,t)=>{
       waterMap.offset.y=-t*.25
       threads.offset.y=t*.9
-      fall.material.opacity=.6+Math.sin(t*7)*.08
+      sheet.offset.y=t*.9
+      fall.material.opacity=.85+Math.sin(t*7)*.05
       spray.scale.set(1+Math.sin(t*9)*.06,1+Math.sin(t*5)*.1,1+Math.cos(t*9)*.06)
       wheel.rotation.x=-t*.8
+      // The upper terrace hides the exchange. One light fades out at the terrace wall and serves the mill beyond it.
+      const side=T.MathUtils.clamp((s.player.z-2)/4,-1,1)
+      office.position.set(side<0?38.6:16,side<0?cy+2.6:3,side<0?-23.4:23)
+      office.intensity=12*Math.abs(side)
       bell.rotation.x=s.stage>=4?Math.sin(t*2.6)*.55:Math.sin(t*.4)*.03
       flock.rotation.y=t*.22
       flock.position.y=cy+23+Math.sin(t*.5)*1.2
@@ -822,11 +1034,13 @@ export const village={
         puff.material.opacity=(1-f)*.35
         puff.scale.setScalar(1.2+f*3)
       }
-      heli.visible=arrival!==null && field?.Kite!==undefined
+      heli.visible=under.visible=arrival!==null && field?.Kite!==undefined
       if(heli.visible) {
         const f=Math.min(1,(t-arrival)/14), ease=1-(1-f)**3
-        heli.position.set(70+(41-70)*ease,26*(1-ease)**1.5,170+(62-170)*ease)
+        // The skids are 1.5 m below the origin of the model.
+        heli.position.set(70+(41-70)*ease,1.5+26*(1-ease)**1.5,170+(62-170)*ease)
         heli.rotation.set(-.12*(1-f),.35*(1-ease),.04*Math.sin(t))
+        under.material.opacity=ease**6
         rotor.rotation.y=t*33
         fan.rotation.x=t*49
       }

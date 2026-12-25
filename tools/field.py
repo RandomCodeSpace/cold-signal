@@ -1,66 +1,189 @@
 """Blender scenery and equipment. +Y maps to north in game."""
+from math import cos, sin, tau
 from pathlib import Path
+from random import Random
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-from blender_mesh import X, Y, Z, box, cylinder, emit, export, finish, loft, oval, plate, rod, shade, turn
+from blender_mesh import (X, Y, Z, V, assemble, block, chips, cylinder, emit, export, face, finish, loft,
+                          oval, rod, rounded, split, stencil, tile, turn, weather)
 
 finish("Painted metal", .18, .64, "")
-ink, rubber, iron, steel, silver = "10161c", "272e32", "424b4c", "707c7b", "adb9b3"
-olive, green, canvas, tan = "3e4c45", "68705d", "898669", "bfae8d"
-chalk, orange, red, amber = "e5edef", "e15428", "a43319", "ffc258"
+ink, rubber, iron, steel, silver = "10161c", "272e32", "424b4c", "707c7b", "a4afa9"
+olive, green, canvas, tan = "3e4c45", "5c6451", "898669", "bfae8d"
+chalk, orange, red, amber = "e5edef", "d2512a", "94301c", "ffc258"
+glass, primer, rust, letters = "233c49", "7e8580", "5a3826", "b9bba6"
 sides = (-1, 1)
+rng = Random(71)
+queue = []
 
 
-def prop(name, reach=.17):
-    obj = emit(name)
-    shade([obj], reach)
+def late(make, *args):
+    """Paint, labels and chips go on after the hidden faces are gone."""
+    queue.append((make, args))
+
+
+def decal(p, w, h, color, u=X, v=Z):
+    p, a, b = V(p), u*w/2, v*h/2
+    late(face, [p-a-b, p+a-b, p+a+b, p-a+b], color)
+
+
+def worn(color):
+    return .06 if color in (glass, amber, orange, tan, canvas, ink) else .4
+
+
+def box(p, size, color, bevel=0, axes=(X, Y, Z)):
+    block(p, size, color, bevel, axes, worn(color))
+
+
+def plate(path, lo, hi, color, bevel=0, axes=(Y, Z, X), origin=(0, 0, 0)):
+    rounded(path, lo, hi, color, bevel, axes, origin, worn(color))
+
+
+def pad(p, size, color, inset=6, axes=(X, Y, Z), soft=False):
+    tile(p, size, color, inset, axes, worn(color), True, soft)
+
+
+def paint():
+    for make, args in queue:
+        make(*args)
+    queue.clear()
+
+
+def prop(name, reach=.2, grid=0, keep=(), lift=1.6):
+    if grid:
+        split(grid)
+    return assemble(name, paint, reach, lift, 12, keep)
+
+
+def snowfall(w, d, z, thick):
+    """A drift on a flat lid, with a ragged edge. Its shade stays pale, because the game
+    replaces pale colours with dust or a wet cover in chapters without snow."""
+    steps = (-1, -.95, -.78, -.4, 0, .4, .78, .95, 1)
+    rows = []
+    for v in steps:
+        row = []
+        for u in steps:
+            edge = max(abs(u), abs(v))
+            pull = 1 - (rng.uniform(.0, .075) if edge == 1 else 0)
+            high = 0 if edge == 1 else thick*(.62 if edge > .9 else 1)*rng.uniform(.74, 1)
+            row.append(V((u*w/2*pull, v*d/2*pull, z + high)))
+        rows.append(row)
+    n = len(steps)
+    normals = [[V() for _ in range(n)] for _ in range(n)]
+    cells = [(i, j) for j in range(n-1) for i in range(n-1)]
+    for i, j in cells:
+        quad = [(j, i), (j, i+1), (j+1, i+1), (j+1, i)]
+        flat = (rows[j][i+1] - rows[j][i]).cross(rows[j+1][i] - rows[j][i])
+        for a, b in quad:
+            normals[a][b] += flat
+    for i, j in cells:
+        quad = [(j, i), (j, i+1), (j+1, i+1), (j+1, i)]
+        face([rows[a][b] for a, b in quad], chalk, [normals[a][b].normalized() for a, b in quad],
+             ["d2dfe8" if 0 in q or n-1 in q else chalk for q in quad])
 
 
 # Cargo cases, sized to stack at the existing collision bounds.
-box((0,0,0),(1440,1440,1120),green,46)
-for z in (-525,481):
-    box((0,0,z),(1490,1490,133),rubber,23)
-for x in (-524,524):
-    box((x,0,0),(102,1490,1178),iron,12)
-    box((0,x,0),(1490,102,1178),iron,12)
+box((0,0,-20),(1436,1436,1090),green,30)
+box((0,0,-532),(1478,1478,84),rubber,18)
+for x in (-420,420):
+    box((x,0,-576),(190,1450,32),ink,6)
+box((0,0,462),(1452,1452,18),ink)
+box((0,0,508),(1490,1490,86),olive,20)
+box((0,0,560),(1430,1430,40),green,14)
+for x in sides:
+    for y in sides:
+        # Angle posts between cast corners.
+        box((x*700,y*700,-20),(92,92,960),iron,14)
+        for z in (-518,498):
+            box((x*694,y*694,z),(142,142,124),iron,20)
+            for u in (X*x,Y*y):
+                decal(V((x*694,y*694,z)) + u*72, 58, 40, ink, Z.cross(u))
 for side in sides:
-    for x in (-524,524):
-        box((x,side*741,240),(162,34,287),rubber,12)
-        box((x,side*760,254),(112,25,183),steel,8)
-        box((x,side*776,218),(77,11,38),ink)
-        box((side*747,x,249),(38,149,237),steel,8)
-    box((0,side*727,122),(486,31,226),olive,12)
-    box((0,side*748,126),(360,37,99),ink,14)
-    box((0,side*777,155),(301,35,37),steel)
-    box((side*729,0,129),(34,441,162),olive,7)
-    box((side*747,0,147),(22,328,53),rubber)
-    for x in (-284,-146,0,146,284):
-        box((x,side*718,-264),(54,33,350),olive,9)
-        box((side*718,x,-264),(33,54,350),olive)
-    for x in (-320,320):
-        box((x,side*728,345),(155,20,67),orange)
-        box((side*729,x,345),(19,166,63),tan)
-box((0,0,576),(1485,1485,93),chalk,30)
-prop("Crate")
+    front, right = Y*side, -X*side
+    for x in (-390,-130,130,390):
+        pad((x,side*722,-250),(104,400,24),green,12,(right,Z,front),True)
+        pad((side*722,x,-250),(104,400,24),green,12,(front,Z,X*side),True)
+    # Over-centre latches hold the lid on two sides.
+    for x in (-400,400):
+        pad((x,side*733,360),(112,150,30),rubber,8,(right,Z,front))
+        pad((x,side*752,382),(66,128,16),steel,5,(right,Z,front))
+        pad((x,side*750,498),(84,54,24),steel,6,(right,Z,front))
+        for q in sides:
+            box((x+q*24,side*757,470),(11,9,72),silver)
+        decal((x,side*760.8,346),30,12,ink,right)
+    late(stencil,"KT 207",(0,side*719.2,250),168,letters,right)
+    if side < 0:
+        late(stencil,"MAX 240 KG",(0,side*719.2,110),66,letters,right)
+    decal((-560*side,side*719.2,250),110,150,orange,right)
+    decal((-560*side,side*722,276),76,14,ink,right)
+    decal((-560*side,side*722,236),76,40,ink,right)
+    # Drop handles in a pressed recess on the other two sides.
+    pad((side*724,0,190),(470,206,18),olive,8,(front,Z,X*side))
+    decal((side*734,0,186),400,140,ink,front)
+    for y in (-165,165):
+        box((side*741,y,212),(26,42,64),steel,6)
+    rod((side*749,-165,196),(side*749,165,196),15,rubber,8)
+    decal((side*719.2,-490*side,200),150,110,tan,front)
+    for i in range(3):
+        decal((side*722,-490*side,232-i*32),110-i*24,10,ink,front)
+    for q in sides:
+        # Bare primer and rust along the edges that take the knocks.
+        late(chips,rng,(q*640,side*718,440),(q*640,side*718,-460),X*-q,front,primer,5,10,30)
+        late(chips,rng,(side*718,q*640,440),(side*718,q*640,-460),Y*-q,X*side,rust,4,10,30)
+    late(chips,rng,(-690,side*745,478),(690,side*745,478),Z,front,primer,8,9,26)
+    late(chips,rng,(side*745,-690,478),(side*745,690,478),Z,X*side,primer,8,9,26)
+    late(chips,rng,(-640,side*718,-470),(640,side*718,-470),Z,front,rust,6,12,40)
+snowfall(1474,1474,566,54)
+weather(prop("Crate",.24,420,(chalk,"d2dfe8"),3.4),-592,-60,"4f4a42",.75)
+
 
 def medkit(x):
-    box((x,0,221),(570,401,449),red,49)
+    # A moulded case. The lid closes on a rubber seal.
+    box((x,0,186),(548,380,360),red,36)
+    box((x,0,352),(566,398,22),red,7)
+    box((x,0,367),(552,384,12),ink)
+    box((x,0,382),(566,398,22),red,7)
+    box((x,0,414),(548,380,76),red,28)
     for side in sides:
-        box((x+191*side,0,233),(41,416,469),iron,8)
-        box((x+191*side,-210,318),(60,26,57),silver,6)
-        box((x,207*side,221),(273,19,80),chalk)
-        box((x,207*side,221),(80,19,273),chalk)
-    box((x,0,464),(217,73,74),rubber,9)
+        out = Y*side
+        right = X*-side
+        for q in sides:
+            box((x+q*254,side*170,30),(62,62,66),rubber,14)
+            box((x+q*262,side*178,367),(50,50,66),rubber,12)
+        # White cross, painted across the front.
+        arm, half = 118, 38
+        cross = [(-half,-arm),(half,-arm),(half,-half),(arm,-half),(arm,half),(half,half),(half,arm),(-half,arm),
+                 (-half,half),(-arm,half),(-arm,-half),(-half,-half)]
+        late(face,[V((x,side*191.2,190)) + right*a + Z*b for a,b in cross],"dcdcd4")
+        late(chips,rng,(x-230,side*199.5,352),(x+230,side*199.5,352),Z,out,primer,5,6,8)
+        late(chips,rng,(x-225,side*191.2,24),(x+225,side*191.2,24),Z,out,primer,6,8,24)
+    for q in sides:
+        # Latches at the front, hinges at the rear.
+        box((x+q*178,-204,364),(86,14,104),iron,5)
+        box((x+q*178,-213,370),(56,10,80),silver,4)
+        box((x+q*178,-216,335),(61,14,13),steel,3)
+        decal((x+q*178,-218.6,384),26,10,ink)
+        cylinder((x+q*160-56,207,367),X,112,11,steel,8)
+        box((x+q*160,202,340),(104,8,48),iron)
+        # Handle brackets.
+        box((x+q*98,0,462),(40,54,34),rubber,8)
+        rod((x+q*98,0,470),(x+q*72,0,488),11,rubber,6)
+    rod((x-80,0,488),(x+80,0,488),12,rubber,8)
+    late(stencil,"FIRST AID",(x,-191.2,42),36,"dcdcd4")
 
 
 def grenade(x):
-    turn((x,0,10),Z,[(0,66),(36,93),(138,105),(209,88),(239,51,iron),(284,48)],olive,12)
-    for z in (66,113,159):
-        cylinder((x,0,z),Z,7,104,rubber)
-    box((x,0,301),(142,68,38),steel)
-    rod((x+62,0,301),(x+99,0,84),13,iron)
-    cylinder((x,0,238),Z,19,64,amber)
+    # Cast body with a weld seam, then the fuse, the lever and the ring.
+    turn((x,0,10),Z,[(0,52),(10,72),(42,95),(88,104),(116,105,iron),(124,105),(150,102),(190,86),(218,62),(232,46)],olive,14)
+    turn((x,0,226),Z,[(0,58,amber),(9,53),(11,40,iron),(48,40,steel),(66,34),(74,22)],iron,12)
+    box((x+4,0,292),(74,34,20),steel,5)
+    lever = [(-20,300),(52,308),(86,286),(106,226),(112,150),(110,84),(104,84),(105,150),(98,222),(78,276),(50,296),(-20,290)]
+    plate([(x+a,b) for a,b in lever],-15,15,iron,2,(X,Z,Y))
+    ring = [V((x-46,0,296)) + (Y*cos(i*tau/10) + X*sin(i*tau/10)*.5 - Z*.7*sin(i*tau/10))*27 for i in range(11)]
+    for a,b in zip(ring,ring[1:]):
+        rod(a,b,3.4,silver,4)
+    late(stencil,"HE 2",(x,-104.4,104),30,amber)
 
 
 # Equipment on the supply room shelf.
@@ -78,56 +201,125 @@ box((-57,0,393),(97,69,56),steel)
 for x in (870,1112):
     grenade(x)
 box((0,-510,-200),(2420,30,70),"56dfbf")
-prop("Supplies")
+prop("Supplies",.16,240)
 
 medkit(0)
-prop("medkit")
+weather(prop("medkit",.16,130),0,150,"5b5346",.55)
 grenade(0)
-prop("grenade")
-box((0,0,118),(480,270,230),olive,12)
-box((0,0,241),(495,278,48),green,9)
+prop("grenade",.08)
+# Pressed steel can. The lid turns on one end and latches on the other.
+box((0,0,104),(456,246,200),olive,15)
+box((0,0,203),(470,260,14),olive,4)
+box((0,0,213),(462,252,8),ink)
+box((0,0,233),(488,274,36),olive,11)
 for side in sides:
-    box((side*219,0,144),(30,284,248),iron,4)
-    box((0,side*137,125),(240,6,42),amber)
+    out, right = Y*side, X*-side
+    pad((0,side*124,92),(372,128,12),olive,6,(right,Z,out),True)
+    late(stencil,"9 MM  BALL",(0,side*130.8,112),42,amber,right)
+    if side < 0:
+        late(stencil,"60 RDS",(0,side*130.8,64),30,amber,right)
+    late(chips,rng,(-215,side*137.8,220),(215,side*137.8,220),Z,out,primer,8,6,14)
+    late(chips,rng,(-205,side*123.8,14),(205,side*123.8,14),Z,out,rust,7,7,14)
+    for q in sides:
+        late(chips,rng,(q*210,side*123.8,20),(q*210,side*123.8,185),X*-q,out,primer,4,6,10)
+    # Wire carrying handles at the ends.
+    for y in sides:
+        box((side*233,y*62,150),(16,26,26),steel,4)
+    rod((side*240,-62,150),(side*243,-52,96),5,steel,6)
+    rod((side*240,62,150),(side*243,52,96),5,steel,6)
+    rod((side*243,-52,96),(side*243,52,96),6,rubber,6)
+box((-240,0,206),(12,84,92),steel,4)
+box((-245,0,196),(6,52,60),iron,2)
+cylinder((236,-58,214),Y,116,9,steel,8)
+box((0,-52,266),(318,12,18),iron,3)
 for x in range(-140,141,40):
-    cylinder((x,-64,275),Y,128,16,amber)
-    cylinder((x,67,275),Y,13,11,orange)
-prop("ammo")
+    turn((x,-66,268),Y,[(0,12),(3,16),(8,13),(11,16),(90,15),(102,9)],"a5842f",8)
+    turn((x,36,268),Y,[(0,8),(16,7.4),(30,4.6),(37,1.4)],"9a5530",8)
+weather(prop("ammo",.12,130),0,120,"5b5346",.7)
 
 # Weapons lie on their sides. The first-person models include the player's hands.
+flatwise = (X, Y, Z)
+
+
+def bolt(x, y, r=7):
+    turn((x,y,74), Z, [(0,r),(3,r),(4,r*.5)], silver, 6)
+
+
 for name in ("K9","M12","SR4"):
     length = {"K9":405,"M12":515,"SR4":565}[name]
     stock = olive if name=="SR4" else rubber
-    plate([(-length,-68),(-length,53),(-156,43),(-156,-8)],6,76,stock,7,(X,Y,Z))
-    box((-length,0,41),(23,136,86),ink,4)
-    box((-61,9,41),(310,98,83),iron,9)
-    box((-62,61,41),(321,12,65),ink)
-    plate([(-158,-20),(-113,-32),(-148,-146),(-201,-142)],12,70,rubber,5,(X,Y,Z))
-    cylinder((72,28,41),X,length-72,18,ink)
-    box((184,8,41),(213,72,74),stock,7)
+    # Stock with a rubber pad and a cheek rest.
+    plate([(-length,-72),(-length,52),(-length+60,56),(-196,40),(-196,-6),(-length+110,-34)],10,72,stock,9,flatwise)
+    plate([(-length-14,-76),(-length-14,54),(-length+8,56),(-length+8,-76)],6,76,ink,7,flatwise)
+    plate([(-length+70,50),(-length+76,66),(-236,58),(-226,40)],20,62,rubber,5,flatwise)
+    # Receiver, grip, trigger and guard.
+    plate([(-222,-28),(-222,38),(-196,52),(94,52),(100,-20),(88,-38),(-150,-38)],6,76,iron,8,flatwise)
+    plate([(-196,-34),(-126,-34),(-150,-104),(-158,-146),(-214,-140),(-208,-92)],14,68,rubber,8,flatwise)
+    for i in range(5):
+        decal((-181-i*2,-66-i*14,68.8),44,4,ink,X,Y)
+    loop = [(-128,-36,41),(-118,-76,41),(-66,-82,41),(-46,-38,41)]
+    for a,b in zip(loop,loop[1:]):
+        rod(a,b,6,iron,6)
+    rod((-96,-34,41),(-86,-64,41),5,steel,5)
+    pad((-24,24,77),(104,30,6),steel,2)
+    decal((-22,22,80.6),76,18,ink,X,Y)
+    turn((-128,2,74),Z,[(0,15),(6,15),(8,11)],steel,10)
+    box((-118,2,83),(30,8,6),silver,2)
+    for x,y in ((-196,8),(-60,-24),(78,30),(74,-22)):
+        bolt(x,y)
+    late(stencil,{"K9":"K9 - 0417","M12":"M12 - 2260","SR4":"SR4 - 1138"}[name],(24,-2,77.2),15,letters,X,Y)
+    for y in (46,-32):
+        late(chips,rng,(-200,y,76),(84,y,76),Y*(-1 if y>0 else 1),Z,primer,6,5,6)
+    # Rail with open teeth.
+    box((-62,58,41),(292,14,44),rubber,3)
+    for i in range(9):
+        box((-196+i*34,68,41),(18,9,44),rubber,2)
+    cylinder((72,28,41),X,length-(80 if name=="K9" else 72),16,ink,10)
     if name=="M12":
-        cylinder((84,-12,41),X,344,15,steel)
-        for x in range(102,282,20):
-            box((x,-8,41),(11,74,84),ink)
-        for x in range(-93,55,36):
-            cylinder((x,-26,87),Y,69,15,red)
-            cylinder((x,35,87),Y,10,16,amber)
+        # Pump, tube magazine and a side saddle with spare shells.
+        cylinder((84,-12,41),X,372,17,steel,10)
+        turn((440,-12,41),X,[(0,20),(18,20),(22,14)],iron,10)
+        plate([(110,-36),(110,30),(126,38),(268,38),(286,26),(286,-32)],0,82,rubber,10,flatwise)
+        for x in range(128,276,20):
+            box((x,0,41),(9,80,88),ink,3)
+        box((430,8,41),(20,62,40),iron,4)
+        box((496,50,41),(14,14,8),amber,2)
+        box((-18,4,80),(152,74,8),rubber,3)
+        for x in range(-82,54,33):
+            turn((x,-30,96),Y,[(0,13),(3,16),(16,16),(16,15,red),(66,15),(69,8)],amber,9)
     else:
-        box((32,-83,41),(84,154,53),ink,6)
-        box((32,-135,41),(86,19,56),orange)
-        box((-98,84,41),(74,61,47),steel,5)
+        # Curved magazine with a bright base.
+        plate([(-6,-34),(74,-34),(82,-104),(100,-160),(26,-164),(4,-100)],16,66,ink,7,flatwise)
+        for i in range(3):
+            decal((40+i*4,-66-i*26,66.8),56,5,iron,X,Y)
+        plate([(24,-146),(100,-142),(101,-150),(25,-154)],14,68,orange,0,flatwise)
+        plate([(20,-154),(105,-150),(108,-162),(22,-170)],12,70,rubber,4,flatwise)
         if name=="SR4":
-            cylinder((-210,121,41),X,289,31,rubber)
-            cylinder((44,121,41),X,93,49,ink)
-            cylinder((411,28,41),X,158,34,iron)
+            plate([(96,-24),(96,44),(330,40),(330,-20)],4,78,stock,11,flatwise)
+            for x in range(130,320,40):
+                decal((x,10,78.8),24,12,ink,X,Y)
+            # Scope with caps, turrets and rings.
+            turn((-236,121,41),X,[(0,24,ink),(0,31),(58,31),(72,20),(196,20),(232,38),(330,42),(330,34,ink),(318,28,glass),(318,2)],rubber,14)
+            for x in (-140,-44):
+                box((x,92,41),(19,50,40),steel,5)
+                turn((x-12,121,41),X,[(0,25),(24,25)],steel,12)
+            turn((-92,121,41),Y,[(0,16),(36,16),(39,12)],iron,10)
+            turn((-92,121,41),Z,[(0,16),(34,16),(37,12)],iron,10)
+            # Suppressor with machined grooves.
+            turn((411,28,41),X,[(0,22),(4,33),(34,33),(36,30),(42,30),(44,33),(120,33),(122,30),(128,30),(130,33),(154,33),(158,26),(158,12,ink)],iron,12)
         else:
-            box((-99,109,41),(90,23,56),ink)
-            for x in range(107,274,22):
-                box((x,4,41),(9,86,78),iron)
-    prop(name)
+            plate([(96,-28),(96,46),(262,42),(278,28),(278,-22)],6,76,stock,10,flatwise)
+            for x in range(120,270,28):
+                decal((x,18,76.8),14,20,ink,X,Y)
+                decal((x,-8,76.8),14,12,ink,X,Y)
+            # Folding front grip, sights and flash hider.
+            plate([(196,-20),(236,-20),(230,-96),(200,-96)],20,62,rubber,8,flatwise)
+            box((-150,82,41),(22,26,40),iron,4)
+            box((258,58,41),(14,36,12),iron,3)
+            turn((length-46,28,41),X,[(0,23),(20,23),(20,19),(26,19),(26,23),(46,23),(46,10,ink)],iron,10)
+    prop(name,.12,170)
 
 # The tail, glass and engine fairings follow the shape of the fuselage.
-glass = "233c49"
 loft([((0,-7220,893),89,133),((0,-6800,859),161,202),((0,-3510,427),391,370),
       ((0,-2360,222),591,540),((0,-1780,93),933,857),((0,-950,0),1157,1108),
       ((0,1385,0),1163,1167),((0,2359,-63),998,1015),((0,3070,-284),734,673),
@@ -166,7 +358,7 @@ for s in sides:
     box((s*269,-4463,631),(97,436,273),chalk,9)
     box((s*217,-4935,675),(122,321,312),orange,6)
 oval((0,2408,-1052),(312,322,271),ink)
-prop("Kite",.54)
+prop("Kite",.54,700)
 for s in sides:
     for u,v in ((X,Y),(Y,X)):
         rod((0,0,0),u*s*843,77,steel)
@@ -176,7 +368,7 @@ cylinder((0,0,-84),Z,195,319,iron,16)
 emit("Rotor")
 for s in sides:
     box((0,0,s*578),(57,135,1042),rubber)
-    box((0,s*578,0),(57,1042,135),rubber)
+    box((0,s*578,0),(52,1042,135),rubber)
 cylinder((0,0,0),X,135,131,steel)
 emit("Fan")
 
@@ -201,7 +393,7 @@ for side in sides:
         box((0,y*.92,z+17),(5052,18,16),steel)
     for x in (-2440,-1245,0,1245,2440):
         box((x,y,2316),(132,355,2748),iron,16)
-        box((x,y*.88,2324),(78,33,2593),steel,7)
+        box((x,y*.88,2324),(88,33,2593),steel,7)
         for z in (1310,2045,2808,3240):
             cylinder((x,y*.87,z),-side*Y,22,26,rubber,8)
         rod((x,side*1340,3121),(x,side*979,3532),49,steel)
@@ -239,5 +431,5 @@ for side in sides:
 for i in range(6):
     box((5243,0,1062+i*136),(82,2254,91),rubber)
 box((5294,0,693),(182,3136,218),steel,19)
-prop("Hauler",.54)
+prop("Hauler",.6,700)
 export("field")

@@ -24,11 +24,11 @@ def finish_tree(name):
     uvs.clear()
 
 
-def log(start, end, profile, sides):
+def log(start, end, profile, sides, rng=rng):
     axis = end-start
     u, v = basis(axis.normalized())
     dirs = [u*cos(i*tau/sides)+v*sin(i*tau/sides) for i in range(sides)]
-    rings = [[start+axis*t+d*r*rand(.94, 1.06) for d in dirs] for t, r in profile]
+    rings = [[start+axis*t+d*r*rng.uniform(.94, 1.06) for d in dirs] for t, r in profile]
     for k, (a, b) in enumerate(zip(rings, rings[1:])):
         lo, hi = [profile[j][0]*axis.length/1700 for j in (k, k+1)]
         for i in range(sides):
@@ -38,17 +38,36 @@ def log(start, end, profile, sides):
     return rings[-1]
 
 
-# The lower bole follows the solid trunk. Spare broken twigs leave sight lines open.
-log(-450*Z, 13000*Z, [(0, 306), (.22, 229), (.56, 145), (1, 18)], 10)
-for j in range(6):
-    angle = j*2.4
-    root = Z*rand(630, 3170)
-    tip = root+(X*cos(angle)+Y*sin(angle))*rand(340, 790)+Z*rand(-210, 320)
-    log(root, tip, [(0, 45), (1, 6)], 3)
-    if j % 2:
-        log(root.lerp(tip, .66), tip+Z*145+Y*90, [(0, 16), (1, 3)], 3)
+# The lower bole follows the solid trunk. Its roots spread below the knee.
+bole = Random(5)
+flare = [(0, 338, .17), (.036, 306, .13), (.062, 256, .05), (.22, 229, 0), (.56, 145, 0), (1, 18, 0)]
+spokes = [i*tau/11 for i in range(11)]
+rings = []
+for t, r, lobes in flare:
+    # Three buttress roots fade into the round trunk.
+    spread = [r*(1 + lobes*cos(3*a + .9 + .5*sin(2*a)))*bole.uniform(.95, 1.05) for a in spokes]
+    lean = X*60*sin(t*5) + Y*45*sin(t*4)
+    rings.append(([Z*(13450*t - 450) + lean + (X*cos(a) + Y*sin(a))*q for a, q in zip(spokes, spread)], t*13450/1700))
+outward = [(X*cos(a) + Y*sin(a)).normalized() for a in spokes]
+for (a, lo), (b, hi) in zip(rings, rings[1:]):
+    for i in range(11):
+        s, t = i/11, (i+1)/11
+        panel([a[i-1], a[i], b[i], b[i-1]], [(s, lo), (t, lo), (t, hi), (s, hi)],
+              [outward[i-1], outward[i], outward[i], outward[i-1]])
+# Thin dead twigs droop from the bole. They leave sight lines open.
+for j in range(7):
+    angle = j*2.4 + .5
+    out = X*cos(angle) + Y*sin(angle)
+    root = Z*bole.uniform(800, 3300) + out*170
+    knee = root + out*bole.uniform(150, 260) + Z*bole.uniform(-40, 60)
+    tip = knee + (out + Z.cross(out)*bole.uniform(-.6, .6)).normalized()*bole.uniform(120, 330) - Z*bole.uniform(20, 150)
+    log(root, knee, [(0, 26), (1, 15)], 4, bole)
+    log(knee, tip, [(0, 15), (1, 3)], 3, bole)
 finish_tree("Trunk")
 
+# Start at the same point of the sequence as before, so the crowns keep their layout.
+for _ in range(112):
+    rng.random()
 for variant in range(2):
     # Alternating heavy and light sprays span opposing angles around the leader.
     for j in range(68):

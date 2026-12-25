@@ -42,7 +42,7 @@ The map marks patrols in red, scouts in yellow and armoured guards in purple. Sc
 
 In chapter 1, reload every weapon manually. From chapter 2, the V9 and K9 reload when the magazine is empty. Always reload the SR4 and M12 manually.
 
-Green diamonds mark equipment on the ground and on fallen guards. Move within 2.4 metres and tap **Collect** or press **E**. A new weapon replaces the one in your hands. You keep your other weapons. If you already have the weapon, you get a spare magazine. An ammo box gives you ammunition for the weapon in your hands.
+Green diamonds mark equipment on the ground and on fallen guards. Near an item, its name replaces the diamond. Move within 2.4 metres and tap **Collect** or press **E**. A new weapon replaces the one in your hands. You keep your other weapons. If you already have the weapon, you get a spare magazine. An ammo box gives you ammunition for the weapon in your hands.
 
 | Guard | Weapon and ammunition | Other equipment |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ firebase emulators:exec --project demo-cold-signal --only firestore "node --test
 
 ## Rebuild the models
 
-The game loads the exported models in `assets`. Run these Blender commands at the repository root. The vehicle and building exports were made with Blender 5.3.1. The other exports used Blender 4.5.
+The game loads the exported models in `assets`. Run these Blender commands at the repository root. The exports use Blender 4.5.
 
 ```sh
 for model in patrol field nature grove props loadout rifle clockmaker vehicles; do
@@ -89,4 +89,4 @@ for model in patrol field nature grove props loadout rifle clockmaker vehicles; 
 done
 ```
 
-`tools/patrol.py` writes `assets/guard.glb`. `tools/vehicles.py` writes the hauler, watchtower, hangar and interceptor models. The files in `tools/sculta` are no longer the source for these models.
+`tools/patrol.py` writes `assets/guard.glb`. `tools/weapon_mesh.py` holds the shared tools for the weapons and gloves. `tools/vehicles.py` writes the hauler, watchtower, hangar and interceptor models. The files in `tools/sculta` are no longer the source for these models.

@@ -1,17 +1,14 @@
 import { target, level, blocks, cabins, objectives, roleIndex } from './mission.js'
 
 // Maps are north-up. Canvas units below are metres in the mission's XZ plane.
-export function drawMap(canvas,s,full=false) {
-  const c=canvas.getContext('2d'),p=s.player
+// The land, buildings and doors change only when a door opens or a room is empty.
+function drawLand(c,s,scale,dx,dz) {
   const west=level.west??-31
   const w=level.east-west,h=level.south+38
-  const scale=full?Math.min(canvas.height/(h+14),canvas.width/(w+14)):canvas.height/52
-  const unit=full?canvas.height/scale/(w>h?77:104):1
-  const x=full?(level.east+west)/2:p.x,z=full?(level.south-38)/2:p.z
   c.setTransform(1,0,0,1,0,0)
   c.fillStyle='#0f202a'
-  c.fillRect(0,0,canvas.width,canvas.height)
-  c.setTransform(scale,0,0,scale,canvas.width/2-x*scale,canvas.height/2-z*scale)
+  c.fillRect(0,0,c.canvas.width,c.canvas.height)
+  c.setTransform(scale,0,0,scale,dx,dz)
   c.fillStyle='#1c3340'
   c.fillRect(west,-38,w,h)
   c.fillStyle='#829fac22'
@@ -52,6 +49,37 @@ export function drawMap(canvas,s,full=false) {
     c.fillRect(room.x-1.7,room.z-.47,3.4,.94)
     c.fillRect(room.x-.47,room.z-1.7,.94,3.4)
   }
+}
+
+// The small map shows 52 m and draws eight times each second, so it copies the land from one picture.
+let picture,pictured
+function copyLand(c,s,scale,x,z) {
+  const {width,height}=c.canvas,view=52
+  // Whole pixels keep the copy as sharp as a new drawing.
+  const left=Math.floor(((level.west??-31)-view/2)*scale)-1,top=Math.floor((-38-view/2)*scale)-1
+  const key=[level.id,width,height,s.open,'',s.looted].join()
+  if(key!==pictured) {
+    pictured=key
+    picture??=document.createElement('canvas')
+    picture.width=Math.ceil((level.east+view/2)*scale)+2-left
+    picture.height=Math.ceil((level.south+view/2)*scale)+2-top
+    drawLand(picture.getContext('2d'),s,scale,-left,-top)
+  }
+  c.setTransform(1,0,0,1,0,0)
+  c.drawImage(picture,Math.round(width/2-x*scale)+left,Math.round(height/2-z*scale)+top)
+}
+
+export function drawMap(canvas,s,full=false) {
+  const c=canvas.getContext('2d'),p=s.player
+  const west=level.west??-31
+  const w=level.east-west,h=level.south+38
+  const scale=full?Math.min(canvas.height/(h+14),canvas.width/(w+14)):canvas.height/52
+  const unit=full?canvas.height/scale/(w>h?77:104):1
+  const x=full?(level.east+west)/2:Math.round(p.x*scale)/scale,z=full?(level.south-38)/2:Math.round(p.z*scale)/scale
+  const dx=canvas.width/2-x*scale,dz=canvas.height/2-z*scale
+  if(full) drawLand(c,s,scale,dx,dz)
+  else copyLand(c,s,scale,x,z)
+  c.setTransform(scale,0,0,scale,dx,dz)
   if(s.stage<2) for(const a of s.cameras) if(!a.broken) {
     c.fillStyle='#ffab4338'
     c.beginPath()
@@ -115,7 +143,7 @@ export function drawMap(canvas,s,full=false) {
     objectives.forEach(pin)
     if(level.relay) pin(level.relay,1)
   } else pin(target(s),s.stage)
-  c.translate(p.x,p.z)
+  c.translate(full?p.x:x,full?p.z:z)
   c.rotate(p.yaw)
   c.scale(unit,unit)
   c.fillStyle='#94dbff29'

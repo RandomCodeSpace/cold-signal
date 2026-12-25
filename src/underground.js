@@ -52,9 +52,14 @@ function runs(visit) {
         const base=other===-1?floor:other>=0 && rooms[other][5]<ceil?rooms[other][5]:null
         if(base===from) continue
         if(from!==null) {
-          const mid=(first+k-1)/2,long=k-first
-          if(dx) visit(style,dx<0?x0-.65:x1+.65,z0+mid,.3,long,from,ceil,dx,0,from===floor)
-          else visit(style,x0+mid,dz<0?z0-.65:z1+.65,long,.3,from,ceil,0,dz,from===floor)
+          // At a doorway each solid face stops just behind the face around the corner. The strip above reaches it.
+          const solid=from===floor,trim=j=>{
+            const passage=room((dx?(dx<0?x0:x1):x0+j)+dx,(dz?(dz<0?z0:z1):z0+j)+dz)>=0
+            return solid?passage?.02:0:passage?0:-.02
+          }
+          const start=first-.5+trim(first-1),end=k-.5-trim(k),mid=(start+end)/2,long=end-start,low=solid?from:from+.01
+          if(dx) visit(style,dx<0?x0-.65:x1+.65,z0+mid,.3,long,low,ceil,dx,0,solid)
+          else visit(style,x0+mid,dz<0?z0-.65:z1+.65,long,.3,low,ceil,0,dz,solid)
         }
         from=base
         first=k
@@ -64,7 +69,7 @@ function runs(visit) {
 }
 const steps=[-5,-3,-1,1,3,5].map(x=>['step',x+.5,56,2,1,ramp(x)+1.1])
 
-function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,rng,lights,sky,sun,ambient}) {
+function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,texture,rng,lights,sky,sun,ambient}) {
   const {box,beam}=b
   const steel=0x39424a,black=0x121518,dark=0x2b3336,hazard=0xd9a520,rust=0x7d4630,teal=0x2f7f86
   const turn=(y,x=0,z=0)=>new T.Quaternion().setFromEuler(new T.Euler(x,y,z,'YXZ'))
@@ -80,9 +85,9 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     sun.color.set(0xc6d8f2)
   }
   if(ambient) {
-    ambient.intensity=.95
+    ambient.intensity=1.5
     ambient.color?.set(0x9db0c4)
-    ambient.groundColor?.set(0x564b42)
+    ambient.groundColor?.set(0x8a8f94)
   }
   for(const [color,power,reach,x,y,z] of [[0xbfe4ff,14,15,-28.6,5.4,55.5],[0x38e0c8,46,28,17.5,2.4,51.5],
     [0xffd9a0,46,22,13,4,6],[0xffb060,110,38,36,6.5,-24]]) {
@@ -90,24 +95,8 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     light.position.set(x,y,z)
     scene.add(light)
   }
-  const basalt=texture(256,ctx=>{
-    ctx.fillStyle='#bcb4ab'
-    ctx.fillRect(0,0,256,256)
-    for(let i=0;i<5200;i++) {
-      const r=1+rng()*5
-      ctx.fillStyle=i%3?'#00000024':'#ffffff1d'
-      ctx.fillRect(rng()*256,rng()*256,r,r*.6)
-    }
-    ctx.strokeStyle='#8a3a2255'
-    for(let i=0;i<9;i++) {
-      ctx.lineWidth=1+rng()*3
-      ctx.beginPath()
-      ctx.moveTo(rng()*256,0)
-      ctx.bezierCurveTo(rng()*256,90,rng()*256,170,rng()*256,256)
-      ctx.stroke()
-    }
-  })
-  basalt.wrapS=basalt.wrapT=T.RepeatWrapping
+  // An earlier texture used these random values. Skip them, so that all objects keep their places.
+  for(let i=0;i<31478;i++) rng()
   const stone=batch(scene),pane=batch(scene),gear=batch(scene)
   const {skin:finishWith,paint,atlas,decals}=surfaces(texture,6061)
   const boxes={colours:['#c9b88a','#8a6a2e','#3f6a5a','#7d4630','#54606a','#d8d2c0'],back:'#15181a',lean:false,min:.03,max:.05}
@@ -166,15 +155,34 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     ['cradle',128,96,paint.plate({text:'MASTER',small:'REEL 0412',base:[143,47,26]})],
     ['tapes',256,64,paint.spines(boxes)],
     ['tapes2',256,64,paint.spines(boxes)],
-    ['shadow',64,64,paint.soft({alpha:.55})]
+    ['shadow',64,64,paint.soft({alpha:.55})],
+    ['keys',128,64,(ctx,w,h)=>{
+      ctx.fillStyle='#20262a'
+      ctx.fillRect(0,0,w,h)
+      ctx.fillStyle='#d8d2c0'
+      for(let row=0;row<4;row++) for(let i=0;i<(row===3?1:10);i++) {
+        ctx.beginPath()
+        ctx.roundRect(row===3?30:7+i*11.6+row*2.5,5+row*15,row===3?68:8.6,10,3)
+        ctx.fill()
+      }
+    }]
   ])
   const art=decals(scene,sheet)
-  const skin={lab:cement,tunnel:cement,hall:cement,duct:metal,cave:stone}
+  const skin={lab:cement,tunnel:cement,hall:cement,duct:gear,cave:stone}
   const tone={lab:[0xd4dadd,0x8d979c,0xc3c9cc],tunnel:[0x7d8387,0x5b6063,0x6f7477],hall:[0x8c9193,0x666b6d,0x777c7e],
-    duct:[0x8f9aa0,0x6f7a82,0x89949a],cave:[0x5d534b,0x4b433d,0x514942]}
+    duct:[0x59646b,0x414b52,0x525d64],cave:[0x5d534b,0x4b433d,0x514942]}
   rooms.forEach(([x0,z0,x1,z1,style,ceil,floor=0],i)=>{
     const x=(x0+x1)/2,z=(z0+z1)/2,w=x1-x0+1,d=z1-z0+1
-    skin[style].box(tone[style][2],x,ceil+.2,z,w,.4,d)
+    // A low ceiling stops just inside the taller room beside it.
+    const inset=(dx,dz)=>{
+      for(let k=dx?z1-z0:x1-x0;k>=0;k--) {
+        const other=room(dx?(dx<0?x0:x1)+dx:x0+k,dz?(dz<0?z0:z1)+dz:z0+k)
+        if(other<0 || rooms[other][5]<=ceil) return 0
+      }
+      return .02
+    }
+    const west=inset(-1,0),right=inset(1,0),north=inset(0,-1),back=inset(0,1)
+    skin[style].box(tone[style][2],x+(west-right)/2,ceil+.2,z+(north-back)/2,w-west-right,.4,d-north-back)
     // The ramp, the dock and its tunnel mouths get their own floors below.
     if(i!==2 && style!=='hall' && i<24) skin[style].box(tone[style][1],x,floor-.2,z,w,.4,d)
   })
@@ -184,8 +192,11 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     if(style!=='cave') return
     // Boulders break up the flat cave faces. They stay within the wall thickness of the player.
     for(let u=1.1-Math.max(w,d)/2;u<Math.max(w,d)/2;u+=2.3) for(let y=1.2;y<ceil-from+.5;y+=3.1) {
-      const lump=1.5+rng()*.6
-      stone.stone(rng()<.5?0x62574e:0x54493f,x+dx*.5+(dx?0:u),from+y+rng(),z+dz*.5+(dz?0:u),dx?1:lump,1.7+rng()*.5,dz?1:lump,dx?turn(0,rng()):turn(0,0,rng()))
+      const lump=1.5+rng()*.6,shade=rng()<.5?0x62574e:0x54493f,rise=from+y+rng(),tall=1.7+rng()*.5,lean=rng()
+      const a=x+dx*.5+(dx?0:u),c=z+dz*.5+(dz?0:u)
+      // Keep the wall clear behind the intercom panel, the wing sign and the balcony lamp.
+      if([[6,2.3,25.7,3],[19,5.3,29.5,2.9],[-8.5,6.6,49.6,1.6]].some(([u,v,w,r])=>Math.abs(a-u)<r && Math.abs(rise-v)<2.1 && Math.abs(c-w)<1)) continue
+      stone.stone(shade,a,rise,c,dx?1:lump,tall,dz?1:lump,dx?turn(0,lean):turn(0,0,lean))
     }
   })
 
@@ -194,6 +205,8 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     for(const z of [53.56,57.44]) box(0x5a656d,x,5.3,z,.12,2.6,.12)
     box(0x5a656d,x,6.54,55.5,.12,.12,4)
   }
+  // Long folds stiffen the sheet metal between the frames.
+  for(const z of [53.53,57.47]) for(const y of [4.75,5.75]) box(0x47525a,-21,y,z,18,.07,.06)
   box(0x2c3236,-21,4.02,55.5,19,.04,1.4)
   for(let x=-29.5;x<-12;x+=.5) box(0x1d2124,x,4.045,55.5,.05,.02,1.4)
   glass.shape(drum,0xcfe8ff,-30.47,5.3,55.5,1.24,.03,1.24,turn(0,0,Math.PI/2))
@@ -214,7 +227,7 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
   }
 
   // Balcony, parapet and the ramp down to the cavern floor.
-  stone.box(tone.cave[0],-5.65,2,53,.3,4,7)
+  stone.box(tone.cave[0],-5.65,1.995,53,.32,3.99,7)
   cement.box(0x7d8387,-6,4.55,53,1,1.1,7)
   beam(steel,-6,5.2,49.6,-6,5.2,56.4,.04)
   stone.box(tone.cave[1],.42,1.81,58,12.66,.4,3,turn(0,0,-.3218))
@@ -222,37 +235,50 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     cement.box(0x7d8387,x,h/2,z,w,h,d)
     box(hazard,x,h+.03,z,w,.06,.2)
   }
-  sign(scene,'LABORATORY  9',-5.49,2.3,53,5.2,1.1,'#1a2228','#cfd8dc').rotation.y=Math.PI/2
+  sign(scene,'LABORATORY  9',-5.475,2.3,53,5.2,1.1,'#1a2228','#cfd8dc').rotation.y=Math.PI/2
   glass.box(0xffc27a,-8.5,6.6,49.56,.9,.25,.08)
   glow(scene,-8.5,6.5,49.9,0xffa850,2.6).material.opacity=.55
 
   // Cavern: sump lake, pumps, stalactites and the intercom bay.
-  const ripple=texture(128,ctx=>{
-    ctx.fillStyle='#0b3a3c'
-    ctx.fillRect(0,0,128,128)
-    ctx.strokeStyle='#8ffff033'
+  const ripple=texture(256,ctx=>{
+    ctx.fillStyle='#0a3436'
+    ctx.fillRect(0,0,256,256)
+    // Draw each wave again across the tile edges, so the pattern repeats without a cut.
     for(let i=0;i<46;i++) {
-      ctx.lineWidth=1+rng()*2
-      ctx.beginPath()
-      ctx.ellipse(rng()*128,rng()*128,6+rng()*18,3+rng()*8,rng()*3,0,6.3)
-      ctx.stroke()
+      const line=1+rng()*2,x=rng()*256,y=rng()*256,w=12+rng()*36,h=3+rng()*8,lean=rng()*.7-.35
+      for(const u of [-256,0,256]) for(const v of [-256,0,256]) {
+        ctx.strokeStyle=i%3?'#8ffff012':'#02181a55'
+        ctx.lineWidth=line*(i%3?2.4:5)
+        ctx.beginPath()
+        ctx.ellipse(x+u,y+v,w,h,lean,.3,2.7)
+        ctx.stroke()
+        if(i%3!==1) continue
+        ctx.strokeStyle='#b8fff52e'
+        ctx.lineWidth=1
+        ctx.stroke()
+      }
     }
   })
   ripple.wrapS=ripple.wrapT=T.RepeatWrapping
   ripple.repeat.set(2,2.4)
   mesh(scene,new T.PlaneGeometry(10,12).rotateX(-Math.PI/2),new T.MeshBasicMaterial({map:ripple,color:0x9ffff0}),17.5,.05,51.5)
-  glow(scene,17.5,1,51.5,0x2fe0c8,15).material.opacity=.22
   for(let i=0;i<40;i++) {
     const side=i%4,u=rng()*(side<2?10:12)-(side<2?5:6),r=.5+rng()*.45
     stone.stone(0x3f3833,17.5+(side<2?u:side===2?-5:5),.12,51.5+(side<2?(side?6:-6):u),r,.3,r*.8,turn(i))
   }
+  const foam=new T.RingGeometry(.88,1,16).rotateX(-Math.PI/2)
   for(const z of [48,53.5]) {
     gear.box(0x3f6a5a,11,.9,z,1.6,1.8,3)
     art.quad('gauges',10.194,1.25,z+.75,1.1,.55,-Math.PI/2)
     art.quad('hazard',11.806,1.25,z,.9,.45,Math.PI/2)
     box(steel,11,.05,z,1.8,.1,3.2)
     box(black,11,1.84,z,1.7,.08,3.1)
-    beam(0x5a6a70,11.5,1.5,z,14,.3,z,.13)
+    // The outlet bends down into the lake.
+    beam(0x5a6a70,11.5,1.5,z,13,1.2,z,.13)
+    beam(0x5a6a70,13,1.24,z,13.3,-.1,z,.13)
+    b.stone(0x5a6a70,13,1.2,z,.17,.17,.17)
+    for(const [u,v] of [[11.9,1.42],[13.14,.6]]) b.shape(tyre,steel,u,v,z,.21,.07,.21,turn(0,0,u<12?1.37:.22))
+    for(const r of [.24,.44]) glass.shape(foam,r<.3?0x4f9f98:0x2a6f6a,13.3,.056,z,r,1,r)
     beam(0x5a6a70,11,1.8,z-.8,11,11.8,z-.8,.12)
     glass.box(0x62ffb0,10.18,1.68,z+1,.03,.1,.3)
   }
@@ -307,6 +333,10 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     scene.add(sprite)
     return sprite
   }
+  // A flat haze lies on the lake. It ends at the surface, so the water does not cut it.
+  const haze=cloud(0x1f9a88,.13)
+  haze.position.set(17.5,2.5,51.5)
+  haze.scale.set(15,4.9,1)
   const drips=[[15,48],[20,54]].map(([x,z])=>{
     stone.shape(spike,0x6a5d52,x,10.6,z,.5,2.8,.5,turn(0,Math.PI))
     return {x,z,bead:cloud(0x9ffff0,.8),ring:mesh(scene,new T.RingGeometry(.8,1,20).rotateX(-Math.PI/2),
@@ -358,8 +388,8 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
   }
   box(teal,8.5,.012,17.5,72,.02,.25)
   for(const [x,text] of [[6,'VOICE LAB'],[20,'BOOTHS 3-4'],[35,'ARCHIVE'],[-14,'SCRIPTS']]) {
-    for(const side of [-1.56,1.56]) box(steel,x+side,1.5,15.48,.12,3,.14)
-    box(steel,x,3.06,15.48,3.24,.12,.14)
+    for(const side of [-1.54,1.54]) box(steel,x+side,1.5,15.48,.12,3,.14)
+    box(steel,x,3.04,15.48,3.24,.12,.14)
     sign(scene,text,x,3.62,15.53,2.4,.46,'#1a2228','#cfd8dc')
   }
   sign(scene,'RAIL DOCK  >',-22,3.5,19.47,2.6,.5,'#8f2f1a').rotation.y=Math.PI
@@ -375,17 +405,28 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
   beam(black,-27.42,3.3,-13.4,-27.42,3.3,27.4,.03)
 
   // Script room: where the orders are written before a voice is found for them.
+  const shadeForm=new T.CylinderGeometry(.05,.125,.13,10,1,true)
   cement.box(0xb9a98c,-14,.475,6.6,9,.95,1)
   cement.box(0xb9a98c,-14,.45,10.2,4,.9,1.4)
   for(let i=0;i<4;i++) {
     // Typewriter with a sheet in the roller, its keys and the finished pages beside it.
     const x=-17.3+i*2.2
-    box(dark,x,1.1,6.6,.5,.3,.42)
-    box(0xe9e2cf,x,1.34,6.52,.3,.26,.01)
-    box(black,x,.99,6.88,.44,.05,.14)
+    box(dark,x,1.05,6.5,.5,.2,.3)
+    box(0x39424a,x,1.01,6.74,.46,.1,.24,turn(0,.3))
+    art.quad('keys',x,1.062,6.756,.42,.21,0,.3-Math.PI/2)
+    b.shape(tyre,black,x,1.2,6.45,.045,.56,.045,turn(0,0,Math.PI/2))
+    for(const side of [-1,1]) b.shape(tyre,0x8b9391,x+side*.29,1.2,6.45,.06,.03,.06,turn(0,0,Math.PI/2))
+    box(0x8b9391,x-.33,1.25,6.5,.14,.016,.016,turn(.6,0,-.6))
+    art.quad('script',x,1.36,6.462,.26,.36,0,-.16)
     art.quad('script',x+.5,.954,6.72,.24,.34,i*.3-.4,-Math.PI/2)
     art.quad('order',x-.52,.955,6.8,.24,.34,.2-i*.2,-Math.PI/2)
-    glass.box(0xffe2b0,-16.6+i*2.2,1.3,6.3,.12,.24,.12)
+    // Desk lamp on a stand, with its light on the paper.
+    const u=-16.6+i*2.2
+    b.shape(tyre,black,u,.96,6.34,.09,.02,.09)
+    box(0x8b9391,u,1.1,6.34,.018,.28,.018)
+    b.shape(shadeForm,0x2f7f86,u,1.3,6.34,1,1,1)
+    glass.shape(tyre,0xffe2b0,u,1.237,6.34,.1,.012,.1)
+    art.light('pool',u,.957,6.5,1.5,1,0,-Math.PI/2)
   }
   for(let i=0;i<6;i++) art.quad(i%2?'script':'order',-15.4+i*.55,.904+i*.001,10.2+Math.sin(i*2)*.3,.28,.4,i*1.3,-Math.PI/2)
   box(dark,-12.6,.98,10.3,.5,.16,.36)
@@ -421,8 +462,10 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     const out=x<13?1:-1
     for(const [a,c,w,d] of [[0,-1.6,3.4,.2],[0,1.6,3.4,.2],[out*1.6,0,.2,3.4]]) {
       cement.box(0xc3c9cc,x+a,.525,z+c,w,1.05,d)
-      pane.box(0xffffff,x+a,1.8,z+c,w>d?w:.04,1.5,w>d?.04:d)
+      // The panes end at the corner posts, so they never overlap.
+      pane.box(0xffffff,x+a,1.8,z+c,w>d?3.14:.04,1.5,w>d?.04:3.14)
     }
+    for(const side of [-1,1]) box(dark,x+out*1.6,1.8,z+side*1.6,.07,1.5,.07)
     box(black,x,2.61,z,3.5,.12,3.5)
     box(0x3a2a3a,x,.03,z,3,.02,3)
     box(0x4a3550,x-out*1.6,1.3,z,.12,2.5,3.2)
@@ -480,6 +523,7 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
   glow(scene,13,4.6,7.5,0xffe6bc,5).material.opacity=.3
 
   // Archive: tape shelves and the empty cradle of the master reel.
+  const saddle=new T.TorusGeometry(1,.1,4,9,Math.PI).rotateZ(Math.PI)
   for(const x of [31.5,39]) {
     gear.box(0x4a5258,x,1.3,6.5,1.2,2.6,10)
     for(let j=0;j<3;j++) box(dark,x,.22+j*.82,6.5,1.27,.05,10.02)
@@ -487,15 +531,30 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
       art.quad((i+j+(side>0))%2?'tapes2':'tapes',x+side*.606,.56+j*.82,2.5+i*2,1.9,.62,side*Math.PI/2)
     }
   }
-  box(dark,39.6,.55,-.5,1.8,1.1,1.2)
+  // An open transport case for the master reel. Only the saddles and the foam are left.
+  gear.box(0x3a444a,39.6,.5,-.5,1.8,1,1.2)
+  for(const x of [38.74,40.46]) for(const z of [-1.06,.06]) gear.box(0x7d868a,x,.52,z,.1,1.04,.1)
+  gear.box(0x7d868a,39.6,1.03,-.5,1.84,.06,1.24)
+  box(0x15181a,39.6,1.064,-.5,1.6,.02,1)
+  for(const x of [39.02,40.18]) gear.box(0x7d868a,x,.5,.115,.09,.16,.05)
   art.quad('cradle',39.6,.6,.106,.9,.66)
   art.quad('order',40.5,.955,11.6,.26,.36,.4,-Math.PI/2)
-  for(const side of [-.5,.5]) box(steel,39.6+side,1.4,-.5,.08,.6,.3)
+  for(const side of [-.42,.42]) {
+    // Each saddle is a half ring on two feet, with felt where the reel sat.
+    gear.shape(saddle,0x9aa3a6,39.6+side,1.5,-.5,.4,.4,1.5,turn(Math.PI/2))
+    b.shape(saddle,0x7a2f26,39.6+side,1.5,-.5,.365,.365,1.1,turn(Math.PI/2))
+    for(const z of [-.26,.26]) gear.box(0x7d868a,39.6+side,1.12,-.5+z,.09,.16,.1)
+  }
+  // The lid stands open against the wall. Two straps hang from it.
+  gear.box(0x3a444a,39.6,1.5,-1.13,1.8,.9,.08,turn(0,-.12))
+  box(0x15181a,39.6,1.5,-1.08,1.62,.74,.03,turn(0,-.12))
+  for(const x of [39,40.2]) box(0xb89b5e,x,1.36,-1.05,.07,.62,.02,turn(0,-.12))
+  glass.box(0xff3b2e,40.3,1.07,.02,.12,.03,.05)
   sign(scene,'MASTER REEL  >  RAIL DOCK  20:10',38.4,2.6,-1.47,4.6,.5,'#8f2f1a')
   cement.box(0xb9a98c,40.6,.475,12.6,1.4,.95,3)
   reels.push([40.6,1,12,0,1.7,1],[40.6,1,13.2,0,-2.3,1],[32.13,1.9,10.6,Math.PI/2,1.5])
   for(const [x,z] of [[35.5,3],[35.5,10]]) glass.box(0xfff4e0,x,4.97,z,2,.05,2)
-  glow(scene,35.5,4.6,6.5,0xffe6bc,4).material.opacity=.3
+  for(const z of [3,10]) glow(scene,35.5,4.7,z,0xffe6bc,4).material.opacity=.3
   for(const z of [-4,-10]) glass.box(0xffc27a,37.44,3.4,z,.06,.25,.5)
   for(const x of [33.8,37.2]) for(let i=0;i<5;i++) box(hazard,x,.012,-12.2+i*2.4,.3,.02,1.6)
   // Every reel shares one geometry. Each frame only rewrites their matrices.
@@ -550,8 +609,11 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
   hoist.finish()
   for(const [x,z,w,d] of [[24,-17,.4,6.6],[27,-20,6.4,.4],[30,-18.6,.4,3.2]]) {
     cement.box(0xc3c9cc,x,.525,z,w,1.05,d)
-    pane.box(0xffffff,x,1.75,z,w>d?w:.05,1.4,w>d?.05:d)
+    // Stop the panes at the posts that carry the roof.
+    const near=z===-17?.2:z===-18.6?.1:0
+    pane.box(0xffffff,x,1.75,z+near,w>d?5.88:.05,1.4,w>d?.05:d-.3)
   }
+  for(const [x,z] of [[24,-20],[30,-20],[24,-13.8],[30,-17.06]]) box(dark,x,1.94,z,.12,1.78,.12)
   box(black,27,2.9,-16.85,6.7,.14,6.8)
   box(black,27,2.63,-20,6.4,.4,.42)
   sign(scene,'DISPATCH',27,2.63,-20.23,2.6,.36,'#101418','#ffb45c').rotation.y=Math.PI
@@ -611,23 +673,48 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     g.box(0x6e3524,c,1.75,z+1.42,2.6,2.6,.06)
     label(g,c-3.6,1.3,z+1.425,1,.5)
     label(g,c+3.4,2.4,z+1.425,.7,.3)
+    for(const x of [-5.24,5.24]) g.box(0x57291c,c+x,1.85,z+1.41,.14,3,.06)
+    for(const y of [.46,3.24]) g.box(0x57291c,c,y,z+1.41,10.5,.12,.06)
+    g.box(0x40464a,c+1.1,1.7,z+1.46,.06,1.1,.05)
     for(let i=0;i<9;i++) if(i<3 || i>5) g.box(0x57291c,c-4.8+i*1.2,1.85,z+1.42,.08,3,.05)
     for(let i=0;i<5;i++) g.box(black,c+4.9,.7+i*.5,z+1.46,.5,.05,.05)
   }
   const train=group(scene),rake=batch(train)
   for(let k=-6;k<2;k++) wagon(rake,2+12*k,k&1?boxcar:flat)
-  const cars=rake.finish(),tail=mesh(train,cars.geometry,cars.material,96)
+  const cars=finishWith(rake,'steel'),tail=mesh(train,cars.geometry,cars.material,96)
   const head=group(scene),engine=batch(head),lit=batch(head)
+  // The courier coach and the locomotive have the colours of the next chapter.
   wagon(engine,26,(g,c)=>{
-    g.box(0x424a4e,c,1.85,z,10.6,3,2.8)
+    g.box(0xffb543,c,1.85,z,10.6,3,2.8)
+    g.box(0x40525b,c,.72,z,10.64,.74,2.83)
+    g.box(0xffeaca,c,3.02,z,10.64,.1,2.84)
     g.box(black,c,3.42,z,10.8,.14,3)
-    for(const x of [-4,-1.4,1.4,4]) g.box(0x1b1e20,c+x,1.85,z+1.42,.3,3,.06)
-    for(let i=0;i<12;i++) g.box(i%2?black:hazard,c-4.85+i*.88,.6,z+1.43,.88,.5,.04)
-    g.box(0x1b1e20,c,1.9,z+1.45,1.5,2,.08)
+    for(let i=0;i<12;i++) g.box(i%2?black:hazard,c-4.85+i*.88,.6,z+1.41,.88,.4,.04)
+    for(const x of [-5.2,-1.05,1.05,5.2]) g.box(0xc98a2c,c+x,2.12,z+1.41,.1,2,.05)
+    // Closed blinds, as inside the coach.
+    for(const x of [-3.95,-2.1,2.1,3.95]) {
+      g.box(0x20272c,c+x,1.62,z+1.41,1.6,.94,.05)
+      for(let i=0;i<5;i++) g.box(i?0x6d7c80:0xb2bdc0,c+x,1.27+i*.175,z+1.435,1.46,.12,.03)
+    }
+    // Door with a window, a step and two grab rails.
+    g.box(0x20272c,c,1.55,z+1.42,1.34,2.36,.07)
+    g.box(0x55707c,c,1.52,z+1.445,1.12,2.16,.06)
+    g.box(0x20272c,c,2.02,z+1.47,.66,.74,.03)
+    g.box(0x3c4d56,c,.78,z+1.475,.98,.46,.02)
+    g.box(0xc9ced0,c+.42,1.42,z+1.5,.05,.26,.06)
+    for(const side of [-1,1]) {
+      g.box(hazard,c+side*.78,1.51,z+1.54,.045,1.6,.045)
+      for(const y of [.74,2.28]) g.box(hazard,c+side*.78,y,z+1.47,.04,.04,.14)
+      g.box(black,c+side*.5,.26,z+1.56,.04,.04,.42,turn(0,.65))
+    }
+    g.box(0x59646a,c,.14,z+1.62,1.24,.05,.38)
+    g.box(hazard,c,.145,z+1.8,1.24,.06,.03)
   })
   wagon(engine,38,(g,c)=>{
-    g.box(0x3f6650,c+1.6,1.5,z,7.6,2.3,2.2)
-    g.box(0x33503f,c-3.6,1.95,z,2.8,3.2,2.8)
+    g.box(0xda5535,c+1.6,1.5,z,7.6,2.3,2.2)
+    g.box(0xffb543,c+1.6,.62,z,7.62,.2,2.23)
+    g.box(0xda5535,c-3.6,1.95,z,2.8,3.2,2.8)
+    g.box(0xffb543,c-3.6,.62,z,2.82,.2,2.83)
     g.box(black,c-3.6,3.6,z,3.1,.12,3)
     for(let i=0;i<5;i++) g.box(i%2?black:hazard,c+5.44,.55+i*.36,z,.06,.36,2.2)
     g.beam(black,c+3.2,2.6,z,c+3.2,3.5,z,.2)
@@ -636,24 +723,46 @@ function build({scene,T,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,
     for(const side of [-1,1]) g.box(black,c-3.6+side*.7,2.7,z+1.405,1.14,.94,.02)
     for(const x of [c-4.95,c-2.25]) g.beam(hazard,x,.6,z+1.46,x,3.3,z+1.46,.03)
     for(let i=0;i<5;i++) {
-      g.box(0x355743,c-.9+i*1.4,1.55,z+1.11,1.2,1.7,.02)
-      for(let k=0;k<5;k++) g.box(0x1f3528,c-.9+i*1.4,1+k*.28,z+1.125,1,.07,.02)
+      g.box(0xb8452b,c-.9+i*1.4,1.55,z+1.11,1.2,1.62,.02)
+      for(let k=0;k<5;k++) g.box(0x2a1a17,c-.9+i*1.4,1+k*.28,z+1.125,1,.07,.02)
       g.box(0xc9ced0,c-.42+i*1.4,1.6,z+1.13,.05,.2,.03)
     }
-    label(g,c+5.2,2.2,z+1.11,.6,.3)
+    label(g,c+5,2.2,z+1.11,.6,.3)
+    // Sun visors, window bars and a ladder to the cab.
+    for(const side of [-1,1]) {
+      g.box(0x20272c,c-3.6+side*.7,3.2,z+1.5,1.16,.05,.24)
+      g.box(0x20272c,c-3.6+side*.7,2.7,z+1.44,.05,.82,.03)
+    }
+    for(let i=0;i<4;i++) g.box(0x59646a,c-2.62,.04+i*.28,z+1.47,.5,.05,.1)
+    for(const x of [-2.87,-2.37]) g.box(0x59646a,c+x,.5,z+1.47,.04,1.1,.06)
   })
-  engine.finish()
-  for(const side of [-1,1]) lit.box(0xffe2a8,40.4+side*.7,2.7,z+1.41,1,.8,.03)
+  finishWith(engine,'steel')
+  // Lit cab windows: a bright ceiling above a darker wall, the driver and the control desk.
+  for(const side of [-1,1]) {
+    const x=40.4+side*.7
+    lit.box(0xd9a45c,x,2.7,z+1.41,1,.8,.03)
+    lit.box(0xffe2a8,x,3.02,z+1.412,1,.16,.03)
+    lit.box(0x8a5a30,x,2.4,z+1.412,1,.2,.03)
+  }
+  lit.stone(0x35241a,41.36,2.47,z+1.41,.27,.17,.03)
+  lit.stone(0x35241a,41.38,2.74,z+1.41,.115,.14,.03)
+  lit.box(0x20160f,39.62,2.42,z+1.414,.5,.24,.03)
+  lit.box(0x6dffc8,39.6,2.47,z+1.416,.12,.05,.03)
+  // Lamp behind the coach door window.
+  lit.box(0xffd79a,32,2.02,z+1.475,.54,.62,.03)
+  lit.box(0x8a5a30,32,1.81,z+1.477,.54,.2,.03)
   lit.box(0xfff4d0,49.47,2.2,z,.05,.34,.6)
-  lit.box(0x58c8ff,32,1.9,z+1.5,.3,.3,.03)
+  lit.box(0x58c8ff,32,2.86,z+1.47,.44,.1,.05)
   lit.finish().material=new T.MeshBasicMaterial({vertexColors:true})
   sign(head,'MASTER REEL',29.4,2.5,z+1.47,3,.5,'#101418','#ffb45c')
   glow(head,49.7,2.2,z,0xfff0c8,5)
-  glow(head,32,1.9,z+1.6,0x58c8ff,1.5)
+  glow(head,32,2.86,z+1.75,0x58c8ff,1.3)
+  sign(head,'M  /  91',40.4,1.55,z+1.42,1.5,.42)
   const fumes=[0,1].map(()=>cloud(0x34383a,.4))
   let left=null
 
-  stone.finish(basalt,5)
+  // Wet granite. The lamps draw highlights on it.
+  stone.finish(granite,4.5,{rock:true,stain:[.34,.24,.4,0],polish:[.035,.56,0]}).material.color.setScalar(2.1)
   finishWith(gear,'steel')
   art.finish()
   pane.finish().material=new T.MeshBasicMaterial({color:0x9fe8ff,opacity:.14,transparent:true,depthWrite:false,side:T.DoubleSide})

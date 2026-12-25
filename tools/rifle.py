@@ -18,7 +18,7 @@ iron, silver = finish("Machined steel", .72, .31, "4c555d b4bbbe")
 orange, ember, chalk = finish("Enamel", .19, .42, "ff6821 c74114 e5e4d9")
 black, rubber, ridge = finish("Elastomer", 0, .77, "0c0d0d 171918 252726")
 poly, mould, rib = finish("Polymer", 0, .82, "171a1b 232626 292c2b")
-glass, = finish("Coated optic", .35, .17, "061626")
+glass, = finish("Coated optic", .26, .13, "071019")
 worn += [bare, "858f94", silver, "f0c0a0", "363835", "383b39", "20405a"]
 L, front = -X, (X, Z, Y)
 
@@ -69,7 +69,7 @@ solid(rounded([(410,-31),(434,-31),(436,-22),(430,-2),(414,-2),(408,-20)], 2.5),
 for i in range(6):
     block((-28.4, 422, -27+i*4), (1.4, 15, 1.7), dark, .45, .8)
 drum((-20, 398, -27), L, 7, 6, gun, 20, .9, .8)
-turn((-20, 398, -27), L, [(3,6.4),(6,6.4)], dark, 28, False, teeth=.6)
+turn((-20, 398, -27), L, [(3,5.85),(3,6.4),(6,6.4),(6,5.85)], dark, 28, False, teeth=.6)
 for t, z in ((304, -24), (378, -13), (492, -11)):
     pin((-20 if t < 414 else -23.4, t, z), L, 3.6)
 
@@ -162,40 +162,38 @@ lathe(optic, Y, [(283,19.6,void),(279,20.2,void),(277.4,21.2,iron),(276,21.8,iro
                  (289,27,void),(289.4,26)], rubber, 56, .5, False)
 lathe(optic, Y, [(289.2,26),(289.8,26.8,orange),(292.6,26.8,orange),(293.2,26)], ember, 56, .05, False)
 turn(optic, Y, [(293.6,26),(294.6,27),(305.4,27),(306.4,26)], night, 96, False, teeth=.8)
-# Opaque coated lens. The radial tint stays visible even with no environment map.
+# The narrow glint at the seat and the light from below stay with the glass.
 def lens(x, z):
-    d = (x*x + z*z) ** .5
-    sky = max(0, .38 + z*.62 - x*.16)
-    shine = max(0, 1 - ((x+.54)**2 + (z-.47)**2) * 3) ** 2
-    rim = max(0, (d-.68)*3) * max(0, x-z)
-    rgb = (8+sky*18+shine*49+rim*36, 16+sky*53+shine*96+rim*24, 27+sky*74+shine*103+rim*43)
-    return ''.join('%02x' % round(v) for v in rgb)
+    rim = max(0, .965*x-.26*z)**5 + .54*max(0, .89*z-.45*x)**8
+    edge = .88-.04*max(0, .54*z-.84*x)
+    for r in (.4, .68, edge-.016, edge, edge+.025, 1):
+        lip = rim if r == edge else 0
+        bounce = max(0, .50*x-.86*z)**2 * r**4
+        rgb = (7+86*lip+24*bounce, 16+137*lip+31*bounce, 25+157*lip+67*bounce)
+        color = ''.join('%02x' % round(v) for v in rgb)
+        p = centre + V((x*21.5*r, 1.05*r*r, z*21.5*r))
+        yield p, color, V((x*.098*r, -1, z*.098*r)).normalized()
 
 
-rings = []
-for k in range(1, 7):
-    ring = []
-    for i in range(40):
-        x, z = sin(i*tau/40) * k/6, cos(i*tau/40) * k/6
-        ring.append((optic + V((x*21.5, 279.6 + .043*k*k, z*21.5)), lens(x, z), V((x*.15, -1, z*.15)).normalized()))
-    for i in range(40):
+centre = optic + Y*280.4
+previous = None
+for ring in zip(*(lens(sin(i*tau/40), cos(i*tau/40)) for i in range(40))):
+    for i in range(len(ring)):
         patch = [ring[i], ring[i-1]]
-        if rings:
-            patch += [rings[-1][i-1], rings[-1][i]]
-        else:
-            patch += [(optic + Y*279.6, lens(0, 0), -Y)]
+        patch += [previous[i-1], previous[i]] if previous else [(centre, glass, -Y)]
         face([p for p,c,n in patch], glass, [n for p,c,n in patch], [c for p,c,n in patch])
-    rings.append(ring)
+    previous = ring
 
 # Magnification dial with numbers and a throw lever.
 lathe(optic, Y, [(306,24),(307,27),(308,27.6),(320,27.6),(321,28.6),(323,28.8),(334,28.8),(336,24)], night, 48, .8, False)
-turn(optic, Y, [(323,28.9),(324,29.8),(332.6,29.8),(333.6,28.9)], oxide, 72, False, teeth=1.2)
+turn(optic, Y, [(323,28.65),(324,29.8),(332.6,29.8),(333.6,28.65)], oxide, 72, False, teeth=1.2)
 notches(optic+Y*318, Y, 27.62, 24, 2.6, crest, .55)
 notches(optic+Y*317.4, Y, 27.64, 6, 3.8, chalk, .9)
 for i, text in enumerate(('18', '12', '9', '6', '4', '3')):
     e = -.35+i*tau/12
     out = X*-cos(e)+Z*sin(e)
-    engrave(text, optic+Y*315.4+out*27.66+Y.cross(out)*(1.6*len(text)), out.cross(Y), Y*-1, 3.4, chalk, .2)
+    # engrave adds .07 mm. The tangent at 27.6 mm clears the nearest dial vertex by .025 mm.
+    engrave(text, optic+Y*315.4+out*(27.6-.07)+Y.cross(out)*(1.6*len(text)), out.cross(Y), Y*-1, 3.4, chalk, .2)
 axis = V((-.65, 0, .76)).normalized()
 frame = (Y.cross(axis), Y, axis)
 solid(rounded([(-5,321),(5,321),(5,334),(-5,334)], 1.6), 26, 41, body, 1.2, frame, optic, .9)
@@ -210,15 +208,20 @@ for d in (Z, -X, X):
     lathe(p, d, [(18,18.4),(21,18.4),(22,17.6),(24,16.4,void),(26,16.4),(27,17.4),(34,17.4),(34.8,18.2),(35.4,18.6),(46,18.6),
                  (47.2,17.4,body),(47.4,14.6,void),(46.8,13.8,void)], night, 40, .85, False)
     drum(p+d*45, d, 1.9, 13.7, oxide, 32, .3, .4)
-    turn(p, d, [(35.6,18.8),(36.4,19.7),(44.6,19.7),(45.4,18.8)], oxide, 60, False, teeth=1.1)
-    lathe(p, d, [(24.2,16.6),(24.4,16.9),(25.8,16.9),(26,16.6)], orange, 36, .05, False)
+    turn(p, d, [(35.6,18.45),(36.4,19.7),(44.6,19.7),(45.4,18.45)], oxide, 60, False, teeth=1.1)
+    # Follow the 40 dial flats and sink both edges of the stripe into the metal.
+    lathe(p, d, [(24.2,16.38),(24.22,16.42),(25.98,16.42),(26,16.38)], orange, 40, .05, False)
     notches(p+d*32, d, 17.42, 40, 2.2, crest, .5)
     notches(p+d*31.4, d, 17.44, 10, 3.6, chalk, .8)
     u = d.cross(Z if abs(d.z) < .9 else X).normalized()
+    # Centre each number on one of the 40 flats. engrave adds .07 mm, leaving .02 mm above the flat.
+    half_step = tau/80
+    radius = 17.4*cos(half_step)-.05
     for i in range(10):
-        e = i*tau/10+.07
+        e = i*tau/10+half_step
         out = u*cos(e)+d.cross(u)*sin(e)
-        engrave(str(i), p+d*27.4+out*17.46, d.cross(out), d, 2.8, chalk, .2)
+        across = d.cross(out)
+        engrave(str(i), p+d*27.4+out*radius-across*(2.8/3), across, d, 2.8, chalk, .2)
     # Paired peaks cut into the cap.
     v = (Y, d.cross(Y), d)
     for i in (-4, 3):

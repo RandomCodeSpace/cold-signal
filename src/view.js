@@ -34,6 +34,24 @@ function reflections(renderer) {
   }
 }
 
+// The curved glass reflects a strip of sky. Use the direction in view space so it slides past the seat as the gun moves.
+function coated(shader) {
+  shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+    vec3 ray=reflect(-geometryViewDir,geometryNormal);
+    float across=dot(ray.xy,vec2(.84,.54))-.22;
+    float height=dot(ray.xy,vec2(-.54,.84))+.373+pow2(across);
+    float width=max(.015,2.2*fwidth(height));
+    float coating=exp2(-50.*(pow2(height)+pow2(across)));
+    float sky=exp2(-400.*pow2(height-.016)-220.*pow2(across));
+    float glint=exp2(-5000.*pow2(height-.008)-700.*pow2(across+.04));
+    // The fill carries the chapter haze. Keep its colour separate from the strength of the muzzle flash.
+    vec3 haze=hemisphereLights[0].skyColor;
+    vec3 skyLight=irradiance*pow2(haze/max3(haze));
+    outgoingLight+=irradiance*coating*vec3(.0006,.004,.007);
+    outgoingLight+=skyLight*smoothstep(-width,width,height)*(sky*vec3(.018,.072,.082)+glint*vec3(.052,.145,.095));
+    #include <opaque_fragment>`)
+}
+
 const textures=material=>Object.values(material??{}).filter(value=>value?.isTexture)
 // The browser decodes these files outside the main thread and turns them for WebGL, which cannot turn an ImageBitmap.
 let turned=false
@@ -174,6 +192,8 @@ async function build(state,rest,renderer,scene,fore,signal) {
       material.map=material.bumpMap=world.wear
       material.bumpScale=2.2
       material.color.setScalar(1.7)
+    } else if(material.name==='Coated optic') {
+      material.onBeforeCompile=coated
     } else if(material.name==='Elastomer' && loadout.scene.getObjectById(part.id)) {
       // The rubber on the grips has a finer grain.
       project(part.geometry,.095)

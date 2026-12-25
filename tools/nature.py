@@ -152,20 +152,38 @@ for i in range(9):
     panel([grain[i-1], grain[i], heart], [(t, inner), (s, inner), (114/1024, 1-494/1024)])
 finish_tree("Stump")
 
-# An uneven edge intersects the ground. Keep the footprint under the snow.
-edge = [X*x+Y*y+Z*z for x, y, z in ((969, -135, 40), (452, 810, 64), (-500, 837, -32),
-                                     (-974, -242, 98), (-156, -850, 26))]
-for i, p in enumerate(edge):
-    face([p, edge[i-1], -Z*700], "ffffff")
-
-# Sloping shoulders break the long edges on either side of the crest.
-points = edge+[X*x+Y*y+Z*z for x, y, z in ((239, 88, 811), (-154, -78, 653), (415, -416, 321),
-                                             (-540, 312, 297))]
-for i, j, k in ((0, 1, 5), (0, 5, 7), (0, 7, 4), (1, 2, 5), (2, 3, 8), (2, 8, 5),
-                (3, 4, 6), (3, 6, 8), (4, 7, 5), (4, 5, 6), (5, 8, 6)):
-    a, b, c = points[i], points[j], points[k]
+# Most of the fragment lies under a drift. The snow line crosses both
+# the broken shoulders and the edges that run down to the buried point.
+stone = [
+    (969, -215, 45), (212, 837, 82), (-974, 88, 74), (-102, -850, 58),
+    (552, -97, 557), (396, 369, 633), (87, 499, 492), (-233, 406, 564),
+    (-482, 96, 502), (-268, -305, 562), (324, -310, 568),
+    (175, 111, 811), (-138, -81, 690), (0, 0, -700),
+]
+points = [X*x+Y*y+Z*z for x, y, z in stone]
+facets = [((i+1)%4, i, 13) for i in range(4)]
+facets.extend([
+    (0, 1, 5), (0, 5, 4), (1, 6, 5), (1, 7, 6), (1, 2, 7),
+    (2, 8, 7), (2, 9, 8), (2, 3, 9), (3, 10, 9), (3, 0, 10), (0, 4, 10),
+    (4, 5, 11), (5, 6, 11), (6, 7, 11), (7, 8, 11), (8, 12, 11),
+    (8, 9, 12), (9, 10, 12), (10, 4, 12), (4, 11, 12),
+])
+normals = []
+fans = [[] for _ in points]
+for tri in facets:
+    a, b, c = [points[i] for i in tri]
     n = (b-a).cross(c-a).normalized()
-    # Exposed edges wear first. Keep the steeper faces distinct.
-    face([a, b, c], "ffffff", [n.lerp((p+Z*405).normalized(), .34+.26*n.z).normalized() for p in (a, b, c)])
+    normals.append(n)
+    for i in tri:
+        fans[i].append(n)
+
+# Cleaved faces keep their planes. Soften the worn edges between them.
+for tri, n in zip(facets, normals):
+    worn = []
+    for i in tri:
+        plane = sum((m for m in fans[i] if m.dot(n) > .85), Z*0).normalized()
+        corner = sum(fans[i], Z*0).normalized()
+        worn.append(plane.lerp(corner, .42).normalized())
+    face([points[i] for i in tri], "ffffff", worn)
 emit("Chip")
 export("nature")

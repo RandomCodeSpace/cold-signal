@@ -1181,7 +1181,7 @@ export async function scenery(scene,rest) {
   if(panes) panes.material=new T.MeshBasicMaterial({vertexColors:true})
   await rest()
   stone.finish(granite,3,{rock:true,cover:snowy?[0xdbe5ef,.5]:undefined})
-  if(snowy) rubble.finish(granite,3,{rock:true,cover:[0,9]})
+  if(snowy) rubble.finish(granite,3,{rock:true,beds:[1.82,1.4],cover:[0xabbac4,.925]})
   await rest()
   ice.finish(frost,5)?.material.emissive.set(0x414a55)
   await rest()

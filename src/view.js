@@ -206,7 +206,7 @@ async function build(state,rest,renderer,scene,fore,signal) {
   shell.box(0x1c2527,0,.12,0,.11,.065,.082)
   shell.finish().castShadow=false
   glow(grenade,0,.18,0,0xff3923,.7)
-  const kits=guardKit(guardModel.scene,cloth)
+  const kits=await guardKit(guardModel.scene,cloth,world.sky.material.map)
   const guards=state.guards.map((_,i)=>soldier(scene,kits,i,glow))
   const barrel=new T.CylinderGeometry(1,1,1,16).rotateX(Math.PI/2)
   const cameras=state.cameras.map(()=>{

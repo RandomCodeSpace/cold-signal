@@ -69,6 +69,7 @@ export function guardGeometry(root,dye=new T.Color(1,1,1)) {
         colors.setXYZ(i,light,light,light)
       }
     }
+    geo.setAttribute('uv1',geo.attributes.uv??new T.BufferAttribute(new Float32Array(n*2),2))
     geo.setAttribute('uv',new T.BufferAttribute(uv,2))
     geo.setAttribute('skinIndex',new T.BufferAttribute(skin,4))
     geo.setAttribute('skinWeight',new T.BufferAttribute(weight,4,true))
@@ -94,7 +95,63 @@ export function guardGeometry(root,dye=new T.Color(1,1,1)) {
   })
 }
 
-export function guardKit(root,cloth) {
+// Each face uses one finish. Skip unused maps and fade to the original cloth by 15 m.
+function shadeUniform(shader,sky) {
+  shader.uniforms.horizon={value:sky}
+  shader.uniforms.turn={value:new T.Vector2(level.id===6?0:sky.repeat.x,sky.offset.x)}
+  const varying='flat varying float vDetail, vVisor;\n'
+  shader.vertexShader=varying+shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
+    float closeRange=1.-smoothstep(9.,14.8,length(modelMatrix[3].xz-cameraPosition.xz));
+    vDetail=step(.0001,uv1.x+uv1.y)*closeRange;
+    // Only goggles sample the amber strip at the bottom of the original texture.
+    vVisor=(1.-step(.21,uv.y))*closeRange;
+  `)
+  shader.fragmentShader=varying+'uniform sampler2D horizon; uniform vec2 turn;\n'+shader.fragmentShader
+    .replace('#include <map_fragment>',`
+      vec3 printColor=vec3(0.);
+      if(vDetail<1.) printColor=texture2D(bumpMap,vBumpMapUv).rgb;
+      if(vVisor>0. && turn.x!=0.){
+        vec3 eye=normalize(vViewPosition),lens=normalize(vNormal);
+        vec3 ray=inverseTransformDirection(reflect(-eye,lens),viewMatrix);
+        float rise=.47+.93*ray.y/max(.05,length(ray.xz));
+        vec2 uv=vec2(atan(ray.x,ray.z)*.15915*turn.x+turn.y,clamp(rise,.31,.98));
+        float light=dot(textureLod(horizon,uv,3.5).rgb,vec3(.25,.6,.15));
+        float rim=1.-saturate(dot(lens,eye));
+        float sky=smoothstep(.35,.61,rise);
+        vec3 gold=vec3(.11,.024,.005)+vec3(.76,.41,.16)*sky;
+        gold+=vec3(1.3,.71,.28)*light*smoothstep(.25,.48,rise);
+        gold+=rim*rim*vec3(.68,.34,.08);
+        float glint=smoothstep(.148,.19,vBumpMapUv.y);
+        gold+=vec3(.82,.67,.58)*glint;
+        printColor=mix(printColor,gold,.52*vVisor);
+      }
+      if(vDetail>0.) printColor=mix(printColor,texture2D(map,vMapUv).rgb*1.35,vDetail);
+      diffuseColor.rgb*=printColor;
+    `)
+    .replace('#include <normal_fragment_maps>',`
+      if(vDetail<1.) normal=perturbNormalArb(-vViewPosition,normal,dHdxy_fwd(),faceDirection);
+      float gloss=0.;
+      if(vDetail>0.){
+        vec3 surface=texture2D(normalMap,vNormalMapUv).rgb;
+        vec2 slope=surface.rg*2.-1.;
+        vec3 relief=vec3(slope,sqrt(max(.001,1.-dot(slope,slope))));
+        normal=normalize(mix(normal,normalize(tbn*relief),vDetail));
+        gloss=1.-surface.b;
+      }
+    `)
+    .replace('#include <lights_phong_fragment>',`#include <lights_phong_fragment>
+      material.specularShininess=mix(shininess,5.+128.*gloss*gloss,vDetail);
+      material.specularColor=mix(specular,vec3(.008+.115*gloss*gloss),vDetail);
+      material.specularShininess=mix(material.specularShininess,74.,vVisor);
+      material.specularColor=mix(material.specularColor,vec3(.068),vVisor);
+    `)
+}
+
+export async function guardKit(root,cloth,sky) {
+  const loader=new T.TextureLoader()
+  const [albedo,normalMap]=await Promise.all(['guard','guard-n'].map(name=>loader.loadAsync('./assets/tex/'+name+'.webp')))
+  albedo.colorSpace=T.SRGBColorSpace
+  albedo.channel=normalMap.channel=1
   const canvas=document.createElement('canvas')
   canvas.width=512
   canvas.height=1024
@@ -128,8 +185,9 @@ export function guardKit(root,cloth) {
   const set=guardGeometry(root,new T.Color(dye)).map((geometry,i)=>({
     ...geometry,
     material:new T.MeshPhongMaterial({
-      map,bumpMap:map,bumpScale:1,vertexColors:true,color:new T.Color([0xeff6ff,0xe8f7ff,0xe8dac3][i]).multiplyScalar(1.3),
-      specular:0x161818,shininess:16
+      map:albedo,normalMap,bumpMap:map,bumpScale:1,vertexColors:true,
+      color:new T.Color([0xeff6ff,0xe8f7ff,0xe8dac3][i]).multiplyScalar(1.3),
+      specular:0x161818,shininess:16,onBeforeCompile(shader){shadeUniform(shader,sky)}
     }),
     muzzle:i===1?-1.19:-1.05
   }))

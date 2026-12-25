@@ -615,7 +615,7 @@ function build({scene,T,shaft,b,stone:rock,metal,glass,cement,field,glow,group,m
   const fire=new T.PointLight(0xff802a,23,7)
   fire.position.copy(engine)
   scene.add(fire)
-  const smoke=Array.from({length:7},()=>cloud(0x1b1715,.5))
+  fire.name='Wreck fire'
   beam(steel,10.5,ground(10.5,139)+.1,139,12.6,ground(12.6,141)+.5,141,.05)
   const birds=new T.BufferGeometry()
   birds.setAttribute('position',new T.Float32BufferAttribute([-1.4,.14,.1,0,0,-.4,0,0,.32,1.4,.14,.1,0,0,.32,0,0,-.4,0,0,.32,.16,0,.7,-.16,0,.7],3))
@@ -977,12 +977,6 @@ function build({scene,T,shaft,b,stone:rock,metal,glass,cement,field,glow,group,m
     if(Fan) Fan.rotation.x=spin*1.7
     fire.intensity=22+4*Math.sin(t*11)+2*Math.sin(t*17)
     flames.forEach((f,i)=>f.material.opacity=.55+.3*Math.sin(t*(9+i*3.1)+i)+.12*Math.sin(t*23+i*2))
-    smoke.forEach((puff,i)=>{
-      const age=(t*.11+i/7)%1,size=1.6+age*8
-      puff.position.set(engine.x+age*age*10+Math.sin(i*3+t*.4)*age,engine.y+age*17,engine.z-age*4)
-      puff.scale.set(size,size,1)
-      puff.material.opacity=.6*(1-age)*Math.min(1,age*9)
-    })
     vultures.forEach((bird,i)=>{
       const a=t*(.19+i*.03)+i*2.2,r=10+i*4
       bird.position.set(9+Math.cos(a)*r,24+i*3+Math.sin(t*.3+i)*1.2,133+Math.sin(a)*r)

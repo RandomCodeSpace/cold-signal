@@ -354,7 +354,12 @@ def hauler():
     for y in (-2570, 1200, 2520):
         turn((-800, y, 540), X, [(0, 88), (560, 96), (650, 196), (950, 196), (1040, 96), (1600, 88)], iron, 6)
         for s in sides:
+            first = len(kit.verts)
             wheel(y, s)
+            # The ground cuts off light at the base of the tread.
+            for i, p in enumerate(kit.verts[first:], first):
+                light = min(1, .36+2.7*max(0, p.z))
+                kit.colors[i] = tuple(c*light for c in kit.colors[i][:3])+(1,)
     # Bumper with a recessed centre, tow eyes and a brush guard.
     plate([(-1220, -3420), (-1220, -3500), (-1060, -3590), (1060, -3590), (1220, -3500), (1220, -3420)],
           605, 915, iron, 22, (X, Y, Z))
@@ -366,13 +371,15 @@ def hauler():
     for y, w, top in ((front, 1030, 1665), (front+70, 1052, 1712), (-2760, 1080, 1752), (rear, 1108, 1772)):
         half = [(w, 985), (w, top-150), (w-26, top-66), (w-94, top-14), (w*.55, top+14), (300, top+24), (268, top+50)]
         grid.append([V((x, y, z)) for x, z in half]+[V((-x, y, z)) for x, z in reversed(half)])
-    skin(grid, green)
+    shoulder = ("53634d", "68775e", "77856a", "859076", "77856a", "738065", "849277")
+    skin(grid, green, tint=lambda i, j, *_: shoulder[min(j, len(grid[i])-1-j)])
     w, top = 1030, 1665
     for path in ([(-w, 985), (-600, 985), (-600, top-28), (-w+94, top-14), (-w+26, top-66), (-w, top-150)],
                  [(w, 985), (600, 985), (600, top-28), (w-94, top-14), (w-26, top-66), (w, top-150)],
                  [(-600, 1600), (600, 1600), (600, top-28), (300, top+24), (268, top+50), (-268, top+50), (-300, top+24), (-600, top-28)],
                  [(-600, 985), (600, 985), (600, 1075), (-600, 1075)]):
-        flat([(x, front, z) for x, z in path], -Y, green)
+        flat([(x, front, z) for x, z in path], -Y, green,
+             tint=[mix("53614a", "7e8b70", (z-985)/730) for x, z in path])
     flat([(-600, front+150, 1075), (600, front+150, 1075), (600, front+150, 1600), (-600, front+150, 1600)], -Y, ink)
     for s in sides:
         flat([(600*s, front, 1075), (600*s, front, 1600), (600*s, front+150, 1600), (600*s, front+150, 1075)], -s*X, dark)
@@ -392,9 +399,10 @@ def hauler():
         box((x, -2010, 1786), (520, 70, 20), ink)
     box((0, -1270, 1400), (2250, 1500, 830), green, 60)
     flat([(-1010, -1978, 1810), (1010, -1978, 1810), (1010, -1912, 2440), (-1010, -1912, 2440)], -Y,
-         glass, tint=["1a2a33", "1a2a33", "4f7787", "4f7787"])
+         glass, tint=["13232e", "162936", "527888", "496f81"])
     for x, w in ((-560, 150), (-330, 60), (420, 210), (700, 60)):
-        flat([(x-90, -1984.5, 1845), (x+w-90, -1984.5, 1845), (x+w+90, -1927, 2400), (x+90, -1927, 2400)], -Y, "5d8494")
+        flat([(x-90, -1984.5, 1845), (x+w-90, -1984.5, 1845), (x+w+90, -1927, 2400), (x+90, -1927, 2400)],
+             -Y, sheen, tint=["294251", "1f3441", "5d8291", "7c9da9"])
     beam((0, -1985, 1790), (0, -1915, 2470), 70, 60, green, X)
     box((0, -1990, 1798), (2100, 80, 50), rubber)
     box((0, -1920, 2448), (2100, 80, 50), rubber)
@@ -409,7 +417,7 @@ def hauler():
         rim = i in (0, 6)
         snow.append([V((x+(chance(i, x, 1)-.5)*70, y+(chance(i, x, 2)-.5)*50,
                         2594 if rim or abs(x) > 1000 else 2632+30*chance(i, x))) for x in (-1090, -930, -450, 60, 520, 940, 1085)])
-    skin(snow, ice, Z)
+    skin(snow, ice, Z, tint=lambda i, j, *_: "c4d3dc" if i in (0, 6) or j in (0, 6) else ice)
     for x in (-900, 0, 900):
         box((x, -2096, 2536), (120, 50, 42), amber, 8)
     # Exhaust with a slotted heat shield and a rain cap.
@@ -440,12 +448,22 @@ def hauler():
         for y in (-3260, -2130):
             box((s*1092, y, 1560), (40, 46, 130), rubber)
             box((s*1108, y, 1604), (26, 60, 32), silver)
+        first = len(kit.verts)
         turn((s*815, front-4, 1340), -Y, [(0, 176, iron), (34, 172, steel), (46, 146, ink), (24, 134, "e3a748"),
              (38, 84, amber), (44, 30)], amber, 14)
+        # The lens reflects the sky near the top of the amber reflector.
+        for i, p in enumerate(kit.verts[first:], first):
+            u, v = (1000*p.x-s*815)/134, (1000*p.z-1340)/134
+            radius = u*u+v*v
+            if radius <= 1.001:
+                c = mix("754f25", "f3cc82", max(0, 1-radius))
+                # Leave enough amber in the highlight to keep it out of the snow mask.
+                c = mix(c, "fff2b4", max(0, 1-4*((u+.24)**2+(v-.57)**2)))
+                kit.colors[i] = tuple(k/255 for k in bytes.fromhex(c))+(1,)
         box((s*815, -3588, 1340), (330, 16, 14), iron)
         arch = [(-3440, 950), (-3345, 1130), (-3130, 1232), (-2580, 1262), (-2100, 1236), (-1925, 1110), (-1850, 905)]
         lip = [[V((s*x, y+dy, z-drop)) for x, drop, dy in ((985, 0, 0), (1240, 0, 0), (1282, 22, 0), (1290, 92, 0))] for y, z in arch]
-        skin(lip, green, s*X+Z)
+        skin(lip, green, s*X+Z, tint=lambda i, j, *_: ("68755a", "839073", "738364", "4a5844")[j])
         skin([[V((s*x, y, z-34)) for x in (985, 1288)] for y, z in arch], ink, -Z)
         box((s*1150, -3080, 1262), (120, 130, 74), orange, 14)
         box((s*1060, -3500, 1035), (150, 80, 70), orange, 12)
@@ -456,9 +474,10 @@ def hauler():
         box((s*480, -3586, 868), (100, 28, 28), silver)
         # Window frames, side glass and a quarter light.
         flat([(s*1088, -1940, 1815), (s*1088, -1880, 2450), (s*1088, -570, 2450), (s*1088, -570, 1815)], s*X,
-             glass, tint=["1a2a33", "4f7787", "456b7a", "16242c"])
+             glass, tint=["152731", "517886", "3d6173", "111e28"])
         for y, w in ((-1180, 170), (-930, 60)):
-            flat([(s*1096, y-90, 1850), (s*1096, y+w-90, 1850), (s*1096, y+w+60, 2420), (s*1096, y+60, 2420)], s*X, "5d8494")
+            flat([(s*1096, y-90, 1850), (s*1096, y+w-90, 1850), (s*1096, y+w+60, 2420), (s*1096, y+60, 2420)],
+                 s*X, sheen, tint=["253e4a", "1a303e", "547988", "7296a2"])
         beam((s*1080, -1985, 1780), (s*1080, -1908, 2478), 96, 96, green, X, 14)
         beam((s*1088, -1660, 1800), (s*1088, -1660, 2478), 60, 44, rubber, X)
         box((s*1080, -540, 2130), (90, 130, 700), green, 14)
@@ -547,8 +566,12 @@ def hauler():
             return mix("c9532d", "8e3a20" if t < 0 else "d8744c", abs(t))
         if level > 6 or level == 6 and chance(i, j) > .4:
             return ice
-        c = mix(canvas, faded, .5+t) if t > -.1 else mix(canvas, dark, -t*1.6)
-        return mix(c, "8b9280", .3) if not i%4 and level > 2 else c
+        # Long creases cross the shorter folds between bows. Shade the lower hem.
+        lean = .82*i+.78*level+.9*cos(.63*i)+(j > 9)
+        light = .65*t+.27*sin(lean)+.12*cos(1.38*i-.67*level)
+        c = mix(canvas, faded if light > 0 else dark, min(.85, 1.55*abs(light)))
+        c = mix(c, dark, max(0, .36-.16*level))
+        return mix(c, "8b9280", .21) if not i%4 and level > 2 else c
 
     skin(cloth, canvas, tint=paint)
     for i in (4, 16):
@@ -590,7 +613,8 @@ def hauler():
     box((-660, 3524, 790), (300, 14, 110), sage)
 
     def mud(p, n):
-        return max(0, min(.24, .5-.4*p.z))
+        # Rubber at the contact patch is darker than the dusty sidewall.
+        return max(0, min(.2, .45-.36*p.z, .025+.82*p.z))
 
     save("hauler", .3, dirt=mud)
 
@@ -668,8 +692,14 @@ def interceptor():
         strip([p-Y*long/2, p+Y*long/2], n, wide, color, lift)
 
     grid = [[spot(y, i*360/count)[0] for i in range(count)] for y, *_ in hull]
-    skin(grid, alloy, wrap=True, cell=lambda i, j: slate if i < 3 else pale if i < 4 else
-         belly if 14 <= j <= 21 else alloy)
+    def hull_paint(a, b, i, j):
+        high = sin(b*tau/count)
+        if i < 3:
+            return mix("334454", "667e8c", .5+.5*high)
+        c = pale if i < 4 else belly if 14 <= j <= 21 else alloy
+        return mix(c, "b3c3ca" if high > 0 else "435866", .23*abs(high))
+
+    skin(grid, alloy, wrap=True, tint=hull_paint)
     flat(grid[0], -Y, iron)
     # Pitot tube with its cover, angle vanes and aerials.
     turn((0, -6630, 1450), Y, [(0, 9, red), (70, 16, red), (190, 12, steel), (200, 24)], steel, 6)
@@ -691,15 +721,15 @@ def interceptor():
             patch(-4760, flip(-48+i*9), 20, 20, "b8bfc1", 9)
             if i < 9:
                 patch(-3000, flip(-46+i*11), 18, 18, "7d8c95", 9)
-        patch(-3735, flip(2), 420, 290, seam)
-        patch(-3735, flip(2), 392, 262, "a8b7be", 16)
+        patch(-3735, flip(2), 420, 290, "627480")
+        patch(-3735, flip(2), 392, 262, "a0b0b8", 16)
         for i in range(4):
             patch(-3735, flip(2), 30, 150, "2b3942", 24, i*76-115)
         for d in (-170, 170):
             for h in (-108, 108):
                 patch(-3735, flip(2), 18, 18, iron, 24, d, h)
-        patch(-2360, flip(-10), 260, 200, seam)
-        patch(-2360, flip(-10), 236, 176, "b2bfc5", 16)
+        patch(-2360, flip(-10), 260, 200, "627480")
+        patch(-2360, flip(-10), 236, 176, "a6b6bd", 16)
         patch(-4420, flip(34), 210, 120, seam)
         patch(-4420, flip(34), 190, 100, "93a4ad", 16)
         # Service triangle below the canopy rail.
@@ -719,10 +749,18 @@ def interceptor():
     dome = [[V((w*cos(i*tau/20), y, 1962+h*sin(i*tau/20))) for i in range(11)] for y, w, h, _ in rings]
 
     def reflect(i, j):
+        # The reflection climbs the curved canopy and darkens again at its crown.
         high = sin(j*tau/20)
-        return mix("15212a", mix("2c5160", "86a9b6", max(0, high-.55)*2), min(1, high*1.35))
+        shoulder = .74 + .08*(dome[i][j].y+2500)/1300
+        sky = mix("365769", "82a6b6", max(0, 1-3.4*abs(high-shoulder)))
+        c = mix("10202b", sky, max(0, min(1, 2.5*(high-.27))))
+        # The strips on the two nearest trusses reflect along the upper curve.
+        y = dome[i][j].y
+        reach = max(0, 1-min(abs(y+4000), abs(y))/2150)
+        glare = max(0, 1-7*abs(high-.8-.000045*(y+2500)))
+        return mix(c, "ffe7b4", .93*reach*glare)
 
-    skin(dome, alloy, Z, tint=lambda a, b, i, j: reflect(i, b) if rings[i][3] == glass else rings[i][3])
+    skin(dome, alloy, Z, tint=lambda a, b, i, j: reflect(a, b) if rings[i][3] == glass else rings[i][3])
     for k, w in ((3, 86), (6, 92), (8, 96)):
         ring = dome[k]
         strip([p+Y*36 for p in ring], [(p-V((0, p.y, 1962))).normalized() for p in ring], w, "5f717c", 17)
@@ -759,10 +797,24 @@ def interceptor():
         duct = [frame(*mouth), frame(-1500, 728, 1345, 894, 1764, 84, 60), frame(-300, 650, 1345, 890, 1770, 96),
                 frame(2300, 600, 1343, 890, 1770, 96), frame(3150, 590, 1270, 940, 1758, 120), frame(3800, 640, 1100, 1090, 1720, 130),
                 frame(4500, 740, 960, 1270, 1640, 90), frame(4990, 810, 885, 1410, 1560, 34)]
-        skin(duct, alloy, wrap=True, cell=lambda i, j: "b8c2c6" if not i else belly if 6 <= j <= 9 else alloy)
+        def cowling(a, b, i, j):
+            c = "b4c1c7" if not i else belly if 6 <= j <= 9 else alloy
+            return mix(c, "516673", .42*(1770-duct[a][b].z)/880)
+
+        skin(duct, alloy, wrap=True, tint=cowling)
         flat(duct[-1], Y, iron)
         lip = [frame(*mouth), frame(-1925, *mouth[1:], 34), frame(-1500, 742, 1338, 905, 1752, 60, 90, 60), frame(-700, 742, 1338, 905, 1752, 60, 0, 90)]
-        skin(lip, iron, wrap=True, inside=True, cell=lambda i, j: (silver, "3d4a53", "1c242a")[i])
+
+        def lining(a, b, i, j):
+            # The upper lip catches light. Inside, the lower wall faces the opening.
+            height = (lip[a][b].z-905)/847
+            if not i:
+                return mix("748692", "b7c7ce", height)
+            if i == 1:
+                return mix("172229", "34444e", (1-height)*(1 if a == 1 else .28))
+            return mix("0b1217", "17232a", (1-height)*(1 if a == 2 else .2))
+
+        skin(lip, iron, wrap=True, inside=True, tint=lining)
         flat(lip[-1], -Y, ink)
         plate([(-2330, 1000), (-2180, 940), (-1500, 940), (-1500, 1730), (-2330, 1690)], 684, 702, steel, 5, (Y, Z, s*X))
         # Tactical number and a gun port with soot.
@@ -774,15 +826,15 @@ def interceptor():
             for d, c, w in ((9, "e6a184", 7), (18, "a83420", 0)):
                 m = sum(u for u, _ in path)/len(path), sum(v for _, v in path)/len(path)
                 flat([number(u+(w if u > m[0] else -w), v+(w if v > m[1] else -w))+s*X*d for u, v in path], s*X, c)
-        patch(-2250, flip(30), 520, 120, "5f6b72", 9)
+        patch(-2250, flip(30), 520, 120, "83959f", 9)
         patch(-2250, flip(30), 170, 64, ink, 18, -180)
         # Side seams, covers, louvres and fasteners.
         for y in (-1250, -330, 620, 1560, 2300):
             strip([(s*1345, y, 960), (s*1345, y, 1690)], s*X, 15, seam, 8)
         strip([(s*1345, -1250, 1392), (s*1345, 2300, 1392)], s*X, 14, seam, 14)
         for y, z, w, h in ((-900, 1180, 420, 240), (130, 1150, 520, 270), (1090, 1180, 380, 220), (1920, 1180, 420, 260)):
-            strip([(s*1345, y-w/2, z), (s*1345, y+w/2, z)], s*X, h, seam, 9)
-            strip([(s*1345, y-w/2+13, z), (s*1345, y+w/2-13, z)], s*X, h-26, "a9b7bd", 17)
+            strip([(s*1345, y-w/2, z), (s*1345, y+w/2, z)], s*X, h, "637785", 9)
+            strip([(s*1345, y-w/2+13, z), (s*1345, y+w/2-13, z)], s*X, h-26, "a1afb6", 17)
             for d in (-1, 1):
                 for e in (-1, 1):
                     stud((s*1361, y+d*(w/2-38), z+e*(h/2-38)), s*X, 13, 7, iron)
@@ -839,8 +891,13 @@ def interceptor():
     for x, y in ((-1340, 1600), (1340, 1600), (0, -3480)):
         s = 1 if x > 0 else -1
         p = V((x-105*s, y, 310))
-        lathe(p, X*s, [(0, 178), (12, 276), (58, 310), (152, 310), (198, 276), (210, 186, steel), (188, 172, silver),
+        first = len(kit.verts)
+        lathe(p, X*s, [(0, 178), (12, 276, "22292d"), (58, 310, "171d21"), (152, 310, "22292d"),
+                      (198, 276, "2d3438"), (210, 186, "819196"), (188, 172, "91a2a5"),
                       (176, 84, iron), (214, 66)], rubber, 20)
+        for i, point in enumerate(kit.verts[first:], first):
+            light = min(1, .38+4.4*max(0, point.z))
+            kit.colors[i] = tuple(c*light for c in kit.colors[i][:3])+(1,)
         lathe(p, -X*s, [(0, 180, steel), (-24, 60)], steel, 16)
         for i in range(6):
             a = tau*i/6

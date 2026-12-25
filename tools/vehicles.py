@@ -354,7 +354,12 @@ def hauler():
     for y in (-2570, 1200, 2520):
         turn((-800, y, 540), X, [(0, 88), (560, 96), (650, 196), (950, 196), (1040, 96), (1600, 88)], iron, 6)
         for s in sides:
+            first = len(kit.verts)
             wheel(y, s)
+            # The ground cuts off light at the base of the tread.
+            for i, p in enumerate(kit.verts[first:], first):
+                light = min(1, .36+2.7*max(0, p.z))
+                kit.colors[i] = tuple(c*light for c in kit.colors[i][:3])+(1,)
     # Bumper with a recessed centre, tow eyes and a brush guard.
     plate([(-1220, -3420), (-1220, -3500), (-1060, -3590), (1060, -3590), (1220, -3500), (1220, -3420)],
           605, 915, iron, 22, (X, Y, Z))
@@ -366,13 +371,15 @@ def hauler():
     for y, w, top in ((front, 1030, 1665), (front+70, 1052, 1712), (-2760, 1080, 1752), (rear, 1108, 1772)):
         half = [(w, 985), (w, top-150), (w-26, top-66), (w-94, top-14), (w*.55, top+14), (300, top+24), (268, top+50)]
         grid.append([V((x, y, z)) for x, z in half]+[V((-x, y, z)) for x, z in reversed(half)])
-    skin(grid, green)
+    shoulder = ("53634d", "68775e", "77856a", "859076", "77856a", "738065", "849277")
+    skin(grid, green, tint=lambda i, j, *_: shoulder[min(j, len(grid[i])-1-j)])
     w, top = 1030, 1665
     for path in ([(-w, 985), (-600, 985), (-600, top-28), (-w+94, top-14), (-w+26, top-66), (-w, top-150)],
                  [(w, 985), (600, 985), (600, top-28), (w-94, top-14), (w-26, top-66), (w, top-150)],
                  [(-600, 1600), (600, 1600), (600, top-28), (300, top+24), (268, top+50), (-268, top+50), (-300, top+24), (-600, top-28)],
                  [(-600, 985), (600, 985), (600, 1075), (-600, 1075)]):
-        flat([(x, front, z) for x, z in path], -Y, green)
+        flat([(x, front, z) for x, z in path], -Y, green,
+             tint=[mix("53614a", "7e8b70", (z-985)/730) for x, z in path])
     flat([(-600, front+150, 1075), (600, front+150, 1075), (600, front+150, 1600), (-600, front+150, 1600)], -Y, ink)
     for s in sides:
         flat([(600*s, front, 1075), (600*s, front, 1600), (600*s, front+150, 1600), (600*s, front+150, 1075)], -s*X, dark)
@@ -392,9 +399,10 @@ def hauler():
         box((x, -2010, 1786), (520, 70, 20), ink)
     box((0, -1270, 1400), (2250, 1500, 830), green, 60)
     flat([(-1010, -1978, 1810), (1010, -1978, 1810), (1010, -1912, 2440), (-1010, -1912, 2440)], -Y,
-         glass, tint=["1a2a33", "1a2a33", "4f7787", "4f7787"])
+         glass, tint=["13232e", "162936", "527888", "496f81"])
     for x, w in ((-560, 150), (-330, 60), (420, 210), (700, 60)):
-        flat([(x-90, -1984.5, 1845), (x+w-90, -1984.5, 1845), (x+w+90, -1927, 2400), (x+90, -1927, 2400)], -Y, "5d8494")
+        flat([(x-90, -1984.5, 1845), (x+w-90, -1984.5, 1845), (x+w+90, -1927, 2400), (x+90, -1927, 2400)],
+             -Y, sheen, tint=["294251", "1f3441", "5d8291", "7c9da9"])
     beam((0, -1985, 1790), (0, -1915, 2470), 70, 60, green, X)
     box((0, -1990, 1798), (2100, 80, 50), rubber)
     box((0, -1920, 2448), (2100, 80, 50), rubber)
@@ -409,7 +417,7 @@ def hauler():
         rim = i in (0, 6)
         snow.append([V((x+(chance(i, x, 1)-.5)*70, y+(chance(i, x, 2)-.5)*50,
                         2594 if rim or abs(x) > 1000 else 2632+30*chance(i, x))) for x in (-1090, -930, -450, 60, 520, 940, 1085)])
-    skin(snow, ice, Z)
+    skin(snow, ice, Z, tint=lambda i, j, *_: "c4d3dc" if i in (0, 6) or j in (0, 6) else ice)
     for x in (-900, 0, 900):
         box((x, -2096, 2536), (120, 50, 42), amber, 8)
     # Exhaust with a slotted heat shield and a rain cap.
@@ -440,12 +448,22 @@ def hauler():
         for y in (-3260, -2130):
             box((s*1092, y, 1560), (40, 46, 130), rubber)
             box((s*1108, y, 1604), (26, 60, 32), silver)
+        first = len(kit.verts)
         turn((s*815, front-4, 1340), -Y, [(0, 176, iron), (34, 172, steel), (46, 146, ink), (24, 134, "e3a748"),
              (38, 84, amber), (44, 30)], amber, 14)
+        # The lens reflects the sky near the top of the amber reflector.
+        for i, p in enumerate(kit.verts[first:], first):
+            u, v = (1000*p.x-s*815)/134, (1000*p.z-1340)/134
+            radius = u*u+v*v
+            if radius <= 1.001:
+                c = mix("754f25", "f3cc82", max(0, 1-radius))
+                # Leave enough amber in the highlight to keep it out of the snow mask.
+                c = mix(c, "fff2b4", max(0, 1-4*((u+.24)**2+(v-.57)**2)))
+                kit.colors[i] = tuple(k/255 for k in bytes.fromhex(c))+(1,)
         box((s*815, -3588, 1340), (330, 16, 14), iron)
         arch = [(-3440, 950), (-3345, 1130), (-3130, 1232), (-2580, 1262), (-2100, 1236), (-1925, 1110), (-1850, 905)]
         lip = [[V((s*x, y+dy, z-drop)) for x, drop, dy in ((985, 0, 0), (1240, 0, 0), (1282, 22, 0), (1290, 92, 0))] for y, z in arch]
-        skin(lip, green, s*X+Z)
+        skin(lip, green, s*X+Z, tint=lambda i, j, *_: ("68755a", "839073", "738364", "4a5844")[j])
         skin([[V((s*x, y, z-34)) for x in (985, 1288)] for y, z in arch], ink, -Z)
         box((s*1150, -3080, 1262), (120, 130, 74), orange, 14)
         box((s*1060, -3500, 1035), (150, 80, 70), orange, 12)
@@ -456,9 +474,10 @@ def hauler():
         box((s*480, -3586, 868), (100, 28, 28), silver)
         # Window frames, side glass and a quarter light.
         flat([(s*1088, -1940, 1815), (s*1088, -1880, 2450), (s*1088, -570, 2450), (s*1088, -570, 1815)], s*X,
-             glass, tint=["1a2a33", "4f7787", "456b7a", "16242c"])
+             glass, tint=["152731", "517886", "3d6173", "111e28"])
         for y, w in ((-1180, 170), (-930, 60)):
-            flat([(s*1096, y-90, 1850), (s*1096, y+w-90, 1850), (s*1096, y+w+60, 2420), (s*1096, y+60, 2420)], s*X, "5d8494")
+            flat([(s*1096, y-90, 1850), (s*1096, y+w-90, 1850), (s*1096, y+w+60, 2420), (s*1096, y+60, 2420)],
+                 s*X, sheen, tint=["253e4a", "1a303e", "547988", "7296a2"])
         beam((s*1080, -1985, 1780), (s*1080, -1908, 2478), 96, 96, green, X, 14)
         beam((s*1088, -1660, 1800), (s*1088, -1660, 2478), 60, 44, rubber, X)
         box((s*1080, -540, 2130), (90, 130, 700), green, 14)
@@ -547,8 +566,12 @@ def hauler():
             return mix("c9532d", "8e3a20" if t < 0 else "d8744c", abs(t))
         if level > 6 or level == 6 and chance(i, j) > .4:
             return ice
-        c = mix(canvas, faded, .5+t) if t > -.1 else mix(canvas, dark, -t*1.6)
-        return mix(c, "8b9280", .3) if not i%4 and level > 2 else c
+        # Long creases cross the shorter folds between bows. Shade the lower hem.
+        lean = .82*i+.78*level+.9*cos(.63*i)+(j > 9)
+        light = .65*t+.27*sin(lean)+.12*cos(1.38*i-.67*level)
+        c = mix(canvas, faded if light > 0 else dark, min(.85, 1.55*abs(light)))
+        c = mix(c, dark, max(0, .36-.16*level))
+        return mix(c, "8b9280", .21) if not i%4 and level > 2 else c
 
     skin(cloth, canvas, tint=paint)
     for i in (4, 16):
@@ -590,7 +613,8 @@ def hauler():
     box((-660, 3524, 790), (300, 14, 110), sage)
 
     def mud(p, n):
-        return max(0, min(.24, .5-.4*p.z))
+        # Rubber at the contact patch is darker than the dusty sidewall.
+        return max(0, min(.2, .45-.36*p.z, .025+.82*p.z))
 
     save("hauler", .3, dirt=mud)
 
@@ -668,8 +692,14 @@ def interceptor():
         strip([p-Y*long/2, p+Y*long/2], n, wide, color, lift)
 
     grid = [[spot(y, i*360/count)[0] for i in range(count)] for y, *_ in hull]
-    skin(grid, alloy, wrap=True, cell=lambda i, j: slate if i < 3 else pale if i < 4 else
-         belly if 14 <= j <= 21 else alloy)
+    def hull_paint(a, b, i, j):
+        high = sin(b*tau/count)
+        if i < 3:
+            return mix("334454", "667e8c", .5+.5*high)
+        c = pale if i < 4 else belly if 14 <= j <= 21 else alloy
+        return mix(c, "b3c3ca" if high > 0 else "435866", .23*abs(high))
+
+    skin(grid, alloy, wrap=True, tint=hull_paint)
     flat(grid[0], -Y, iron)
     # Pitot tube with its cover, angle vanes and aerials.
     turn((0, -6630, 1450), Y, [(0, 9, red), (70, 16, red), (190, 12, steel), (200, 24)], steel, 6)
@@ -691,15 +721,15 @@ def interceptor():
             patch(-4760, flip(-48+i*9), 20, 20, "b8bfc1", 9)
             if i < 9:
                 patch(-3000, flip(-46+i*11), 18, 18, "7d8c95", 9)
-        patch(-3735, flip(2), 420, 290, seam)
-        patch(-3735, flip(2), 392, 262, "a8b7be", 16)
+        patch(-3735, flip(2), 420, 290, "627480")
+        patch(-3735, flip(2), 392, 262, "a0b0b8", 16)
         for i in range(4):
             patch(-3735, flip(2), 30, 150, "2b3942", 24, i*76-115)
         for d in (-170, 170):
             for h in (-108, 108):
                 patch(-3735, flip(2), 18, 18, iron, 24, d, h)
-        patch(-2360, flip(-10), 260, 200, seam)
-        patch(-2360, flip(-10), 236, 176, "b2bfc5", 16)
+        patch(-2360, flip(-10), 260, 200, "627480")
+        patch(-2360, flip(-10), 236, 176, "a6b6bd", 16)
         patch(-4420, flip(34), 210, 120, seam)
         patch(-4420, flip(34), 190, 100, "93a4ad", 16)
         # Service triangle below the canopy rail.
@@ -719,10 +749,18 @@ def interceptor():
     dome = [[V((w*cos(i*tau/20), y, 1962+h*sin(i*tau/20))) for i in range(11)] for y, w, h, _ in rings]
 
     def reflect(i, j):
+        # The reflection climbs the curved canopy and darkens again at its crown.
         high = sin(j*tau/20)
-        return mix("15212a", mix("2c5160", "86a9b6", max(0, high-.55)*2), min(1, high*1.35))
+        shoulder = .74 + .08*(dome[i][j].y+2500)/1300
+        sky = mix("365769", "82a6b6", max(0, 1-3.4*abs(high-shoulder)))
+        c = mix("10202b", sky, max(0, min(1, 2.5*(high-.27))))
+        # The strips on the two nearest trusses reflect along the upper curve.
+        y = dome[i][j].y
+        reach = max(0, 1-min(abs(y+4000), abs(y))/2150)
+        glare = max(0, 1-7*abs(high-.8-.000045*(y+2500)))
+        return mix(c, "ffe7b4", .93*reach*glare)
 
-    skin(dome, alloy, Z, tint=lambda a, b, i, j: reflect(i, b) if rings[i][3] == glass else rings[i][3])
+    skin(dome, alloy, Z, tint=lambda a, b, i, j: reflect(a, b) if rings[i][3] == glass else rings[i][3])
     for k, w in ((3, 86), (6, 92), (8, 96)):
         ring = dome[k]
         strip([p+Y*36 for p in ring], [(p-V((0, p.y, 1962))).normalized() for p in ring], w, "5f717c", 17)
@@ -759,10 +797,24 @@ def interceptor():
         duct = [frame(*mouth), frame(-1500, 728, 1345, 894, 1764, 84, 60), frame(-300, 650, 1345, 890, 1770, 96),
                 frame(2300, 600, 1343, 890, 1770, 96), frame(3150, 590, 1270, 940, 1758, 120), frame(3800, 640, 1100, 1090, 1720, 130),
                 frame(4500, 740, 960, 1270, 1640, 90), frame(4990, 810, 885, 1410, 1560, 34)]
-        skin(duct, alloy, wrap=True, cell=lambda i, j: "b8c2c6" if not i else belly if 6 <= j <= 9 else alloy)
+        def cowling(a, b, i, j):
+            c = "b4c1c7" if not i else belly if 6 <= j <= 9 else alloy
+            return mix(c, "516673", .42*(1770-duct[a][b].z)/880)
+
+        skin(duct, alloy, wrap=True, tint=cowling)
         flat(duct[-1], Y, iron)
         lip = [frame(*mouth), frame(-1925, *mouth[1:], 34), frame(-1500, 742, 1338, 905, 1752, 60, 90, 60), frame(-700, 742, 1338, 905, 1752, 60, 0, 90)]
-        skin(lip, iron, wrap=True, inside=True, cell=lambda i, j: (silver, "3d4a53", "1c242a")[i])
+
+        def lining(a, b, i, j):
+            # The upper lip catches light. Inside, the lower wall faces the opening.
+            height = (lip[a][b].z-905)/847
+            if not i:
+                return mix("748692", "b7c7ce", height)
+            if i == 1:
+                return mix("172229", "34444e", (1-height)*(1 if a == 1 else .28))
+            return mix("0b1217", "17232a", (1-height)*(1 if a == 2 else .2))
+
+        skin(lip, iron, wrap=True, inside=True, tint=lining)
         flat(lip[-1], -Y, ink)
         plate([(-2330, 1000), (-2180, 940), (-1500, 940), (-1500, 1730), (-2330, 1690)], 684, 702, steel, 5, (Y, Z, s*X))
         # Tactical number and a gun port with soot.
@@ -774,15 +826,15 @@ def interceptor():
             for d, c, w in ((9, "e6a184", 7), (18, "a83420", 0)):
                 m = sum(u for u, _ in path)/len(path), sum(v for _, v in path)/len(path)
                 flat([number(u+(w if u > m[0] else -w), v+(w if v > m[1] else -w))+s*X*d for u, v in path], s*X, c)
-        patch(-2250, flip(30), 520, 120, "5f6b72", 9)
+        patch(-2250, flip(30), 520, 120, "83959f", 9)
         patch(-2250, flip(30), 170, 64, ink, 18, -180)
         # Side seams, covers, louvres and fasteners.
         for y in (-1250, -330, 620, 1560, 2300):
             strip([(s*1345, y, 960), (s*1345, y, 1690)], s*X, 15, seam, 8)
         strip([(s*1345, -1250, 1392), (s*1345, 2300, 1392)], s*X, 14, seam, 14)
         for y, z, w, h in ((-900, 1180, 420, 240), (130, 1150, 520, 270), (1090, 1180, 380, 220), (1920, 1180, 420, 260)):
-            strip([(s*1345, y-w/2, z), (s*1345, y+w/2, z)], s*X, h, seam, 9)
-            strip([(s*1345, y-w/2+13, z), (s*1345, y+w/2-13, z)], s*X, h-26, "a9b7bd", 17)
+            strip([(s*1345, y-w/2, z), (s*1345, y+w/2, z)], s*X, h, "637785", 9)
+            strip([(s*1345, y-w/2+13, z), (s*1345, y+w/2-13, z)], s*X, h-26, "a1afb6", 17)
             for d in (-1, 1):
                 for e in (-1, 1):
                     stud((s*1361, y+d*(w/2-38), z+e*(h/2-38)), s*X, 13, 7, iron)
@@ -839,8 +891,13 @@ def interceptor():
     for x, y in ((-1340, 1600), (1340, 1600), (0, -3480)):
         s = 1 if x > 0 else -1
         p = V((x-105*s, y, 310))
-        lathe(p, X*s, [(0, 178), (12, 276), (58, 310), (152, 310), (198, 276), (210, 186, steel), (188, 172, silver),
+        first = len(kit.verts)
+        lathe(p, X*s, [(0, 178), (12, 276, "22292d"), (58, 310, "171d21"), (152, 310, "22292d"),
+                      (198, 276, "2d3438"), (210, 186, "819196"), (188, 172, "91a2a5"),
                       (176, 84, iron), (214, 66)], rubber, 20)
+        for i, point in enumerate(kit.verts[first:], first):
+            light = min(1, .38+4.4*max(0, point.z))
+            kit.colors[i] = tuple(c*light for c in kit.colors[i][:3])+(1,)
         lathe(p, -X*s, [(0, 180, steel), (-24, 60)], steel, 16)
         for i in range(6):
             a = tau*i/6
@@ -895,12 +952,35 @@ def watchtower():
     def corners(r, cut, z):
         return [V((x, y, z)) for x, y in ((r, cut-r), (r, r-cut), (r-cut, r), (cut-r, r), (-r, r-cut), (-r, cut-r), (cut-r, -r), (r-cut, -r))]
 
+    def shade(i, amount):
+        kit.colors[i] = tuple(c*(1-amount) for c in kit.colors[i][:3])+(1,)
+
+    def weather(i, amount):
+        # At ground level wet surfaces reflect the blue sky and snow.
+        # Shift the colour in linear light to keep the wall bright behind the guards.
+        if not 0 < round(1000*kit.verts[i].z) <= 2800:
+            shade(i, amount)
+            return
+        r, g, b = (linear(c) for c in kit.colors[i][:3])
+        t = .45*amount*r
+        rgb = r-t, g+(.2126-.0722)/.7152*t, b+t
+        kit.colors[i] = tuple(encoded(c) for c in rgb)+(1,)
+
     def octagon(r, cut, low, high, c, bevel=0):
+        first = len(kit.verts)
         plate([(p.x, p.y) for p in corners(r, cut, 0)], low, high, c, bevel, (X, Y, Z))
+        if c != ice:
+            for i, p in enumerate(kit.verts[first:], first):
+                drop = (high-1000*p.z)/(high-low)
+                if low == 1210:
+                    shade(i, (drop-.5)*.05)
+                else:
+                    weather(i, drop*(.34 if not low else .14))
 
     octagon(1575, 170, 0, 720, plinth, 46)
     # Snow lies on the ledge. Each concrete lift has its own tone and a dark joint.
     skin([corners(1546, 160, 712), corners(1500, 160, 752), corners(1360, 150, 790)], ice, wrap=True, out=Z)
+    first = len(kit.verts)
     lifts = (700, 1190, 2800, 2824, 3880, 3904, 4960, 4984, 5640, 6345)
     for i, (low, high) in enumerate(zip(lifts, lifts[1:])):
         a, b = corners(1375, 160, low), corners(1375, 160, high)
@@ -912,6 +992,18 @@ def watchtower():
                 c = joint if high-low < 40 else mix(concrete, "717d80" if chance(i, j, k) > .5 else "a3aca9", chance(i, j, k, 1)*.5)
                 # Water leaves dark marks below the platform and above the plinth.
                 flat(ring, out, c, [mix(c, "565f5e", t) for t in ((.35, .35, 0, 0) if not i else (0, 0, .4, .4) if i > 7 else (0,)*4)])
+    # Water follows the same path down successive lifts and collects under the joints.
+    joints = [a for a, b in zip(lifts, lifts[1:]) if b-a < 40]
+    for i, p in enumerate(kit.verts[first:], first):
+        runoff = .55+.45*chance(p.x*1000, p.y*1000)
+        z = round(p.z*1000)
+        wet = .24*max(0, 1-(z-lifts[0])/900)+.22*max(0, 1-(lifts[-1]-z)/1100)
+        if z in joints:
+            wet += .17
+        # On the two window faces, the sill keeps the concrete directly below it damp.
+        if abs(p.x) > 1.37 and abs(p.y) < .1:
+            wet += .18 if z in (2800, 4960) else .09 if z in (1190, 3904) else 0
+        weather(i, wet*runoff)
     octagon(1398, 164, 1210, 1390, "d9532b")
     octagon(1402, 166, 5650, 6000, "d9532b")
     for out in (X, Y, -X, -Y):
@@ -921,11 +1013,19 @@ def watchtower():
             return along*x+out*y+Z*z
 
         def trim(x, y, z, w, d, h, c, bevel=0):
+            first = len(kit.verts)
             box(at(x, y, z), (w, d, h), c, bevel, (along, out, Z))
+            if c in (steel, iron, plinth):
+                for i, p in enumerate(kit.verts[first:], first):
+                    weather(i, .18*(.5+(z-p.z*1000)/h))
 
         for z in (1990, 3340, 4430):
             for x in (-1020, -340, 340, 1020):
-                strip([at(x, 1375, z-32), at(x, 1375, z+32)], out, 64, "4a5458", 20)
+                first = len(kit.verts)
+                strip([at(x, 1375, z-32), at(x, 1375, z+32)], out, 64, "697572", 20)
+                for i, p in enumerate(kit.verts[first:], first):
+                    if 1000*p.z > z:
+                        shade(i, .49)
         # Struts with bolted plates carry the platform.
         for x in (-1080, 1080):
             trim(x, 1405, 5860, 230, 36, 330, iron)
@@ -953,7 +1053,7 @@ def watchtower():
                 a, b = [low[j-1].lerp(low[j], t/panes) for t in (k, k+1)]
                 c, d = [high[j-1].lerp(high[j], t/panes) for t in (k, k+1)]
                 sill = .16+.2*chance(j, k)
-                rows = ((0, "3a2415"), (sill, "4a2c18"), (sill+.02, "b9692b"), (.62, "e09a4a"), (1, "f2bd66"))
+                rows = ((0, "261e1b"), (sill, "443023"), (sill+.02, "a75d2d"), (.62, "e8a653"), (1, "efbd77"))
                 for (s, p), (t, q) in zip(rows, rows[1:]):
                     flat([a.lerp(c, s), b.lerp(d, s), b.lerp(d, t), a.lerp(c, t)], face_out, amber, [p, p, q, q])
                 beam(a+face_out*22, c+face_out*22, 74 if k else 110, 70, rubber, face_out)
@@ -965,7 +1065,7 @@ def watchtower():
             for z in (2230, 4720):
                 trim(0, 1410, z, 1640, 90, 380, plinth)
                 trim(0, 1458, z-10, 1440, 14, 220, ink)
-                flat([at(x, 1486, h) for x, h in ((-700, z-108), (700, z-108), (700, z+84), (-700, z+84))], out, glass, ["1c2f38", "1c2f38", "4c7282", "4c7282"])
+                flat([at(x, 1486, h) for x, h in ((-700, z-108), (700, z-108), (700, z+84), (-700, z+84))], out, glass, ["112330", "1c2e36", "477284", "5b8292"])
                 for x in (-300, 300):
                     trim(x, 1482, z-10, 44, 50, 230, iron)
                 plate([(1400, z+190), (1560, z+165), (1560, z+140), (1400, z+140)], -850, 850, iron, 0, (out, Z, along))
@@ -985,10 +1085,13 @@ def watchtower():
             box((s*1738, x, 6980), (30, 40, 540), "4b5961")
 
     # Armoured door in a concrete frame. The runway breaker mounts on this side.
+    first = len(kit.verts)
     box((0, -1470, 1240), (1340, 360, 2480), plinth, 40)
     box((0, -1650, 1180), (1090, 40, 2300), iron, 14)
     box((0, -1672, 1150), (950, 44, 2180), "56646a", 16)
     box((0, -1698, 660), (760, 20, 860), olive, 8)
+    for i, p in enumerate(kit.verts[first:], first):
+        weather(i, .28*max(0, 1-p.z/.55))
     box((0, -1700, 1740), (800, 14, 560), ink)
     for i in range(6):
         beam((-390, -1722, 1510+92*i), (390, -1722, 1510+92*i), 12, 80, steel, (Y*.6+Z).normalized())
@@ -1080,8 +1183,15 @@ def hangar():
     ys = [-8220+2055*i for i in range(9)]
     skin([[V((x, y, z)) for x, z in shell] for y in ys], ice, tint=lambda i, j, *_:
          ice if min(j, len(shell)-1-j) > (1 if chance(i, j) > .45 else 2) else "77858c")
+    first = len(kit.verts)
     skin([[V((x, y, z)) for x, z in ceiling] for y in ys], liner, inside=True,
          cell=lambda i, j: mix(liner, "66737a", .8*chance(i, j)) if (i+j) % 2 else mix(liner, "98a3a6", .6*chance(i, j)))
+    # A little warm light reaches the liner above the six strip lamps.
+    for i, p in enumerate(kit.verts[first:], first):
+        dx = max(0, abs(abs(p.x)-4)-1.36)
+        dy = min(abs(p.y), abs(abs(p.y)-4))
+        glow = max(0, 1-.12*(dx*dx+dy*dy))
+        kit.colors[i] = tuple(.87*c+glow*t for c, t in zip(kit.colors[i], (.206, .141, .058)))+(1,)
     for y in (-8220, 8220):
         for a, b, c, d in zip(shell, shell[1:], ceiling[1:], ceiling):
             e, f = [(u[0]*.4+v[0]*.6, u[1]*.4+v[1]*.6) for u, v in ((a, d), (b, c))]
@@ -1096,8 +1206,9 @@ def hangar():
             down = (q-p).cross(Y).normalized()
             down = down if down.z < 0 else -down
             for side in sides:
-                flat([p-down*80+Y*side*32, q-down*80+Y*side*32, q+down*150+Y*side*32, p+down*150+Y*side*32], Y*side, frame)
-            flat([p+down*150-Y*85, q+down*150-Y*85, q+down*150+Y*85, p+down*150+Y*85], down, steel)
+                flat([p-down*80+Y*side*32, q-down*80+Y*side*32, q+down*150+Y*side*32, p+down*150+Y*side*32],
+                     Y*side, frame, ["2d3b44", "2d3b44", "52616a", "52616a"])
+            flat([p+down*150-Y*85, q+down*150-Y*85, q+down*150+Y*85, p+down*150+Y*85], down, "75858d")
     for s in sides:
         for x, z in ((900, 7010), (2550, 6800), (4100, 6540), (5600, 6010), (6900, 5500)):
             box((s*x, 0, z), (90, 15900, 130), "5d6b73")
@@ -1118,7 +1229,8 @@ def hangar():
             for x, z in nodes[1:]:
                 h = 1 if z < 5000 else -1
                 for side in sides:
-                    flat([(s*x-240, y+side*52, z-h*10), (s*x+240, y+side*52, z-h*10), (s*x+120, y+side*52, z+h*250), (s*x-120, y+side*52, z+h*250)], Y*side, "56656d")
+                    flat([(s*x-240, y+side*52, z-h*10), (s*x+240, y+side*52, z-h*10), (s*x+120, y+side*52, z+h*250), (s*x-120, y+side*52, z+h*250)],
+                         Y*side, "56656d", ["35454e", "35454e", "677981", "677981"])
             # Lamps in folded reflectors. The game puts a luminous strip below each.
             plate([(-150, 4352), (150, 4352), (70, 4500), (-70, 4500)], 4000-1420, 4000+1420, "3c4950", 0, (Y, Z, s*X), (0, y, 0))
             strip([(s*2640, y, 4352), (s*5360, y, 4352)], -Z, 230, "e8b866", 10)
@@ -1135,10 +1247,37 @@ def hangar():
     def part(profile, length):
         return [p for p in profile if p[0] <= length]+[(length, 0)]*(profile[-1][0] > length)
 
+    def cladding(origin, across, out, height, profile, color):
+        # Water runs down the folds. Dirt builds up at the kerb and beside the posts.
+        first = len(kit.verts)
+        pressed(origin, Z, across, out, height, profile, color)
+        ridge = max(depth for h, depth in profile)
+        for i, p in enumerate(kit.verts[first:], first):
+            along = p.dot(across)
+            low = 1-(1000*p.z-origin[2])/height
+            wet = chance(1000*along, *origin)
+            depth = (p*1000-V(origin)).dot(out)
+            shade = .03*wet+.005*(ridge-depth)-.07
+            if across == Y:
+                shade += .11*max(0, 1-abs(along-2*round(along/2))/.28)
+            if color == wall and p.z < 1.8:
+                # Light reflected from the ground balances the shadow under the eaves.
+                # Keep the mean linear colour of each fold up to standing height.
+                t = (1800-origin[2])/(2*height)
+                kit.colors[i] = tuple(encoded((linear(c)-t*linear(c*(1-shade)))/(1-t))
+                                      for c in kit.colors[i][:3])+(1,)
+                continue
+            shade += low*(.055+.13*wet)
+            glow = 0
+            if color == liner:
+                dy = min(abs(p.y), abs(abs(p.y)-4))
+                glow = (1-low)*max(0, 1-.31*dy)
+            kit.colors[i] = tuple(c*(1-shade)+t*glow for c, t in zip(kit.colors[i], (.142, .088, .032)))+(1,)
+
     for s in sides:
         # Side walls: folded sheet outside, panels inside, a kerb and a painted rail.
-        pressed((s*8150, -8000, 860), Z, Y, s*X, 3760, corrugation, wall)
-        pressed((s*7850, -8000, 860), Z, Y, -s*X, 3600, panels, liner)
+        cladding((s*8150, -8000, 860), Y, s*X, 3760, corrugation, wall)
+        cladding((s*7850, -8000, 860), Y, -s*X, 3600, panels, liner)
         box((s*8000, 0, 440), (376, 16040, 880), "46525a", 16)
         box((s*8000, 0, 3320), (420, 16040, 210), "d9532b")
         for y in range(-8000, 8001, 2000):
@@ -1169,8 +1308,11 @@ def hangar():
         strip([(s*7805, -3180, 1800), (s*7805, -2820, 1800)], -s*X, 130, white, 8)
         # Gable frames, seen from both sides.
         y = 8000*s
+        gable = [(7950, 4430)]+inner[1:-1]+[(-7950, 4430)]
         for side in sides:
-            flat([(x, y+side*100, z) for x, z in [(7950, 4430)]+inner[1:-1]+[(-7950, 4430)]], Y*side, dark if side == s else liner)
+            low, high = ("46535a", dark) if side == s else (liner, "55636a")
+            flat([(x, y+side*100, z) for x, z in gable], Y*side, low,
+                 [mix(low, high, (z-4430)/2610) for x, z in gable])
         for i in range(-4, 5):
             h = 2700-max(0, abs(i)*1620-1080)*.2
             box((1620*i, y, 4460+h/2), (70, 244, h), steel)
@@ -1187,7 +1329,7 @@ def hangar():
     for s in sides:
         x = 6800*s
         box((x, -7990, 2165), (2370, 200, 4300), "62727b")
-        pressed((x-1180, -8116, 60), Z, X, -Y, 4180, [(h*.421, d) for h, d in part(corrugation, 5600)], wall)
+        cladding((x-1180, -8116, 60), X, -Y, 4180, [(h*.421, d) for h, d in part(corrugation, 5600)], wall)
         for h, w, z in ((2400, 230, 150), (2400, 180, 1560), (2400, 210, 4215)):
             box((x, -8060, z), (h, 250, w), "56656d")
             box((x, -7900, z), (h, 60, w), "56656d")
@@ -1222,10 +1364,13 @@ def hangar():
     for i in range(-4, 5):
         x = 1100*i
         box((x, -8000, 5450), (1020, 310, 815), rubber)
+        light = .68+.32*chance(i) if i else 0
+        base = mix("704323", "ca7d37", light)
+        head = mix("bd8343", "ffcf85", light)
         for side in sides:
             y = -8000+side*176
             flat([(x+dx, y, z) for dx, z in ((-450, 5095), (450, 5095), (450, 5800), (-450, 5800))], Y*side,
-                 amber, ["c98338", "c98338", "f6c878", "f6c878"] if (i*7) % 5 else ["7a4a22", "7a4a22", "b9803f", "b9803f"])
+                 amber, [base, base, head, head])
             box((x, y+side*8, 5560), (900, 34, 40), frame)
             if side < 0:
                 box((x, y+side*8, 5450), (40, 50, 710), frame)
@@ -1233,12 +1378,12 @@ def hangar():
 
     # 2.6 m service exit, lintel at 2.98 m. The number board sits at y = 7820.
     for x, w in ((-8000, 11540), (6460, 1540)):
-        pressed((x, 8150, 860), Z, X, Y, 3760, part(corrugation, w), wall)
-        pressed((x, 7850, 860), Z, X, -Y, 3600, part(panels, w), liner)
+        cladding((x, 8150, 860), X, Y, 3760, part(corrugation, w), wall)
+        cladding((x, 7850, 860), X, -Y, 3600, part(panels, w), liner)
         box((x+w/2, 8000, 440), (w, 376, 880), "46525a")
         strip([(x, 7850, 3320), (x+w, 7850, 3320)], -Y, 210, "c74c29", 22)
-    pressed((3540, 8150, 3220), Z, X, Y, 1400, part(corrugation, 2920), wall)
-    pressed((3540, 7850, 3220), Z, X, -Y, 1240, part(panels, 2920), liner)
+    cladding((3540, 8150, 3220), X, Y, 1400, part(corrugation, 2920), wall)
+    cladding((3540, 7850, 3220), X, -Y, 1240, part(panels, 2920), liner)
     for x in (-7000, -4430, 0, 1900, 6900):
         box((x, 7850, 2250), (60, 90, 4500), frame)
         box((x, 7796, 2250), (190, 28, 4500), steel)
@@ -1253,6 +1398,13 @@ def hangar():
     for side in sides:
         box((5000, 7980+side*202, 3110), (1240, 60, 120), rubber)
         strip([(4440, 7980+side*232, 3110), (5560, 7980+side*232, 3110)], Y*side, 72, amber, 8)
+    # Keep the contact shadow on the feet, clear of the tall outside panels.
+    feet = {i for ring in kit.faces if all(kit.verts[j].z < .32 for j in ring) for i in ring}
+    for i, p in enumerate(kit.verts):
+        if p.z < .32 and kit.normals[i].z < .6:
+            if max(abs(p.x), abs(p.y)) > 8 and i not in feet:
+                continue
+            kit.colors[i] = tuple(c*(.78+.22*p.z/.32) for c in kit.colors[i][:3])+(1,)
     save("hangar", .36, eye=3.4, hollow=True, depth=.7)
 
 

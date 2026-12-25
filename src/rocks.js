@@ -10,7 +10,7 @@ export function outcrop({x,y,z,w,h,d}) {
     const r=.97+.09*Math.sin(a*8+b*6+x)*Math.cos(c*6+z)+.065*Math.sin(c*13+b*7)
     pos.setXYZ(i,a*r,Math.sign(b)*Math.pow(Math.abs(b),.76)*r,c*r)
     // Depressions receive less sky light, especially near the ground.
-    shade[i]=(.54+.52*T.MathUtils.smoothstep(r,.82,1.08))*(.75+.25*T.MathUtils.smoothstep(b,-.1,.38))
+    shade[i]=(.78+.4*T.MathUtils.smoothstep(r,.82,1.08))*(.94+.06*T.MathUtils.smoothstep(b,-.1,.36))
   }
   geo.computeVertexNormals()
   // A person can stand 0.36 m from the edge of the block. The waves add up to 12 %, so limit wide rocks.

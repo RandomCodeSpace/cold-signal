@@ -5,7 +5,8 @@ from random import Random
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-from blender_mesh import (X, Y, Z, V, assemble, block, chips, cord, cylinder, emit, export, face, finish, loft,
+import blender_mesh as kit
+from blender_mesh import (X, Y, Z, V, assemble, blend, block, chips, cord, cylinder, emit, export, face, finish, loft,
                           oval, rod, rounded, split, stencil, tile, turn, weather)
 
 finish("Painted metal", .18, .64, "")
@@ -319,6 +320,26 @@ for name in ("K9","M12","SR4"):
             turn((length-46,28,41),X,[(0,23),(20,23),(20,19),(26,19),(26,23),(46,23),(46,10,ink)],iron,10)
     prop(name,.12,170)
 
+
+def glazing(make, *args):
+    """The upper part of the pane reflects the sky. The lower part reflects the ground."""
+    first = len(kit.verts)
+    make(*args)
+    points = kit.verts[first:]
+    low, high = min(p.z for p in points), max(p.z for p in points)
+    for i, p in enumerate(points, first):
+        n = kit.normals[i]
+        height = (p.z-low)/(high-low)
+        # The horizon curves around the canopy. On flat glass it slopes a little.
+        if make is loft:
+            rise = .57*n.z + .43*height - .52 - .06*n.y + .025*n.x
+        else:
+            rise = height - .49 + .06*n.z + .048*p.y
+        sky = blend("557786","37586a",max(0,min(1,1.55*(rise-.18))))
+        color = blend("192b38",sky,max(0,min(1,.5+(3.5 if make is loft else 1.16)*rise)))
+        kit.colors[i] = tuple(v/255 for v in bytes.fromhex(color)) + (1,)
+
+
 # The tail, glass and engine fairings follow the shape of the fuselage.
 loft([((0,-7220,893),89,133),((0,-6800,859),161,202),((0,-3510,427),391,370),
       ((0,-2360,222),591,540),((0,-1780,93),933,857),((0,-950,0),1157,1108),
@@ -329,8 +350,8 @@ plate([(-7510,2240),(-7550,2452),(-7140,2444),(-7019,2242)],-99,99,orange)
 box((0,-6010,824),(2920,582,94),green,32)
 turn((0,0,991),Z,[(0,435),(220,363),(249,125),(636,125)],iron)
 cylinder((0,0,1450),Z,88,426,rubber)
-loft([((0,1443,231),1148,774),((0,1870,102),1142,924),((0,2495,28),1026,900),
-      ((0,3038,-124),763,621),((0,3402,-290),489,356),((0,3501,-350),368,202)],X,glass,18)
+glazing(loft,[((0,1443,231),1148,774),((0,1870,102),1142,924),((0,2495,28),1026,900),
+              ((0,3038,-124),763,621),((0,3402,-290),489,356),((0,3501,-350),368,202)],X,glass,18)
 # The centre post follows the glass all the way down to the nose.
 cord([(0,1570,1020),(0,2050,1024),(0,2680,916),(0,3260,467),(0,3570,31),(0,3610,-203)],54,green,8)
 turn((0,3210,-608),Y,[(0,211),(194,226),(255,186,iron),(273,144,silver),(291,133)],rubber,14)
@@ -339,9 +360,9 @@ for s in sides:
     x=1140*s
     for t in (-900,-15,882):
         box((x,t,76),(104,803,1634),iron,41)
-        box((x*1.042,t,120),(58,735,1510),olive,19)
-        box((x*1.072,t,427),(99,640,606),rubber,48)
-        box((x*1.089,t,427),(94,557,518),glass,44)
+        box((x*1.042,t,120),(58,735,1510),"485746",19)
+        block((x*1.072,t,427),(99,640,606),"283332",48,wear=.13)
+        glazing(box,(x*1.089,t,427),(94,557,518),glass,44)
         box((x*1.08,t,0),(67,725,120),orange)
         box((x*1.088,t-171,-125),(41,161,42),silver,9)
     # Windscreen pillars, lower seal and wipers.
@@ -351,8 +372,9 @@ for s in sides:
           (s*1042,1355,-241)],52,olive,8)
     cord([(s*1035,1355,-241),(s*1094,1810,-238),(s*970,2437,-293),(s*754,2972,-327),
           (s*498,3382,-306),(s*351,3554,-283),(0,3620,-212)],49,green,8)
-    rod((s*205,3601,-86),(s*564,3284,173),19,rubber)
-    rod((s*346,3447,54),(s*662,3178,238),24,iron)
+    loft([((s*155,3599,-219),19,19),((s*204,3582,-89),19,19),((s*304,3524,-14),19,19),
+          ((s*513,3311,145),19,19)],Z,rubber,6)
+    rod((s*340,3450,51),(s*640,3133,227),23,iron,7)
     box((s*579,2890,-621),(182,316,87),orange,18)
     for t in (-900,-15,882):
         box((s*1217,t,-677),(34,653,48),green)
@@ -385,12 +407,95 @@ cylinder((0,0,0),X,135,131,steel)
 emit("Fan")
 
 
+def fabric(rows):
+    """Carry the shading across the folds of a single sheet."""
+    normals = []
+    for j, row in enumerate(rows):
+        line = []
+        for i in range(len(row)):
+            across = row[min(i+1,len(row)-1)][0] - row[max(i-1,0)][0]
+            up = rows[min(j+1,len(rows)-1)][i][0] - rows[max(j-1,0)][i][0]
+            line.append(across.cross(up).normalized())
+        normals.append(line)
+    for j in range(1,len(rows)):
+        for i in range(1,len(rows[j])):
+            corners = ((j-1,i-1),(j-1,i),(j,i),(j,i-1))
+            face([rows[a][b][0] for a,b in corners],canvas,[normals[a][b] for a,b in corners],
+                 [rows[a][b][1] for a,b in corners])
+
+
+def curtains(side):
+    """The lining stays flat. The outer canvas is tight at the posts and rails."""
+    def rim(y):
+        return [V((-side*x,side*y,z)) for x,z in ((-2505,939),(2505,939),(2505,3657),(-2505,3657))]
+
+    back, front = rim(1462), rim(1588)
+    face(back[::-1],green)
+    for i in range(4):
+        face([back[i-1],back[i],front[i],front[i-1]],green)
+
+    edges = (-2505,-1245,0,1245,2505)
+    for bay,(left,right) in enumerate(zip(edges,edges[1:])):
+        phase = 2.37*bay + side
+        cloth = []
+        for z in (939,1190,1370,1730,2170,2610,2870,3040,3657):
+            v = max(0,min(1,(z-1190)/1850))
+            slack = min(1,4*v,4*(1-v))
+            row = []
+            for u in (0,.1,.3,.5,.71,.89,1):
+                sag = sin(tau*u/2)*slack
+                # Loose cloth hangs in broad folds. Narrow creases pull towards the corners.
+                fold = sin(9*u+4*v+phase+1.4*sin(3*v+phase)) + .55*cos(18*u-6*v-.7*phase)
+                pull = fold*min(1,2*sag)
+                x = left + (right-left)*u + 92*sag*sin(5*v+phase)
+                depth = 10*sag + 12*pull
+                shade = blend(green,"88866c" if pull>0 else "303b30",.52*abs(pull))
+                shade = blend(shade,"333a32",.4*(1-slack))
+                row.append((V((-side*x,side*(1588+depth),z-22*sag)),shade))
+            cloth.append(row)
+        fabric(cloth)
+
+
+def roll(x, side):
+    """The rolled top edge sags between the posts. Both ends tuck into the curtain."""
+    rows = []
+    for j,(z,depth,shade) in enumerate(((3045,-6,"4f513f"),(3094,32,"6b6b52"),(3185,44,canvas),
+                                       (3292,32,"a59d7b"),(3336,-6,"76775b"))):
+        row = []
+        for u in (0,.06,.27,.49,.73,.94,1):
+            bend = sin(15*u+.51*j+x*.004+side)
+            y = -6 if u in (0,1) or depth < 0 else depth+7*bend
+            drop = sin(tau*u/2)*(12+8*cos(x*.005)+8*bend)
+            p = V((x-side*994*(u-.5),side*(1588+y),z-drop))
+            row.append((p,blend(shade,"474e3c",.16*(1-bend))))
+        rows.append(row)
+    fabric(rows)
+
+
+def headlamp(side):
+    """A dished reflector sits behind the rounded lens and the dark rubber seal."""
+    first = len(kit.verts)
+    turn((5480,side*1218,1431),X,[(0,202,iron),(42,202,steel),(57,177,"263033"),
+         (55,152),(70,117),(78,57)],tan,16)
+    for i, p in enumerate(kit.verts[first:],first):
+        u, v = (1000*p.y-side*1218)/152, (1000*p.z-1431)/152
+        radius = u*u + v*v
+        if radius > 1.001:
+            continue
+        shine = max(0,1-6*((u+.24)**2+(v-.66)**2))
+        color = blend("49473d","d8c598",max(0,min(1,.8-radius-.6*v)))
+        color = blend(color,"fff8e5",shine)
+        kit.colors[i] = tuple(c/255 for c in bytes.fromhex(color)) + (1,)
+
+
 # Truck bed faces west. Its origin is below the center of the cargo floor.
 box((0,0,641),(5040,3110,655),iron,44)
 box((0,0,3730),(5100,3240,163),olive,47)
 box((3941,0,1300),(2890,3016,1391),olive,65)
 box((3860,0,2290),(2585,3000,2309),green,45)
-box((3860,0,3022),(2438,3037,856),glass,51)
+# A slight bow in the windows catches the sky above the belt line.
+pane = [(1494,2594),(1516,2617),(1523,2928),(1524,3000),(1523,3072),(1515,3427),(1494,3450)]
+glazing(plate,pane+[(-y,z) for y,z in reversed(pane)],2641,5079,glass)
 box((3820,0,3524),(2727,3165,129),iron,41)
 for t in range(17):
     box((-2350+t*293,0,974),(282,2962,46),steel if t%3 else iron)
@@ -399,7 +504,7 @@ for x in (-2440,-1245,0,1245,2440):
 for side in sides:
     y=side*1525
     # Steel uprights, tie-downs and canvas seats lining the cargo bay.
-    box((0,y,2298),(5010,126,2718),green)
+    curtains(side)
     for z in (1120,1690,2410,3114):
         box((0,y*.95,z),(5052,77,74),iron,8)
         box((0,y*.92,z+17),(5052,18,16),steel)
@@ -410,11 +515,11 @@ for side in sides:
             cylinder((x,y*.87,z),-side*Y,22,26,rubber,8)
         rod((x,side*1340,3121),(x,side*979,3532),49,steel)
     for x in (-1860,-610,600,1845):
-        box((x,y*.89,1585),(1020,233,128),olive,43)
-        box((x,y*.92,1962),(1009,117,527),canvas,48)
+        pad((x,y*.89,1585),(1020,233,128),olive,40,soft=True)
+        pad((x,y*.92,1962),(1009,527,117),canvas,44,(side*X,Z,-side*Y),True)
         for h in (-362,362):
-            box((x+h,y*.861,2494),(82,25,1566),rubber,10)
-            box((x+h,y*.849,2728),(128,40,154),steel,11)
+            box((x+h,y*.861,2494),(82,25,1566),rubber)
+            pad((x+h,y*.849,2728),(128,154,40),steel,9,(side*X,Z,-side*Y))
             box((x+h,y*.834,2728),(88,24,87),ink)
             box((x+h,y*.817,2669),(84,17,293),tan)
         box((x,y*.86,1861),(1054,30,55),iron)
@@ -426,15 +531,22 @@ for side in sides:
     for z in (1070,3470):
         box((0,side*1608,z),(5074,102,112),iron)
     for x in (-1850,-620,620,1850):
-        box((x,side*1596,1210),(990,44,111),olive)
-        box((x,side*1592,3190),(994,39,293),canvas)
+        pad((x,side*1596,1210),(990,111,44),olive,12,(-side*X,Z,side*Y))
+        roll(x,side)
+    # An odd number of facets puts a flat section of tread on the road.
+    facets = 19
+    axle = 554*cos(tau/(2*facets))
     for x in (-1420,41,4375):
-        turn((x,side*1220,569),Y*side,[(0,436),(77,554),(378,554),(417,469),
-             (429,373,steel),(454,352,olive),(472,154)],rubber,18)
-        cylinder((x,y*1.11,569),side*Y,44,131,iron,12)
+        first = len(kit.verts)
+        turn((x,side*1220,axle),Y*side,[(0,436),(77,554,"171d20"),(376,554,"21272b"),
+             (425,488,"272d30"),(447,354,steel),(466,333,"465544"),(451,154)],rubber,facets)
+        for i in range(first,len(kit.verts)):
+            light = min(1,.46+2.5*kit.verts[i].z)
+            kit.colors[i] = tuple(c*light for c in kit.colors[i][:3]) + (1,)
+        cylinder((x,side*1666,axle),side*Y,71,131,iron,12)
         for j in range(8):
             a=j*tau/8
-            cylinder((x+251*cos(a),side*1682,569+251*sin(a)),Y*side,42,34,steel,6)
+            cylinder((x+251*cos(a),side*1673,axle+251*sin(a)),Y*side,51,34,steel,6)
     for x in (-684,4375):
         box((x,side*1595,1173),(2704 if x<0 else 1370,335,103),iron,22)
     # Mirror brackets, door seams and service panels.
@@ -442,15 +554,16 @@ for side in sides:
         box((x,side*1501,2728),(54,67,1327),rubber)
     box((3860,side*1513,2531),(2274,50,94),olive)
     for i in range(6):
-        box((4690,side*1512,1417+89*i),(855,48,48),rubber)
+        plate([(-24,-24),(24,-24),(24,-8),(-12,24)],-427,427,rubber,
+              axes=(side*Y,Z,X),origin=(4690,side*1512,1417+89*i))
     for z in (2574,3203):
         rod((4970,side*1480,z),(4880,side*1840,z),30,iron)
     box((4880,side*1840,2880),(163,282,735),iron,45)
-    box((4792,side*1840,2880),(31,212,625),steel,14)
+    glazing(box,(4792,side*1840,2880),(31,212,625),steel,14)
     for t in (-1035,1057):
         box((t,y*.735,1034),(142,222,40),iron,8)
     box((4185,y,3032),(102,99,896),iron)
-    box((3950,y,2105),(968,20,243),rubber)
+    pad((3950,y,2105),(968,243,20),rubber,7,(-side*X,Z,side*Y))
     box((3900,y*1.012,2134),(408,47,58),steel,8)
     for x in (-2401,2401):
         for z in (1778,1918,2058,2198):
@@ -464,15 +577,19 @@ for side in sides:
 # The cab front projects beyond the engine panel. Keep the grille outside it.
 box((5390,0,1431),(97,1894,993),ink,35)
 for i in range(8):
-    box((5443,0,1048+i*107),(53,1826,42),steel)
-box((5160,0,2984),(64,2880,829),glass,21)
+    plate([(-26,-21),(14,-21),(26,-11),(26,8),(11,21),(-26,21)],-913,913,steel,
+          axes=(X,Z,Y),origin=(5443,0,1048+i*107))
+glazing(plate,[(5128,2570),(5178,2570),(5195,2587),(5197,2888),(5196,2960),
+               (5192,3032),(5180,3378),(5160,3399),(5128,3399)],-1440,1440,glass,0,(X,Z,Y))
 box((5202,0,2983),(49,108,850),iron)
-box((5419,0,712),(244,3198,253),iron,22)
+# Pressed channel in the face of the bumper.
+plate([(5297,586),(5521,586),(5541,606),(5541,638),(5525,654),(5525,771),
+       (5541,787),(5541,818),(5521,838),(5297,838)],-1599,1599,iron,axes=(X,Z,Y))
 for side in sides:
-    rod((5222,side*226,2573),(5222,side*917,3027),26,rubber)
+    rod((5210,side*226,2573),(5215,side*917,3027),26,rubber)
     box((5412,side*1218,1354),(148,513,652),rubber,31)
-    turn((5480,side*1218,1431),X,[(0,202),(45,202),(61,155,tan),(78,145)],steel,14)
-    box((5490,side*1218,1128),(62,346,89),orange,10)
+    headlamp(side)
+    pad((5490,side*1218,1128),(346,89,62),orange,13,(Y,Z,X),True)
     box((-2522,side*1510,1414),(87,174,442),rubber,18)
     for z,colour in ((1314,red),(1514,amber)):
         box((-2576,side*1510,z),(46,137,159),colour,12)

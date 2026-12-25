@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { ground } from './mission.js'
+import { ground, level, eye } from './mission.js'
 
 const front=new T.Vector3(0,0,1),along=new T.Vector3(),middle=new T.Vector3()
 const facing=new T.Quaternion(),spin=new T.Quaternion()
@@ -18,60 +18,102 @@ function radial(ctx,x,y,r,stops) {
   ctx.fillStyle=fill
   ctx.fillRect(0,0,128,128)
 }
-export const flakeTexture=()=>painted(ctx=>radial(ctx,64,64,62,[[0,'#fff'],[.35,'#fffc'],[1,'#fff0']]))
-// Six uneven spikes. The view turns the sprite for each shot.
-export const flashTexture=()=>painted(ctx=>{
-  ctx.translate(64,64)
-  for(const [i,size] of [62,37,54,41,60,33].entries()) {
-    ctx.save()
-    ctx.rotate(i*Math.PI/3+.13*(i%2))
-    const fill=ctx.createLinearGradient(0,0,size,0)
-    fill.addColorStop(0,'#fff')
-    fill.addColorStop(.4,'#fffa')
-    fill.addColorStop(1,'#fff0')
-    ctx.fillStyle=fill
-    ctx.beginPath()
-    ctx.moveTo(0,-9)
-    ctx.quadraticCurveTo(size*.4,-6,size,0)
-    ctx.quadraticCurveTo(size*.4,6,0,9)
-    ctx.fill()
-    ctx.restore()
-  }
-  ctx.translate(-64,-64)
-  radial(ctx,64,64,27,[[0,'#fff'],[.4,'#fffc'],[1,'#fff0']])
-})
-export const smokeTexture=()=>painted(ctx=>{
-  for(let i=0;i<13;i++) {
-    const a=i*2.4,r=i?10+i*1.7:0
-    radial(ctx,64+Math.cos(a)*r,64+Math.sin(a)*r,31-(i%4)*3,[[0,'#ffffff3c'],[.55,'#ffffff1c'],[1,'#fff0']])
-  }
-})
 const ringTexture=()=>painted(ctx=>radial(ctx,64,64,62,[[0,'#fff6'],[.16,'#fff0'],[.6,'#fff0'],[.8,'#fffc'],[1,'#fff0']]))
 
-// Rain rings on open ground near the player. Each ring moves to a new place when it fades.
-export function createSplashes(scene,covered) {
-  const size=140,rings=pool(scene,size,new T.PlaneGeometry().rotateX(-Math.PI/2),
-    new T.MeshBasicMaterial({toneMapped:false,map:ringTexture(),color:0xcfe4f4,transparent:true,opacity:.9,blending:T.AdditiveBlending,depthWrite:false}))
-  const drops=Array.from({length:size},(_,i)=>({x:0,y:-99,z:0,age:i/size,span:0}))
+function ripple() {
+  const map=painted(ctx=>{
+    for(let i=0;i<22;i++) {
+      const a=i*.286
+      for(const side of [-1,1]) {
+        ctx.strokeStyle=side<0?'#152837':'#c0dadf'
+        ctx.lineWidth=1.6+.8*Math.sin(i*3)
+        ctx.beginPath()
+        ctx.arc(64,64,53+side*1.3+Math.sin(i*4),a,a+.19+.08*Math.cos(i*7))
+        ctx.stroke()
+      }
+    }
+  })
+  const material=new T.ShaderMaterial({
+    transparent:true,depthWrite:false,uniforms:{map:{value:map}},
+    vertexShader:`
+      varying vec2 tile;
+      varying float opacity;
+      void main(){
+        tile=uv;
+        opacity=instanceColor.r;
+        gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
+      }`,
+    fragmentShader:`
+      uniform sampler2D map;
+      varying vec2 tile;
+      varying float opacity;
+      void main(){
+        vec4 wave=texture2D(map,tile);
+        gl_FragColor=vec4(wave.rgb*${level.id===3?'.26':'1.'},wave.a*opacity);
+        #include <colorspace_fragment>
+      }`
+  })
+  material.map=map
+  return material
+}
+
+function dropCrowns(scene,capacity) {
+  const crown=new T.BufferGeometry(),vertices=[]
+  for(let i=0;i<13;i++) {
+    const a=i*6.28/13,x=Math.cos(a),z=Math.sin(a),h=.42+.29*Math.sin(i*9)
+    const u=Math.cos(a+.49),v=Math.sin(a+.49)
+    vertices.push(x*.17,0,z*.17,x*.44,h,z*.44,u*.17,0,v*.17,
+      x*.17,0,z*.17,x*.32,.16,z*.32,u*.32,.16,v*.32,
+      x*.17,0,z*.17,u*.32,.16,v*.32,u*.17,0,v*.17,
+      x*.55,h+.14,z*.55,x*.56,h+.26,z*.56,x*.55+z*.058,h+.19,z*.55-x*.058)
+  }
+  crown.setAttribute('position',new T.Float32BufferAttribute(vertices,3))
+  const crowns=pool(scene,capacity,crown,new T.MeshBasicMaterial({color:0xcdeaff,side:T.DoubleSide,
+    transparent:true,opacity:.26,blending:T.AdditiveBlending,depthWrite:false}))
+  crowns.material.forceSinglePass=true
+  return crowns
+}
+// Rain drops have a crown. A bullet makes only the ring, and the smoke pool draws its spray.
+function splashes(scene,capacity,rain=false) {
+  const rings=pool(scene,capacity,new T.PlaneGeometry().rotateX(-Math.PI/2),
+    rain?new T.MeshBasicMaterial({toneMapped:false,map:ringTexture(),color:0xcfe4f4,transparent:true,blending:T.AdditiveBlending,depthWrite:false}):ripple())
+  const crowns=rain && dropCrowns(scene,capacity)
   const matrix=new T.Matrix4(),fade=new T.Color()
-  rings.count=size
+  function draw(pos,f,size,ring) {
+    const w=size*(.24+.76*f)
+    if(ring && rings.count<capacity) {
+      rings.setMatrixAt(rings.count,matrix.makeScale(w,1,w).setPosition(pos.x,pos.y,pos.z))
+      rings.setColorAt(rings.count++,fade.setScalar(rain?.32*(1-f):.64*(1-f)**2))
+      rings.instanceMatrix.needsUpdate=rings.instanceColor.needsUpdate=true
+    }
+    if(rain && f<.54 && crowns.count<capacity) {
+      crowns.setMatrixAt(crowns.count++,matrix.makeScale(w,Math.sin(f*5.81)*size*.76,w).setPosition(pos.x,pos.y,pos.z))
+      crowns.instanceMatrix.needsUpdate=true
+    }
+  }
+  rings.setColorAt(0,white)
+  return {draw,clear(){rings.count=0;if(rain) crowns.count=0}}
+}
+
+function createSplashes(scene,covered) {
+  const size=216,spray=splashes(scene,size,true)
+  const drops=Array.from({length:size},()=>({x:0,y:-99,z:0,age:0,span:0}))
   return (p,dt)=>{
-    for(const [i,drop] of drops.entries()) {
+    spray.clear()
+    for(let i=0;i<size;i++) {
+      const drop=drops[i]
       drop.age+=dt
       if(drop.age>=drop.span) {
-        // The square root spreads the rings evenly over the circle.
-        const a=Math.random()*6.28,r=1+12*Math.sqrt(Math.random())
+        // Place more drops close to the player, where the crown is visible.
+        const a=Math.random()*6.28,r=1.6+8*Math.random()
         drop.x=p.x+Math.sin(a)*r
         drop.z=p.z+Math.cos(a)*r
-        drop.y=covered(drop.x,drop.z)?-99:ground(drop.x,drop.z)+.055
-        drop.age=0
+        drop.y=covered(drop.x,drop.z)?-99:ground(drop.x,drop.z)+.032
+        drop.age=drop.span?0:Math.random()*.22
         drop.span=.22+Math.random()*.2
       }
-      const f=drop.age/drop.span,w=.05+.24*f
-      rings.setMatrixAt(i,matrix.makeScale(w,1,w).setPosition(drop.x,drop.y,drop.z))
-      rings.setColorAt(i,fade.setScalar(1-f))
+      if(drop.y>-90) spray.draw(drop,drop.age/drop.span,.19+.055*(i%4),i%6===0)
     }
-    rings.instanceMatrix.needsUpdate=rings.instanceColor.needsUpdate=true
   }
 }
 const holeTexture=()=>painted(ctx=>{
@@ -86,9 +128,21 @@ const holeTexture=()=>painted(ctx=>{
     ctx.lineTo(64+Math.cos(a)*r,64+Math.sin(a)*r)
     ctx.stroke()
   }
+  radial(ctx,67,68,22,[[0,'#0e0b08'],[.67,'#e3d8becc'],[1,'#9f958300']])
   radial(ctx,64,64,19,[[0,'#050607'],[.62,'#0c0d0ef2'],[1,'#0c0d0e00']])
 })
 const scorchTexture=()=>painted(ctx=>{
+  ctx.translate(64,64)
+  ctx.fillStyle='#120d0840'
+  for(let i=0;i<87;i++) {
+    ctx.rotate(2.4)
+    ctx.beginPath()
+    ctx.moveTo(4,-5)
+    ctx.lineTo(36+Math.sin(i*17)*26,0)
+    ctx.lineTo(8,3+i%6)
+    ctx.fill()
+  }
+  ctx.resetTransform()
   radial(ctx,64,64,63,[[0,'#07080af0'],[.35,'#0b0c0ec0'],[.7,'#0b0c0e48'],[1,'#0b0c0e00']])
 })
 
@@ -101,128 +155,721 @@ function pool(scene,size,geometry,material) {
   return mesh
 }
 
-// Debris reflects off the surface towards the shooter and falls under gravity.
-// Snow scatters upwards instead.
-export function createEffects(scene) {
-  const mesh=pool(scene,64,new T.IcosahedronGeometry(1),new T.MeshBasicMaterial({toneMapped:false}))
-  // Colours change the shader, so set one before the first draw.
-  mesh.setColorAt(0,new T.Color())
-  const particles=Array.from({length:64},()=>({point:new T.Vector3(),velocity:new T.Vector3(),life:0}))
-  const piece=new T.Object3D()
-  const shades={snow:0xeffaff,metal:0xffb14f,gear:0x45525f,stone:0x8b9194,blast:0xff9a3c}
-  let cursor=0
+const up=new T.Vector3(0,1,0),normal=new T.Vector3(),point=new T.Vector3()
+const tint=new T.Color(),white=new T.Color()
+const start={SR4:-1.04,K9:-.76,V9:-.79,M12:-.97}
+const power={SR4:.45,V9:.26,K9:9,M12:16}
 
+// Each tile contains the light from the right, above and in front, or emitted fire.
+function atlas(name) {
+  const map=new T.TextureLoader().load('./assets/tex/'+name+'.webp')
+  map.generateMipmaps=false
+  map.minFilter=T.LinearFilter
+  return map
+}
+export function loadEffects() {
+  return {clouds:atlas('smoke'),flames:atlas('fire')}
+}
+function volume(scene,size,map,sun,fire=false) {
+  const material=new T.ShaderMaterial({
+    transparent:true,depthWrite:false,
+    uniforms:{sheet:{value:map},sun:{value:sun.color.clone().multiplyScalar(sun.intensity)},
+      direction:{value:sun.position.clone().sub(sun.target.position).normalize()}},
+    defines:fire?{FLAME:1}:{},
+    vertexShader:`
+      uniform vec3 direction;
+      varying vec2 tile;
+      varying vec4 colorFade, frameLight;
+      varying float clearance,softness;
+      void main(){
+        vec4 shape=instanceMatrix[0], plane=instanceMatrix[1];
+        float c=cos(shape.z),s=sin(shape.z);
+        mat2 turn=mat2(c,s,-s,c);
+        vec2 offset=turn*(position.xy*shape.xy);
+        vec3 delta=vec3(offset,0.)*mat3(viewMatrix);
+        vec4 center=viewMatrix*vec4(instanceMatrix[3].xyz,1.);
+        softness=instanceMatrix[3].w;
+        // Cull very close clouds before a single quad can fill the screen.
+        float nearFade=smoothstep(.08,.52,-center.z/shape.y);
+        gl_Position=projectionMatrix*(center+vec4(offset*nearFade,0.,0.));
+        clearance=(dot(delta,plane.xyz)+plane.w)/shape.y;
+        vec3 light=mat3(viewMatrix)*direction;
+        light.xy=light.xy*turn;
+        frameLight=vec4(light,shape.w);
+        colorFade=instanceMatrix[2];
+        colorFade.a*=nearFade;
+        tile=uv*.974+.013;
+      }`,
+    fragmentShader:`
+      uniform sampler2D sheet;
+      uniform vec3 sun;
+      varying vec2 tile;
+      varying vec4 colorFade, frameLight;
+      varying float clearance,softness;
+      vec4 sampleTile(float n){
+        return texture2D(sheet,(tile+vec2(mod(n,4.),3.-floor(n*.25)))*.25);
+      }
+      void main(){
+        float f=frameLight.w;
+        vec4 gas=mix(sampleTile(floor(f)),sampleTile(ceil(f)),fract(f));
+        #ifdef FLAME
+          vec3 rgb=gas.rgb*gas.rgb*1.37;
+          if(colorFade.g>colorFade.r*3.) rgb=vec3(gas.g,gas.r,gas.r)*1.7;
+          gas.a*=smoothstep(.08,.36,gas.r);
+        #else
+          if(softness>0.){
+            float radius=length(tile-.5);
+            gas.a*=1.-smoothstep(.18,.46,radius);
+            if(softness>1.) gas.a*=1.-smoothstep(.0,.37,radius);
+          }
+          vec3 dir=frameLight.xyz;
+          vec3 lit=mix(1.-gas.rgb,gas.rgb,step(vec3(0.),dir));
+          float direct=dot(lit,dir*dir);
+          float fold=.3*gas.g+.7*gas.b;
+          vec3 rgb=vec3(.065,.079,.096)+sun*(.04+.88*direct*direct+.48*fold);
+          rgb*=.48+.83*smoothstep(.16,.77,gas.g);
+        #endif
+        gl_FragColor=vec4(rgb*colorFade.rgb,gas.a*colorFade.a*smoothstep(0.,softness>0.?.29:.14,clearance));
+        #include <colorspace_fragment>
+      }`
+  })
+  // Keep the atlas in the same upload and disposal path as the scene textures.
+  material.map=map
+  const mesh=pool(scene,size,new T.PlaneGeometry(),material)
+  mesh.renderOrder=fire?2:1
+  const matrix=new T.Matrix4()
+  // A billboard needs no object rotation. Use the free matrix columns for its data.
+  // Smoke uses twelve frames. The last row holds four separate jets.
+  function add(pos,w,h,angle,f,color,alpha,n=up,d=h,softness=0) {
+    if(alpha<=0 || mesh.count>=size) return
+    matrix.set(w,n.x,color.r,pos.x,
+      h,n.y,color.g,pos.y,
+      angle,n.z,color.b,pos.z,
+      f>1?f:f*(fire?15:11),d,alpha,softness)
+    mesh.setMatrixAt(mesh.count++,matrix)
+    mesh.instanceMatrix.needsUpdate=true
+  }
+  return {add,material,clear(){mesh.count=0}}
+}
+
+function streakPool(scene,size) {
+  const mesh=pool(scene,size,new T.CylinderGeometry(.5,.35,1,5,1,true).rotateX(Math.PI/2),
+    new T.ShaderMaterial({
+      transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+      vertexShader:`
+        varying vec4 glow;
+        void main(){
+          glow=vec4(instanceColor,uv.y);
+          gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
+        }`,
+      fragmentShader:`
+        varying vec4 glow;
+        void main(){
+          vec3 heat=mix(vec3(1.,.21,.018),vec3(1.,.98,.84),smoothstep(.48,1.,glow.a));
+          gl_FragColor=vec4(glow.rgb*heat,smoothstep(0.,.68,glow.a));
+          #include <colorspace_fragment>
+        }`
+    }))
+  mesh.setColorAt(0,white)
+  mesh.renderOrder=3
+  const piece=new T.Object3D()
+  function draw(pos,velocity,length,width,color) {
+    along.copy(velocity).normalize()
+    piece.position.copy(pos).addScaledVector(along,-length*.5)
+    piece.quaternion.setFromUnitVectors(front,along)
+    piece.scale.set(width,width,length)
+    piece.updateMatrix()
+    mesh.setMatrixAt(mesh.count,piece.matrix)
+    mesh.setColorAt(mesh.count++,color)
+    mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true
+  }
+  return {draw,clear(){mesh.count=0}}
+}
+
+const rimTexture=()=>painted(ctx=>{
+  radial(ctx,64,64,57,[[0,'#100f11'],[.33,'#211e1c'],[.39,'#9e998d'],[.48,'#363430cc'],[1,'#19161500']])
+  for(let i=0;i<48;i++) {
+    const a=i*.131
+    ctx.strokeStyle=i<24?'#f0e2c4cb':'#676870c0'
+    ctx.lineWidth=1+i%4
+    ctx.beginPath()
+    ctx.arc(64,64,21+2*Math.sin(i*7),a,a+.14)
+    ctx.stroke()
+  }
+})
+function decals(scene) {
   const flat=map=>new T.MeshBasicMaterial({toneMapped:false,map,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3})
   const holes=pool(scene,40,new T.PlaneGeometry(),flat(holeTexture()))
+  const steel=pool(scene,24,new T.PlaneGeometry(),flat(rimTexture()))
   const scorch=pool(scene,4,new T.PlaneGeometry(),flat(scorchTexture()))
-  let hole=0,burn=0
-  function mark(target,index,hit,size) {
-    piece.position.set(hit.x+hit.normal[0]*.012,hit.y+hit.normal[1]*.012,hit.z+hit.normal[2]*.012)
-    facing.setFromUnitVectors(front,along.fromArray(hit.normal))
+  const piece=new T.Object3D()
+  let hole=0,burn=0,rim=0
+  return (hit,n,blast,metal)=>{
+    const target=blast?scorch:metal?steel:holes,index=blast?burn++:metal?rim++:hole++
+    piece.position.copy(hit).addScaledVector(n,.012)
+    if(blast) piece.position.y=ground(hit.x,hit.z)+.025
+    facing.setFromUnitVectors(front,n)
     piece.quaternion.copy(facing).multiply(spin.setFromAxisAngle(front,Math.random()*6.28))
-    piece.scale.setScalar(size)
+    const size=(blast?5:metal?.125:.21)*(.83+Math.random()*.34)
+    piece.scale.set(size,size*(.8+.4*Math.random()),1)
     piece.updateMatrix()
     target.setMatrixAt(index%target.instanceMatrix.count,piece.matrix)
     target.count=Math.min(index+1,target.instanceMatrix.count)
     target.instanceMatrix.needsUpdate=true
   }
+}
 
-  const smoke=smokeTexture()
-  const puffs=Array.from({length:12},()=>{
-    const sprite=new T.Sprite(new T.SpriteMaterial({toneMapped:false,map:smoke,transparent:true,depthWrite:false}))
-    sprite.visible=false
-    scene.add(sprite)
-    return {sprite,velocity:new T.Vector3(),age:0,span:1}
-  })
-  let puff=0
-  function cloud(hit,color,size,span,alpha,spread=0) {
-    const p=puffs[puff++%puffs.length]
-    const normal=hit.normal??[-hit.dx,-hit.dy,-hit.dz]
-    p.sprite.position.set(hit.x+normal[0]*.08+(Math.random()-.5)*spread,hit.y+normal[1]*.08+Math.random()*spread*.6,hit.z+normal[2]*.08+(Math.random()-.5)*spread)
-    p.velocity.fromArray(normal).multiplyScalar(.7)
-    p.velocity.y+=.3+spread*.4
-    p.sprite.material.color.set(color)
-    p.sprite.material.rotation=Math.random()*6.28
-    Object.assign(p,{age:0,span,size,alpha})
-  }
-
-  function impact(hit) {
-    const {material}=hit,blast=material==='blast'
-    const snow=material==='snow',metal=material==='metal',gear=material==='gear'
-    const color=new T.Color(shades[material])
-    for(let i=0;i<(gear?6:blast?34:14);i++) {
+function waterHeight(x,z) {
+  return level.id===3?-2.8:ground(x,z)-.45
+}
+const shades={snow:0xe9f6ff,metal:0x92989c,gear:0x717c82,stone:0xadb6be,sand:0xa49c92,water:0xcdefff,blast:0x423c38}
+function debris(scene,streaks) {
+  const mesh=pool(scene,96,new T.DodecahedronGeometry(1),new T.MeshLambertMaterial())
+  mesh.setColorAt(0,white)
+  const grains=pool(scene,192,new T.DodecahedronGeometry(1),new T.MeshBasicMaterial({toneMapped:false,
+    transparent:true,opacity:level.id===3 || level.id===4?.57:1}))
+  grains.setColorAt(0,white)
+  const particles=Array.from({length:96},()=>({point:new T.Vector3(),velocity:new T.Vector3(),life:0,color:new T.Color()}))
+  const piece=new T.Object3D()
+  let cursor=0
+  function scatter(hit,n,kind) {
+    const blast=kind==='blast',metal=kind==='metal',gear=kind==='gear',snow=kind==='snow',water=kind==='water'
+    const sand=kind==='sand'
+    for(let i=0;i<(gear?6:blast?50:metal?17:13);i++) {
       const p=particles[cursor++%particles.length]
-      const speed=blast?8:metal?4.4:gear?1.6:2.6
-      p.point.set(hit.x-hit.dx*.09,hit.y-hit.dy*.09,hit.z-hit.dz*.09)
-      p.velocity.set(Math.random()-.5-hit.dx*.43,Math.random()+(snow?.45:0),Math.random()-.5-hit.dz*.43).multiplyScalar(speed)
-      p.life=.22+Math.random()*(blast?.5:.24)
-      p.size=(gear?.018:metal?.024:snow?.04:.027)*(.5+Math.random())
-      p.color=color
+      p.hot=(metal || blast) && i%4!==0
+      const speed=(blast?12:metal?11:gear?1.9:water?4.2:4.5)*(.4+Math.random()*.9)
+      p.point.copy(hit).addScaledVector(n,gear?.16:.045)
+      p.velocity.set(Math.random()-.5,Math.random()-.37,Math.random()-.5)
+      p.velocity.addScaledVector(n,.25+Math.random()*.52-p.velocity.dot(n)).multiplyScalar(speed)
+      if(blast) p.velocity.y*=.72
+      p.life=.16+Math.random()*(blast?.68:gear?.11:.31)
+      p.size=(gear?.009:metal?.016:snow?.03:blast?.045:water?.019:.023)*(.38+Math.random())
+      p.color.set(shades[kind]).multiplyScalar(.45+Math.random()*.85)
+      p.drag=snow?3.6:gear?5:.65
+      p.bounce=p.hot
+      p.split=false
+      p.shutter=.007+Math.random()*.025
+      p.water=water
+      p.grain=(snow && hit.material!=='blast') || sand || water
+      p.snow=snow
+      if(water) {
+        p.size=.006+Math.random()*.011
+        p.life=.83
+        p.color.set(level.id===3?0x869da6:i%5?0xc5d4d7:0xffffff)
+      } else if(p.grain) {
+        p.size*=snow?.68:.63
+        p.color.set(snow?0xc5dbed:0xb88557).multiplyScalar(.74+.35*Math.random())
+      } else if(kind==='stone') {
+        p.size*=.17+.54*Math.random()
+        p.color.set(0xa9a6a1).multiplyScalar(.6+.6*Math.random())
+      }
     }
-    if(blast) {
-      for(let i=0;i<6;i++) cloud(hit,i%2?0x3d3b39:0x6a645c,2.6+Math.random()*1.6,1.5+Math.random()*.7,.62,2.2)
-      mark(scorch,burn++,{...hit,y:ground(hit.x,hit.z),normal:[0,1,0]},4.6)
-      return
-    }
-    if(gear) return
-    cloud(hit,snow?0xe7f1f8:metal?0x767b80:0xa8a49c,snow?.7:metal?.32:.55,snow?.6:.5,metal?.3:.52)
-    if(!snow && hit.normal) mark(holes,hole++,hit,metal?.1:.19)
   }
-
-  const streaks=pool(scene,12,new T.CylinderGeometry(.5,.5,1,5,1,true).rotateX(Math.PI/2),
-    new T.MeshBasicMaterial({toneMapped:false,color:0xffd9a0,transparent:true,opacity:.72,blending:T.AdditiveBlending,depthWrite:false}))
-  const shots=[]
-  // A bright segment travels along the path of the shot.
-  function tracer(from,to,width=.02) {
-    if(shots.length===12) shots.shift()
-    shots.push({from:from.clone(),to:to.clone(),width,age:0,span:Math.max(.045,Math.min(.13,from.distanceTo(to)/420))})
-  }
-
   function animate(dt) {
     let count=0
+    grains.count=0
     for(const p of particles) {
       if((p.life-=dt)<=0) continue
-      p.point.addScaledVector(p.velocity,dt)
-      p.point.y-=4.905*dt*dt
-      p.velocity.y-=9.81*dt
-      if(p.point.y<ground(p.point.x,p.point.z)) {p.life=0;continue}
+      const v=p.velocity
+      p.point.addScaledVector(v,dt)
+      v.multiplyScalar(Math.exp(-p.drag*dt))
+      v.y-=9.81*dt
+      const floor=p.water?waterHeight(p.point.x,p.point.z):ground(p.point.x,p.point.z)
+      if(p.point.y<floor) {
+        if(!p.bounce) {p.life=0;continue}
+        p.point.y=floor+.005
+        v.multiplyScalar(.56)
+        v.y=Math.abs(v.y)
+        p.bounce=false
+        p.split=Math.random()<.42
+      }
+      if(p.grain) {
+        const r=p.size*Math.min(1,p.life*8)
+        piece.position.copy(p.point)
+        piece.rotation.set(0,0,p.water?0:p.life*24+v.x)
+        piece.scale.set(r,r*(p.water?1.3:.76),r)
+        piece.updateMatrix()
+        grains.setMatrixAt(grains.count,piece.matrix)
+        grains.setColorAt(grains.count++,p.color)
+        if(p.snow && p.life<.24) {
+          piece.position.addScaledVector(v,(.24-p.life)*.42)
+          piece.scale.multiplyScalar(.52)
+          piece.updateMatrix()
+          grains.setMatrixAt(grains.count,piece.matrix)
+          grains.setColorAt(grains.count++,p.color)
+        }
+        continue
+      }
+      if(p.hot) {
+        tint.setRGB(2.1,Math.min(1.35,p.life*6),Math.min(1,p.life*5))
+        streaks.draw(p.point,v,v.length()*p.shutter,.005,tint)
+        if(p.split) {
+          middle.set(v.x*.58,v.y*1.6,v.z)
+          streaks.draw(p.point,middle,v.length()*.016,.004,tint)
+        }
+        continue
+      }
       piece.position.copy(p.point)
-      piece.quaternion.identity()
-      piece.scale.setScalar(p.size*Math.min(1,p.life*6))
+      piece.rotation.set(v.z+p.life*14,p.life*25,v.x)
+      piece.scale.set(1,.46,.72).multiplyScalar(p.size*Math.min(1,p.life*7))
       piece.updateMatrix()
       mesh.setMatrixAt(count,piece.matrix)
       mesh.setColorAt(count++,p.color)
     }
+    if(grains.count) grains.instanceMatrix.needsUpdate=grains.instanceColor.needsUpdate=true
     mesh.count=count
     if(count) mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true
-
-    for(const p of puffs) {
-      const f=(p.age+=dt)/p.span
-      p.sprite.visible=f<1 && !!p.size
-      if(!p.sprite.visible) continue
-      p.velocity.multiplyScalar(Math.exp(-dt*2.6))
-      p.sprite.position.addScaledVector(p.velocity,dt)
-      p.sprite.scale.setScalar(p.size*(.3+.7*Math.sqrt(f)))
-      p.sprite.material.opacity=p.alpha*(1-f)**1.5
-    }
-
-    let live=0
-    for(let i=shots.length-1;i>=0;i--) {
-      const shot=shots[i],f=shot.age/shot.span
-      shot.age+=dt
-      if(f>=1) {shots.splice(i,1);continue}
-      along.subVectors(shot.to,shot.from)
-      const distance=along.length()
-      const tail=Math.max(0,f-.05)*distance,head=Math.min(distance,tail+Math.min(9,distance*.6))
-      along.divideScalar(distance)
-      piece.position.copy(middle.copy(shot.from).addScaledVector(along,(tail+head)/2))
-      piece.quaternion.setFromUnitVectors(front,along)
-      piece.scale.set(shot.width,shot.width,head-tail)
-      piece.updateMatrix()
-      streaks.setMatrixAt(live++,piece.matrix)
-    }
-    streaks.count=live
-    if(live) streaks.instanceMatrix.needsUpdate=true
   }
-  return {impact,tracer,animate}
+  return {scatter,animate}
+}
+
+function wreck(smoke,fire,streaks,base,t) {
+  for(let i=0;i<7;i++) {
+    const f=(t*.11+i/7)%1,w=2.8+f*10
+    point.set(base.x+f*f*10+Math.sin(i*3+t*.4)*f,base.y+f*17,base.z-f*4)
+    tint.set(0x27221e)
+    smoke.add(point,w,w*1.6,i*2.4+t*.14,f,tint,.82*(1-f)*Math.min(1,f*11))
+  }
+  for(let i=0;i<4;i++) {
+    const f=(t*1.25+i*.25)%1
+    point.set(base.x+Math.sin(i*4)*.65+f*.55,base.y-.42+f*1.7,base.z+Math.cos(i*4)*.52)
+    fire.add(point,1.55-f*.7,2.4+f,-.24+Math.sin(i+t*5)*.2,f*.84,white,Math.sin(f*Math.PI))
+  }
+  for(let i=0;i<15;i++) {
+    const f=(t*.46+i*.127)%1
+    point.set(base.x+Math.sin(i*7+t*2)*f+f*f*2,base.y+f*4,base.z+Math.cos(i*9)*f)
+    tint.setRGB(2,.64,.15).multiplyScalar(1-f)
+    streaks.draw(point,up,.077,.021,tint)
+  }
+}
+
+function spindrift(smoke,player,t) {
+  const gust=.5+.5*Math.sin(t*1.6)
+  tint.set(0xe6f3ff)
+  for(let i=0;i<9;i++) {
+    const f=(t*.34+i*.391)%1,x=player.x+32*f-16,z=player.z+Math.sin(i*9)*13
+    point.set(x,ground(x,z)+.24+.25*Math.sin(i+t*3),z)
+    smoke.add(point,8+gust*4,.7+gust*.58,.018,f,tint,(.15+gust*.21)*Math.sin(f*Math.PI),up,.42,2)
+  }
+}
+
+function signal(smoke,fire,streaks,flare,t) {
+  const base=flare.position
+  const pulse=Math.sin(t*31)*Math.sin(t*17)
+  flare.scale.setScalar(.88+.2*pulse)
+  for(let i=0;i<13;i++) {
+    const f=(t*.17+i/13)%1,w=.18+f*5.8
+    point.set(base.x+f*f*4.4+Math.sin(i*2.1+t*1.2)*f*.64,base.y+f*6.1,base.z+Math.sin(i*1.7+t*.5)*f*.9)
+    tint.setRGB(.012+f*f*.47,.34+.25*f,.12+.34*f).multiplyScalar(.82+.36*Math.sin(i*5+t*.85))
+    smoke.add(point,w,w*1.29,i*2.4+t*(i%2?.21:-.18),f,tint,Math.min(1,f*33)*(1-f*f)*.88,up,point.y-base.y+.13)
+  }
+  point.copy(base)
+  point.y+=.23
+  tint.setRGB(.034,.28,.1)
+  smoke.add(point,.34,.82,-.13*pulse,.35+.25*pulse,tint,.83)
+  tint.setRGB(.28,2.8,1.6)
+  point.copy(base)
+  point.y+=.11
+  fire.add(point,.23,.62,.12*pulse,.24+.13*pulse,tint,1)
+  for(let i=0;i<9;i++) {
+    const f=(t*2+i*.37)%1
+    along.set(Math.sin(i*17)*.64,2.1-f*4,Math.cos(i*5)*.48)
+    point.copy(base).addScaledVector(along,f*.5)
+    point.y+=f*f
+    streaks.draw(point,along,.045*(1-f),.012,tint)
+  }
+}
+
+export function createEffects(scene,sun,flare,{clouds,flames}) {
+  const spray=(level.id===3 || level.id===4) && splashes(scene,10)
+  const engine=scene.getObjectByName('Wreck fire')?.position
+  const smoke=volume(scene,76,clouds,sun),fire=volume(scene,20,flames,sun,true)
+  const streaks=streakPool(scene,228),bits=debris(scene,streaks),mark=decals(scene)
+  const light=new T.PointLight(0xffa850,0,13,1.6)
+  scene.add(light)
+  const puffs=Array.from({length:34},()=>({pos:new T.Vector3(),velocity:new T.Vector3(),n:new T.Vector3(),color:new T.Color(),span:0,age:0}))
+  const shots=Array.from({length:12},()=>({from:new T.Vector3(),delta:new T.Vector3(),age:0,span:0}))
+  let puff=0,shot=0
+  function cloud(hit,n,color,size,span,alpha,speed) {
+    const p=puffs[puff++%puffs.length]
+    p.pos.copy(hit).addScaledVector(n,.06)
+    p.n.copy(n)
+    p.velocity.copy(n).multiplyScalar(speed)
+    p.flash=false
+    p.water=false
+    p.color.set(color)
+    if(level.id===3) {
+      let light=0
+      for(const lamp of level.lamps) {
+        const d=(lamp[0]-hit.x)**2+(lamp[1]-hit.z)**2+(5.43-hit.y)**2
+        light=Math.max(light,1-d/68)
+      }
+      p.color.r*=1+light*2.1
+      p.color.g*=1+light
+    }
+    p.age=0
+    p.span=span
+    p.alpha=alpha
+    p.size=size
+    p.angle=Math.random()*6.28
+    p.distance=.06
+    p.softness=0
+    p.jetTile=0
+    p.stretch=1
+    return p
+  }
+  function explosion(hit) {
+    // Eject narrow fans of earth before the rolling cloud overtakes them.
+    for(let i=0;i<6;i++) {
+      const a=i*2.4,jet=cloud(hit,up,0x73685b,.85,.57,.9,3+Math.random()*6)
+      jet.velocity.x=Math.sin(a)*9
+      jet.velocity.z=Math.cos(a)*9
+      jet.stretch=3
+      jet.jetTile=12+i%4
+    }
+    for(let i=0;i<8;i++) {
+      const a=i*.7854
+      const p=cloud(hit,up,level.id===5?0xb59678:0xb5bbc2,2.8,1.12,.8,.82)
+      p.velocity.set(Math.sin(a)*9,.46,Math.cos(a)*9)
+      p.stretch=.42
+      p.angle=0
+    }
+    if(level.id<3 || level.id===8) bits.scatter(hit,up,'snow')
+    for(let i=0;i<7;i++) {
+      const p=cloud(hit,up,i%2?0x77736f:0x373635,3.7+Math.random(),2.4+i*.22,.97,1.2+i*.73)
+      p.velocity.x=Math.sin(i*2.4)*3.3
+      p.velocity.z=Math.cos(i*2.4)*2.7
+    }
+    cloud(hit,up,0x514e4b,2.55,2.15,.93,.46).stretch=1.17
+    const {x,z}=hit
+    normal.set(ground(x-.5,z)-ground(x+.5,z),1,ground(x,z-.5)-ground(x,z+.5)).normalize()
+    mark(hit,normal,true,false)
+  }
+  function impact(hit) {
+    let kind=hit.material
+    // The terrain test reports snow on every map. Only change the visual material.
+    if(kind==='snow' && level.id>2 && level.id<8) {
+      kind=level.id===5?'sand':'stone'
+      if(!hit.normal && level.id===4 && Math.abs(hit.x-31)<1.5) kind='water'
+      if(!hit.normal && level.id===3 && (hit.x>44 || hit.z<-38)) kind='water'
+    }
+    if(hit.normal) normal.fromArray(hit.normal)
+    else if(kind==='gear' || kind==='metal') normal.set(-hit.dx,-hit.dy,-hit.dz)
+    else normal.copy(up)
+    if(kind==='water') {
+      point.copy(hit)
+      point.y=waterHeight(hit.x,hit.z)
+      hit=point
+    }
+    bits.scatter(hit,normal,kind)
+    if(kind==='blast') return explosion(hit)
+    if(kind==='water') {
+      const splash=cloud(hit,up,0xd8f3ff,.42,.54,.44,0)
+      splash.water=true
+      splash.pos.y=hit.y+.014
+      return
+    }
+    const metal=kind==='metal',gear=kind==='gear',snow=kind==='snow'
+    const sand=kind==='sand',powder=snow||sand
+    const shade=snow?0xcde2ff:shades[kind]
+    const size=gear?.46:metal?.38:powder?1.38:.77
+    const dust=cloud(hit,normal,shade,size,gear?.32:metal?.41:powder?.81:.49,metal?.33:powder?.62:.39,gear?.9:powder?.81:1.33)
+    dust.flash=metal
+    if(powder) dust.softness=1
+    if(gear) dust.pos.addScaledVector(normal,.13)
+    if(!gear && !metal) {
+      const jet=cloud(hit,normal,shade,size*(snow?.5:.83),powder?.41:.24,powder?.94:.51,snow?2.1:1.4)
+      jet.stretch=snow?1.9:sand?1.62:1.15
+      // Snow rises as a soft column. The jet pictures have straight lines of grit.
+      if(snow) {
+        jet.angle=.5*Math.random()-.25
+        jet.softness=1
+      } else jet.jetTile=12+Math.floor(Math.random()*4)
+    }
+    if(!gear && !snow && hit.normal) mark(hit,normal,false,metal)
+  }
+  function tracer(from,to,width=.02) {
+    const p=shots[shot++%shots.length]
+    p.from.copy(from)
+    p.delta.subVectors(to,from)
+    p.age=0
+    p.width=width
+    p.span=Math.max(.045,Math.min(.13,p.delta.length()/420))
+  }
+  function breath(guards,player,t) {
+    if(level.id>2 && level.id!==8) return
+    for(let i=0;i<guards.length;i++) {
+      const g=guards[i],f=(t*.49+i*.37)%1
+      if(!g.hp || f>.43 || (g.x-player.x)**2+(g.z-player.z)**2>196) continue
+      const r=.18+.72*f
+      point.set(g.x+Math.sin(g.yaw)*r+f*f,ground(g.x,g.z)+1.67+f*.22,g.z-Math.cos(g.yaw)*r)
+      smoke.add(point,r,r*.76,i+f,f*2,white,.19*Math.sin(f*7.3))
+    }
+  }
+  function animate(dt,t,camera,{player,blast,guards}) {
+    smoke.clear()
+    fire.clear()
+    streaks.clear()
+    bits.animate(dt)
+    if(spray) spray.clear()
+    signal(smoke,fire,streaks,flare,t)
+    if(level.id===8) spindrift(smoke,player,t)
+    if(engine) wreck(smoke,fire,streaks,engine,t)
+    facing.copy(camera.quaternion).invert()
+    for(const p of puffs) {
+      if(p.age>=p.span) continue
+      const f=p.age/p.span
+      if(p.water) {
+        spray.draw(p.pos,f,1.08,true)
+        tint.set(level.id===3?0x7899a6:0x84b9f0)
+        // One high jet and two lower ones that lean out.
+        if(f<.58) for(const [i,lean] of [.05,.62,-.5].entries()) {
+          const h=(i?.27:.42)*Math.sin(f*5.4)
+          point.copy(p.pos)
+          point.y+=h*.36
+          smoke.add(point,i?.16:.2,h+.02,lean+.2*Math.sin(p.angle),12+(i+Math.floor(p.angle))%4,tint,.62,up,h*.39)
+        }
+        point.copy(p.pos)
+        point.y+=.05
+        smoke.add(point,.3+.5*f,.2,0,f,tint,.55*(1-f),up,.12,1)
+        p.age+=dt
+        continue
+      }
+      const grow=p.span>1?.28+.72*Math.sqrt(f):.035+.965*Math.sqrt(f)
+      const w=p.size*grow
+      if(p.jetTile) {
+        along.copy(p.velocity).applyQuaternion(facing)
+        const angle=Math.atan2(-along.x,along.y)+.16*Math.sin(p.angle)
+        const h=w*p.stretch
+        point.copy(p.pos).addScaledVector(p.n,h*.39)
+        smoke.add(point,w,h,angle,p.jetTile,p.color,p.alpha*(1-f),p.n,p.distance+h*.39)
+      } else {
+        const fade=p.span>1?Math.exp(-3.8*f*f)*(1-f):1-f
+        smoke.add(p.pos,w,w*p.stretch,p.angle+f*(p.stretch<1?.06:.66),f,p.color,p.alpha*fade,p.n,p.distance,p.softness)
+      }
+      if(p.flash) {
+        fire.add(p.pos,.19,.19,p.angle,.03,white,1)
+        p.flash=false
+      }
+      p.age+=dt
+      p.velocity.multiplyScalar(Math.exp(-dt*(p.span>1?1.8:3.1)))
+      p.velocity.y+=dt*(p.span>1?1.68:-.72)
+      p.velocity.x+=dt*(level.id===8?2:.43)
+      p.distance+=p.velocity.dot(p.n)*dt
+      p.pos.addScaledVector(p.velocity,dt)
+    }
+    breath(guards,player,t)
+    for(const p of shots) {
+      if(p.age>=p.span) continue
+      const f=p.age/p.span,d=p.delta.length(),length=Math.min(8,d*.58)
+      p.age+=dt
+      middle.copy(p.from).addScaledVector(p.delta,Math.min(1,f+length/Math.max(.001,d)))
+      streaks.draw(middle,p.delta,Math.min(length,d*(1-f)),p.width,white)
+    }
+    const since=t-(player.lastShot??-1),age=t-(blast?.time??-1)
+    light.intensity=power[player.weapon]*Math.max(0,1-since/.06)
+    if(light.intensity) light.position.set(.15,-.1,-1.1).applyQuaternion(camera.quaternion).add(camera.position)
+    if(age<.21) {
+      light.position.copy(blast)
+      light.position.y+=.75
+      light.intensity=105*(1-age/.21)**3
+    }
+    if(age<.2) {
+      const flash=Math.max(0,1-age/.033)
+      const f=age/.2,w=(1.65+2.7*Math.sqrt(f))*(1+.4*flash)
+      point.copy(blast)
+      point.y+=w*.31
+      tint.setScalar(1+.58*flash)
+      fire.add(point,w,w*.86,.3+f*.35,.09+.88*f,tint,1-f*f,up,w*.31)
+    }
+  }
+  return {impact,tracer,animate,clouds,flames,sun}
+}
+
+function brass(fore) {
+  const profile=[[0,0],[5,0],[5,1.1],[4.1,1.3],[4.1,2.4],[5,3],[4.7,21],[3.4,24],[3.4,28],[2.9,28],[2.9,23]]
+  const shape=new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r*.001,(y-14)*.001)),12)
+  const shell=new T.Mesh(shape,new T.MeshStandardMaterial({color:0xfad080,roughness:.23,metalness:.78}))
+  fore.add(shell)
+  return shell
+}
+
+export function createMuzzle(fore,gun,eyeCam,{clouds,flames,sun}) {
+  const smoke=volume(fore,7,clouds,sun),fire=volume(fore,5,flames,sun,true)
+  fire.material.blending=T.AdditiveBlending
+  const sparks=streakPool(fore,6),shell=brass(fore)
+  const gas=Array.from({length:6},()=>({pos:new T.Vector3(),born:-1,origin:new T.Vector3(),rotation:new T.Quaternion()}))
+  const barrel=new T.Vector3(),offset=new T.Vector3()
+  let lastShot,angle=0,width=0,index=0
+  return (p,age,t,camera)=>{
+    smoke.clear()
+    fire.clear()
+    sparks.clear()
+    const loud=p.weapon==='K9'||p.weapon==='M12'
+    barrel.set(0,0,start[p.weapon]).applyQuaternion(gun.quaternion).add(gun.position)
+    if(age<.12 && lastShot!==p.lastShot) {
+      lastShot=p.lastShot
+      angle=Math.random()*6.28
+      width=(p.weapon==='K9'?.25:p.weapon==='M12'?.37:p.weapon==='V9'?.038:.054)*(.83+.34*Math.random())
+      const puff=gas[index++%gas.length]
+      puff.pos.copy(barrel)
+      puff.origin.copy(camera.position)
+      puff.rotation.copy(camera.quaternion)
+      puff.angle=angle
+      puff.born=t
+    }
+    const flash=Math.max(0,1-age/(loud?.045:.026))
+    if(flash) {
+      const w=width*(1.15-.36*flash)
+      const brake=p.weapon==='K9'
+      fire.add(barrel,w*.85,w*(brake?.45:.78),angle*.04,.32*(1-flash),white,flash)
+      if(loud) {
+        for(let i=0;i<3;i++) {
+          const a=(i===1?Math.PI:i===2?2.38:0)+.31*Math.sin(angle+i)
+          const r=w*(.21+.08*Math.cos(angle*4+i))
+          point.copy(barrel)
+          point.x+=Math.cos(a)*r
+          point.y+=Math.sin(a)*r
+          if(i===2) point.z-=.12
+          fire.add(point,r*2.15,w*(brake?.14:.25),a,.12+.37*(1-flash),white,flash*.62)
+        }
+      }
+    }
+    if(loud && age<.095) {
+      for(let i=0;i<6;i++) {
+        const a=angle+2.4*i
+        along.set(Math.cos(a),Math.sin(a),-.5)
+        point.copy(barrel).addScaledVector(along,(.06+age*1.65)*(1+i*.12))
+        sparks.draw(point,along,.052,.003,white)
+      }
+    }
+    facing.copy(camera.quaternion).invert()
+    for(const puff of gas) {
+      const f=(t-puff.born)/.54
+      if(f>=1 || f<0) continue
+      const w=.084+.26*Math.sqrt(f)
+      offset.subVectors(puff.origin,camera.position)
+      point.copy(puff.pos).sub(eyeCam.position).applyQuaternion(puff.rotation).add(offset).applyQuaternion(facing).add(eyeCam.position)
+      point.x+=f*(.11+.05*Math.cos(puff.angle))
+      point.y+=f*.15
+      point.z-=.32*Math.sqrt(f)
+      tint.setRGB(1+flash*1.6,1+flash*.44,1-flash*.28)
+      smoke.add(point,w,w*1.28,puff.angle+.86*f,f,tint,.46*(1-f)**2)
+    }
+    const e=age-(p.weapon==='M12'?.28:0)
+    shell.visible=e>=0 && e<.21
+    if(shell.visible) {
+      shell.position.set(.04+1.85*e,.026+1.14*e-4.905*e*e,-.4+.35*e)
+      shell.rotation.set(e*26+angle,e*31,e*18)
+      point.copy(shell.position)
+      point.x-=e*.28
+      smoke.add(point,.03+e*.45,.022+e*.26,angle,e*4,white,.14*(1-e/.21))
+      shell.scale.setScalar(p.weapon==='V9'?.7:p.weapon==='M12'?1.46:1)
+    }
+    return flash*power[p.weapon]*.22
+  }
+}
+
+
+function raindrops(points) {
+  return new T.LineSegments(points,new T.ShaderMaterial({
+    transparent:true,depthWrite:false,
+    uniforms:{lamps:{value:level.lamps.map(([x,z])=>new T.Vector3(x,5.43,z))}},
+    vertexShader:`
+      uniform vec3 lamps[${level.lamps.length}];
+      varying vec4 drop;
+      void main(){
+        vec4 p=modelViewMatrix*vec4(position,1.);
+        gl_Position=projectionMatrix*p;
+        float light=0.;
+        for(int i=0;i<${level.lamps.length};i++){
+          vec3 delta=lamps[i]-position;
+          light=max(light,1.-dot(delta,delta)*.023);
+        }
+        float seed=fract(float(gl_VertexID)*.618);
+        drop=vec4(mix(vec3(.61,.77,.92),vec3(1.,.91,.72),light),
+          (1.-smoothstep(10.,21.,-p.z))*(.29+.39*seed+.31*light)*(1.-float(gl_VertexID%2)));
+      }`,
+    fragmentShader:`
+      varying vec4 drop;
+      void main(){gl_FragColor=drop;}`
+  }))
+}
+function snowflakes(points,storm) {
+  return new T.Points(points,new T.ShaderMaterial({
+    transparent:true,depthWrite:false,
+    uniforms:{width:{value:1},wind:{value:new T.Vector3()}},
+    vertexShader:`
+      uniform float width;
+      uniform vec3 wind;
+      varying vec2 direction;
+      varying vec3 flake;
+      void main(){
+        vec4 p=modelViewMatrix*vec4(position,1.);
+        float seed=fract(float(gl_VertexID)*.618034);
+        vec3 drift=mat3(viewMatrix)*wind;
+        direction=normalize(drift.xy+vec2(.001));
+        float blur=1.-smoothstep(1.,5.,-p.z);
+        gl_PointSize=clamp(width*(.31+seed+blur)/max(1.,-p.z),1.,72.);
+        gl_Position=projectionMatrix*p;
+        flake=vec3(blur,seed,(1.-smoothstep(10.,16.,-p.z))*(.47+.49*seed)*clamp(.78+wind.x*.025,.78,1.15));
+      }`,
+    fragmentShader:`
+      varying vec3 flake;
+      varying vec2 direction;
+      void main(){
+        vec2 q=gl_PointCoord*2.-1.;
+        q.y=-q.y;
+        float r=length(vec2(dot(q,direction),dot(q,vec2(-direction.y,direction.x))*${storm?'(4.8-2.3*flake.x)':'1.37'}));
+        float a=1.-smoothstep(.42-.4*flake.x,1.,r);
+        gl_FragColor=vec4(.87,.94,1.,a*flake.z*(1.-.78*flake.x));
+      }`
+  }))
+}
+export function createWeather(scene,player,covered) {
+  const rain=level.id===3,storm=level.id===8
+  if(!rain && !storm && level.id>2) return
+  const splash=rain && createSplashes(scene,covered)
+  const stride=rain?6:3,count=rain?1500:storm?4100:1950
+  const span=rain?26:storm?22:27
+  const flakes=new Float32Array(stride*count),points=new T.BufferGeometry()
+  for(let i=0;i<count;i++) {
+    flakes[i*stride]=player.x+(Math.random()-.5)*span
+    flakes[i*stride+1]=eye(player)+(Math.random()-.5)*span
+    flakes[i*stride+2]=player.z+(Math.random()-.5)*span
+  }
+  points.setAttribute('position',new T.BufferAttribute(flakes,3))
+  const weather=rain?raindrops(points):snowflakes(points,storm)
+  weather.frustumCulled=false
+  // The resolution can change during play. The flakes keep their size on the screen.
+  if(!rain) weather.onBeforeRender=renderer=>{weather.material.uniforms.width.value=(storm?.158:.084)*renderer.domElement.height}
+  scene.add(weather)
+  return (p,t,dt)=>{
+    const y=eye(p),gust=Math.sin(t*1.4)+.5*Math.sin(t*3.1)
+    const wind=storm?8+gust*3:rain?3+gust:1.45+gust*.56
+    if(!rain) weather.material.uniforms.wind.value.set(wind,-1.8,0)
+    for(let i=0;i<flakes.length;i+=stride) {
+      const speed=rain?16+i%11:1.1+i%5*.29
+      flakes[i]+=dt*(wind+Math.sin(t*2+i)*.65)
+      flakes[i+1]-=dt*speed
+      if(!rain) flakes[i+2]+=dt*Math.cos(i+t*1.6)*.58
+      for(let j=0;j<3;j++) {
+        const diff=flakes[i+j]-(j===0?p.x:j===1?y:p.z)
+        if(Math.abs(diff)>span*.5) flakes[i+j]-=Math.round(diff/span)*span
+      }
+      const x=flakes[i],z=flakes[i+2]
+      if(storm && i%15===0) flakes[i+1]=ground(x,z)+.3+.28*Math.sin(t*3+i)
+      if((x-p.x)**2+(z-p.z)**2<1 || (level.id===2 && x>=72 && x<80 && Math.abs(z-7)<1.7) || covered(x,z)) {
+        flakes[i+1]=y+span*.48
+      }
+      if(rain) {
+        flakes[i+3]=x-wind*.023
+        flakes[i+4]=flakes[i+1]+speed*.023
+        flakes[i+5]=z
+      }
+    }
+    points.attributes.position.needsUpdate=true
+    if(splash) splash(p,dt)
+  }
 }

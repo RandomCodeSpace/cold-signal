@@ -9,7 +9,7 @@ import { adopt, read } from './progress.js'
 
 const $=id=>document.getElementById(id)
 let key
-let s,view,active=false,loading=false,updatePending=false,checkpoint,sound=true,touch=navigator.maxTouchPoints>0
+let s,view,active=false,loading=false,updatePending=false,stale=false,checkpoint,sound=true,touch=navigator.maxTouchPoints>0
 let frameId,pace,nextMap=0,message=0,hurt=0,attacker,hit=0,steps=0,warm=3,stats
 const input={x:0,z:0,scope:false,fire:false,use:false},keys=new Set()
 const fingers=new Map(), stick={x:0,z:0}
@@ -91,6 +91,8 @@ function home() {
     location.reload()
     return
   }
+  // A different device sent newer progress during play. The checkpoint in memory is old.
+  if(stale && !loading) return refresh()
   $('menu').inert=false
   $('menu').hidden=$('sound').hidden=false
   $('panel').hidden=true
@@ -229,7 +231,6 @@ try {
 const pick=id=>choose(campaign.find(({level})=>String(level.id)===id)?.level.id??1)
 pick(selected)
 // Progress from another device changes the menu, but never a running chapter.
-let stale=false
 function refresh() {
   if(!stale) return home()
   stale=false

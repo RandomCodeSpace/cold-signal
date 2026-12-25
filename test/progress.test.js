@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 const data=new Map()
 globalThis.localStorage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,String(v)),removeItem:k=>data.delete(k)}
-const { adopt, bests, better, compare, forget, items, order, record, store, write }=await import('../src/progress.js')
+const { adopt, bests, better, compare, forget, items, order, packet, record, setAside, store, takeBack, write }=await import('../src/progress.js')
 
 test('the newest copy of each save wins and a finished chapter stays finished',()=>{
   data.clear()
@@ -20,6 +20,49 @@ test('guest progress goes to a new account',()=>{
   data.clear()
   write('checkpoint:4','{"stage":2}')
   assert.deepEqual(compare(items(),{}).push,{'checkpoint:4':{data:'{"stage":2}',at:1}})
+})
+test('at the first sign-in the farther save wins and other devices accept it',()=>{
+  data.clear()
+  store('chapter','1',900)
+  store('checkpoint:1','{"stage":1}',900)
+  store('checkpoint:6','{"stage":3}',10)
+  const account={chapter:{data:'5',at:50},'checkpoint:1':{data:'{"stage":4}',at:60},'checkpoint:6':{data:'{"stage":2}',at:70}}
+  const {pull,push}=compare(items(),account,true)
+  assert.deepEqual(Object.keys(pull).sort(),['chapter','checkpoint:1'])
+  assert.deepEqual(push,{'checkpoint:6':{data:'{"stage":3}',at:71}})
+  // After that, the newest copy wins again. The player can restart a chapter.
+  assert.deepEqual(Object.keys(compare(items(),account).push).sort(),['chapter','checkpoint:1'])
+})
+test('a new result without a new save does not touch the saves in the account',()=>{
+  data.clear()
+  record(1,{time:300,alarms:0,kills:0})
+  assert.deepEqual(packet('Ann',{}),{name:'Ann',best:'{"1":{"time":300,"alarms":0,"kills":0}}'})
+  assert.deepEqual(packet('Ann',{chapter:{data:'2',at:5}}).items,{chapter:{data:'2',at:5}})
+})
+test('the story of a player waits on the device while a different player uses it',()=>{
+  data.clear()
+  store('chapter','4',100)
+  store('checkpoint:4','{"stage":3}',100)
+  record(3,{time:500,alarms:0,kills:1})
+  const [saves,best]=[items(),bests()]
+  assert.equal(setAside('ann'),true)
+  assert.deepEqual([items(),bests()],[{},{}])
+  store('chapter','2',200) // The second player
+  takeBack('ben')
+  assert.deepEqual(items(),{chapter:{data:'2',at:200}})
+  forget()
+  store('chapter','1',300) // Guest play before the first player comes back
+  takeBack('ann',true)
+  assert.deepEqual([items(),bests()],[saves,best])
+  assert.equal(localStorage.getItem('cold-signal:kept:ann'),null)
+})
+test('a full device keeps the story of the first player',()=>{
+  data.clear()
+  store('chapter','4',100)
+  const {setItem}=localStorage
+  localStorage.setItem=()=>{throw new Error('full')}
+  try { assert.equal(setAside('ann'),false) } finally { localStorage.setItem=setItem }
+  assert.equal(items().chapter.data,'4')
 })
 test('a later save always gets a later time, also when the clock goes back',()=>{
   data.clear()
@@ -52,6 +95,7 @@ test('saves from the old address fill only empty places and contain no code',()=
   assert.equal(localStorage.getItem('cold-signal:owner'),null)
   assert.equal(send({'checkpoint:1':'{"stage":4}'}),0)
   for(const bad of ['{"kills":"<img src=x onerror=alert(1)>"}','{"kills":"\\u003cimg\\u003e"}',5,{}]) assert.equal(send({'checkpoint:5':bad}),0)
+  assert.equal(send({'checkpoint:5':'1'.repeat(20001)}),0)
   assert.equal(adopt('not base64!'),0)
   assert.equal(adopt(btoa('null')),0)
 })

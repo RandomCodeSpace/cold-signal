@@ -41,7 +41,8 @@ test('each account has its own saves and only the family sees the scores',{skip:
   assert.equal(await save(Object.fromEntries(['chapter',...Array.from({length:8},(_,i)=>'checkpoint:'+(i+1))].map(key=>[key,{data:'x'.repeat(9000),at:5}])),stranger,all),200)
   for(const bad of ['x'.repeat(1001),{1:'x'},5]) assert.equal(await save({},stranger,bad),403)
   assert.equal(await save({chapter:{data:null,at:5}}),200)
-  for(const bad of [{photo:{data:'x',at:5}},{chapter:{data:'x'.repeat(20001),at:5}},{'checkpoint:8':{data:'x',at:5,more:'x'}},{chapter:{data:5,at:5}},{chapter:'x'}]) assert.equal(await save(bad),403,JSON.stringify(bad).slice(0,60))
+  for(const bad of [{photo:{data:'x',at:5}},{chapter:{data:'x'.repeat(20001),at:5}},{'checkpoint:8':{data:'x',at:5,more:'x'}},{chapter:{data:5,at:5}},{chapter:'x'},
+    {chapter:{data:'1',at:'x'.repeat(100000)}},{chapter:{data:{a:'x'.repeat(100000)},at:5}},{chapter:{data:'1',at:null}}]) assert.equal(await save(bad),403,JSON.stringify(bad).slice(0,60))
   // Nobody can join the list, read it or list the players.
   for(const token of [null,stranger,ann]) {
     assert.equal(await call(token,'PATCH','/family/eve@example.com',{}),403)
@@ -94,4 +95,12 @@ test('scores are possible, belong to their player and never get worse',{skip:!ho
 test('reports need the server time and cannot be read by players',{skip:!host},async()=>{
   assert.equal(await call(ann,'POST','/reports',{uid:'ann',agent:'x',at:'now'}),403)
   assert.equal(await call(ann,'GET','/reports'),403)
+  const send=(data,token=ann)=>fetch('http://'+host+'/v1/projects/demo-cold-signal/databases/(default)/documents:commit',{method:'POST',headers:{authorization:'Bearer '+token},
+    body:JSON.stringify({writes:[{update:{name:'projects/demo-cold-signal/databases/(default)/documents/reports/'+Math.random().toString(36).slice(2),fields:fields({uid:'ann',agent:'x',...data})},updateTransforms:[{fieldPath:'at',setToServerValue:'REQUEST_TIME'}]}]})}).then(r=>r.status)
+  const real={chapter:8,load:5321,time:912,fps:59,slow:.013,worst:87,detail:.75,build:'0123456789abcdef',screen:'1180x820@2.625',error:'x'.repeat(300)}
+  assert.equal(await send(real),200)
+  assert.equal(await send(real,stranger),403)
+  for(const bad of [{build:'x'.repeat(41)},{screen:'x'.repeat(41)},{error:'x'.repeat(301)},{build:5},...['chapter','load','time','fps','slow','worst','detail'].map(key=>({[key]:'x'.repeat(1000)}))]) {
+    assert.equal(await send({...real,...bad}),403,Object.keys(bad)[0])
+  }
 })

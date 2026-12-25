@@ -56,7 +56,8 @@ service cloud.firestore {
       }
       function isSave(items, key) {
         return !(key in items) || (items[key].keys().hasOnly(['data', 'at'])
-          && (items[key].data == null || items[key].data.size() <= 20000));
+          && items[key].at is number
+          && (items[key].data == null || (items[key].data is string && items[key].data.size() <= 20000)));
       }
     }
 
@@ -84,8 +85,16 @@ service cloud.firestore {
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.at == request.time
         && request.resource.data.keys().hasOnly(['uid', 'at', 'build', 'agent', 'screen', 'chapter', 'load', 'time', 'fps', 'slow', 'worst', 'detail', 'error'])
-        && request.resource.data.agent is string && request.resource.data.agent.size() <= 300
-        && request.resource.data.get('error', '') is string && request.resource.data.get('error', '').size() <= 300;
+        && request.resource.data.agent is string
+        && isText('agent', 300) && isText('error', 300) && isText('build', 40) && isText('screen', 40)
+        && isAmount('chapter') && isAmount('load') && isAmount('time') && isAmount('fps')
+        && isAmount('slow') && isAmount('worst') && isAmount('detail');
+      function isText(key, length) {
+        return request.resource.data.get(key, '') is string && request.resource.data.get(key, '').size() <= length;
+      }
+      function isAmount(key) {
+        return request.resource.data.get(key, 0) is number;
+      }
     }
   }
 }

@@ -1,5 +1,5 @@
 import { campaign } from './levels.js'
-import { bests, better, clock, compare, forget, grade, grades, items, order, read, record, store, write } from './progress.js'
+import { bests, better, clock, compare, forget, grade, grades, items, order, packet, read, record, setAside, store, takeBack, write } from './progress.js'
 
 // Google login needs the Firebase address of the game. Other addresses keep the offline game only.
 export const available=LOCAL || location.hostname.endsWith('.firebaseapp.com')
@@ -32,17 +32,19 @@ async function exchange() {
   const remote=await cloud.pull()
   // Another player of this device has a separate story.
   const owner=read('owner'),other=owner && owner!==id
-  if(other) forget()
+  if(other && !setAside(owner)) throw new Error('No storage for the story of the other player')
   write('owner',id)
+  takeBack(id,!owner)
   name=remote.name || name
   write('name',name)
   label()
-  const {pull,push}=compare(items(),remote.items??{})
-  for(const [key,{data,at}] of Object.entries(pull)) store(key,data,at)
-  if(member()) await share()
+  const {pull,push}=compare(items(),remote.items??{},!owner)
+  for(const [key,{data,at}] of Object.entries({...pull,...push})) store(key,data,at)
+  // A refused score must not stop the saves.
+  if(member()) await share().catch(()=>{})
   const saved=JSON.parse(remote.best??'{}')
   for(const [chapter,best] of Object.entries(saved)) record(chapter,best)
-  if(Object.keys(push).length || Object.keys(better(bests(),saved)).length || name!==remote.name) await cloud.push({name,items:push,best:JSON.stringify(bests())})
+  if(Object.keys(push).length || Object.keys(better(bests(),saved)).length || name!==remote.name) await cloud.push(packet(name,push))
   if(other || Object.keys(pull).length) changed()
   if(before!==role+requests.length) redraw()
 }
@@ -51,7 +53,7 @@ async function share() {
   const sent=Object.fromEntries((await cloud.mine()).map(score=>[score.chapter,score]))
   for(const score of Object.values(sent)) record(score.chapter,score)
   const renamed=Object.values(sent).some(score=>score.name!==name)
-  for(const [chapter,best] of Object.entries(renamed?bests():better(bests(),sent))) await cloud.submit(Number(chapter),name,best)
+  for(const [chapter,best] of Object.entries(renamed?bests():better(bests(),sent))) await cloud.submit(Number(chapter),name,best).catch(()=>{})
 }
 // One exchange runs at a time. A change during an exchange starts one more.
 export async function sync() {

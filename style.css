@@ -105,7 +105,9 @@ article button:not(.primary){margin-top:.8dvmin;display:inline-flex;margin-right
 #warning{top:var(--warning);color:#fff2ce;background:#5b320fd9;letter-spacing:.08em;padding:6px 10px}
 #warning:empty,#notice:empty{display:none}
 #warning.danger{background:#b6260bde}
-#marker{color:#ffe098;display:flex;align-items:center;flex-direction:column;gap:6px;transform:translate(-50%,-50%);filter:drop-shadow(0 1px 2px #0009)}
+#marker{color:#ffe098;display:flex;align-items:center;flex-direction:column;gap:6px;left:0;top:0;z-index:1;pointer-events:none;filter:drop-shadow(0 1px 2px #0009)}
+/* Each part that moves in the game has its own layer, so the browser never has to clear its old place. */
+#marker,#bearing,#stick i{will-change:transform}
 #marker i{border:2px solid;transform:rotate(45deg);width:16px;height:16px;background:#c375123d;outline:1px solid #192a345c}
 #marker span{background:#14232ac4;padding:3px 6px;font-size:12px;color:#fff}
 #marker.side i{border-width:3px 3px 0 0}
@@ -147,7 +149,7 @@ article button:not(.primary){margin-top:.8dvmin;display:inline-flex;margin-right
 #scope{bottom:calc(var(--bottom) + 65px + var(--pad)*1.35);right:var(--edge)}
 #crouch{bottom:calc(var(--bottom) + 52px);right:calc(var(--edge) + 6dvmax + var(--pad)*1.54)}
 #touch button.active,#touch button:active{background:#ed512bca}
-#use{width:auto;height:auto;bottom:31%;padding:0 18px;font-size:12px;white-space:nowrap;border-radius:2px;background:linear-gradient(90deg,#bc3b20 var(--held),#0c1825e8 var(--held))}
+#use{z-index:2;width:auto;height:auto;bottom:31%;padding:0 18px;font-size:12px;white-space:nowrap;border-radius:2px;background:linear-gradient(90deg,#bc3b20 var(--held),#0c1825e8 var(--held))}
 #use.pickup{background:#74f2ce;color:#092726;border-color:#c3ffec;text-shadow:none;font-weight:900;letter-spacing:.08em;min-height:46px;gap:9px;display:flex}
 #use.pickup:before{content:"";width:8px;height:8px;transform:rotate(45deg);background:currentColor}
 @media(max-width:670px) and (max-height:670px){#use.pickup{bottom:32%;font-size:11px;letter-spacing:.04em;padding:0 9px;gap:6px;max-width:42dvmax;white-space:normal}}

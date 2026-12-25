@@ -628,10 +628,11 @@ function text(node,value) {
 function updateHUD(p,marker,dt) {
   const o=target(s),dir=angle(bearing(p,o)-p.yaw),d=distance(p,o)
   const side=marker.z>1 || Math.abs(marker.x)>.86
-  const x=side?(dir<0?8:92):50+marker.x*50
+  const x=side?(dir<0?.08:.92):.5+marker.x*.5,y=side?(touch?.35:.5):clamp(.5-marker.y*.5,.23,.73)
+  const {clientWidth,clientHeight}=$('hud')
   $('marker').className=side?(dir<0?'side left':'side'):''
-  $('marker').style.left=x+'%'
-  $('marker').style.top=(side?(touch?35:50):clamp(50-marker.y*50,23,73))+'%'
+  // The marker moves as a layer. With left and top, Safari on the iPhone kept old copies of it on the screen.
+  $('marker').style.transform='translate('+x*clientWidth+'px,'+y*clientHeight+'px) translate(-50%,-50%)'
   text($('marker').lastChild,Math.ceil(d)+' m')
   const use=interaction(s)
   const pickup=nearbyPickup(s,use)

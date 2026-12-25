@@ -5,6 +5,8 @@ import { ground, trace, clamp, roleIndex, level, eye, sight } from './mission.js
 const xAxis=new T.Vector3(1,0,0),yAxis=new T.Vector3(0,1,0)
 const sole=new T.Quaternion(),lifted=new T.Quaternion()
 const joints=['hip','chest','head','arms','thigh','shin','foot']
+// Lower edge of each part in the bind pose. Each piece of fabric has its own grain.
+const hem=[.74,.9,1.42,1.06,.42,.16,0]
 const kits=['patrol','scout','heavy']
 // Blender exports bind-pose parts tagged by joint, role, detail and finish.
 // The three kits share one set of vertex buffers and independent index ranges.
@@ -41,16 +43,30 @@ export function guardGeometry(root,dye=new T.Color(1,1,1)) {
       skin[4*i+1]=parent
       weight[4*i+1]=Math.round(blend*255)
       weight[4*i]=255-weight[4*i+1]
-      // The top half of the atlas holds camouflage. Metal and leather sample white.
+      // Keep the weave close to square. The top half of the atlas is 512 pixels tall.
+      const height=clamp((y-hem[joint])*(joint>=4?.86:.69),0,.46)
       uv[2*i]=.5+x*1.3+.82*z
-      uv[2*i+1]=cloth?.51+y*.256:.25
-      if(!cloth && !glass && body!=='head') uv[2*i+1]=.45+y*.024
+      uv[2*i+1]=cloth?.52+height:.25
+      if(cloth && body==='arms') {
+        // Both sleeves run forwards and turn in at the elbow.
+        uv[2*i]=.3-1.72*z-.72*Math.abs(x)+.36*x
+        uv[2*i+1]=.53+.94*(y-1.1)+.24*(x+.1)
+      } else if(cloth) {
+        // Follow the sides of the legs, jacket and hood without a seam down the back.
+        const centre=joint>=4?Math.sign(x)*.108:0
+        const across=x-centre,depth=z+(body==='head'?.04:0)
+        const arc=Math.hypot(across,depth)*Math.atan2(across,Math.abs(depth))
+        uv[2*i]=.5+centre*1.4+arc*(joint>=4?1.82:1.3)+depth*.28
+      }
+      if(!cloth && !glass && body!=='head') uv[2*i+1]=.451+height*.094
       const goggles=body==='head'
       if(glass && (goggles?colors.getX(i)>.55:colors.getZ(i)>.25)) {
         const center=goggles?(role==='scout'?1.726:1.653)+Math.abs(x)*.085:1.563
-        const v=(y-center)/(goggles?.062:.092)
-        uv[2*i+1]=(goggles?.11:.36)+clamp(v,-.5,.5)*.19
-        colors.setXYZ(i,1,1,1)
+        // The reflected horizon bends across the curved visor.
+        const v=goggles?(y-center)/.062-x*(14*x+.45):(y-center)/.092
+        uv[2*i+1]=(goggles?.11:.36)+clamp(v,-.44,.44)*.19
+        const light=goggles?1-32*x*x:1
+        colors.setXYZ(i,light,light,light)
       }
     }
     geo.setAttribute('uv',new T.BufferAttribute(uv,2))
@@ -85,17 +101,21 @@ export function guardKit(root,cloth) {
   const context=canvas.getContext('2d')
   context.fillStyle='#fff'
   context.fillRect(0,0,512,1024)
+  // Lower the print contrast so the folds still read in shadow.
+  context.fillStyle='#77797d'
+  context.fillRect(0,0,512,512)
+  context.globalAlpha=.73
   context.drawImage(cloth.image,0,0,512,512)
   // A second band of faded weave softens the flat webbing and armour plates.
   context.globalAlpha=.36
   context.drawImage(cloth.image,0,511,512,56)
   context.globalAlpha=1
-  for(const [v,sky,edge,shade] of [[.11,'#fff6d8','#ffad43','#5e2109'],[.36,'#bde9ff','#367282','#081219']]) {
+  for(const [v,sky,edge,shade,rim,base] of [[.11,'#fffae6','#f1ab50','#773714',.34,.62],[.36,'#bde9ff','#367282','#081219',.43,.53]]) {
     const y=(1-v)*1024
     const lens=context.createLinearGradient(0,y-100,0,y+100)
     lens.addColorStop(0,sky)
-    lens.addColorStop(.43,edge)
-    lens.addColorStop(.53,shade)
+    lens.addColorStop(rim,edge)
+    lens.addColorStop(base,shade)
     lens.addColorStop(1,edge)
     context.fillStyle=lens
     context.fillRect(0,y-88,512,176)
@@ -108,7 +128,7 @@ export function guardKit(root,cloth) {
   const set=guardGeometry(root,new T.Color(dye)).map((geometry,i)=>({
     ...geometry,
     material:new T.MeshPhongMaterial({
-      map,bumpMap:map,bumpScale:1.6,vertexColors:true,color:new T.Color([0xeff6ff,0xe8f7ff,0xe8dac3][i]).multiplyScalar(1.27),
+      map,bumpMap:map,bumpScale:1,vertexColors:true,color:new T.Color([0xeff6ff,0xe8f7ff,0xe8dac3][i]).multiplyScalar(1.27),
       specular:0x161818,shininess:16
     }),
     muzzle:i===1?-1.19:-1.05

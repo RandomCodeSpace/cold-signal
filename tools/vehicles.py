@@ -1257,9 +1257,17 @@ def hangar():
             low = 1-(1000*p.z-origin[2])/height
             wet = chance(1000*along, *origin)
             depth = (p*1000-V(origin)).dot(out)
-            shade = .03*wet+low*(.055+.13*wet)+.005*(ridge-depth)-.07
+            shade = .03*wet+.005*(ridge-depth)-.07
             if across == Y:
                 shade += .11*max(0, 1-abs(along-2*round(along/2))/.28)
+            if color == wall and p.z < 1.8:
+                # Light reflected from the ground balances the shadow under the eaves.
+                # Keep the mean linear colour of each fold up to standing height.
+                t = (1800-origin[2])/(2*height)
+                kit.colors[i] = tuple(encoded((linear(c)-t*linear(c*(1-shade)))/(1-t))
+                                      for c in kit.colors[i][:3])+(1,)
+                continue
+            shade += low*(.055+.13*wet)
             glow = 0
             if color == liner:
                 dy = min(abs(p.y), abs(abs(p.y)-4))
@@ -1390,9 +1398,12 @@ def hangar():
     for side in sides:
         box((5000, 7980+side*202, 3110), (1240, 60, 120), rubber)
         strip([(4440, 7980+side*232, 3110), (5560, 7980+side*232, 3110)], Y*side, 72, amber, 8)
-    # The door posts and kerb darken where they meet the ground.
+    # Keep the contact shadow on the feet, clear of the tall outside panels.
+    feet = {i for ring in kit.faces if all(kit.verts[j].z < .32 for j in ring) for i in ring}
     for i, p in enumerate(kit.verts):
         if p.z < .32 and kit.normals[i].z < .6:
+            if max(abs(p.x), abs(p.y)) > 8 and i not in feet:
+                continue
             kit.colors[i] = tuple(c*(.78+.22*p.z/.32) for c in kit.colors[i][:3])+(1,)
     save("hangar", .36, eye=3.4, hollow=True, depth=.7)
 

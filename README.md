@@ -90,3 +90,14 @@ done
 ```
 
 `tools/patrol.py` writes `assets/guard.glb`. `tools/weapon_mesh.py` holds the shared tools for the weapons and gloves. `tools/vehicles.py` writes the hauler, watchtower, hangar and interceptor models. The files in `tools/sculta` are no longer the source for these models.
+
+## Rebuild the effects
+
+The game includes the fire and smoke atlases in `assets/tex`. A normal build needs no graphics tools.
+To render the atlases again, use Blender 4.5, Apple Clang, Metal and `cwebp` on a Mac.
+The script uses Metal to trace light through the gas on the GPU because Blender has no graphics context in background mode.
+The renderer runs only on macOS. The exported WebP files work on all supported devices.
+
+```sh
+blender -b --factory-startup -t 2 --python-exit-code 1 -P tools/effects.py
+```

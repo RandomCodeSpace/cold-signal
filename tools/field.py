@@ -5,7 +5,7 @@ from random import Random
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-from blender_mesh import (X, Y, Z, V, assemble, block, chips, cylinder, emit, export, face, finish, loft,
+from blender_mesh import (X, Y, Z, V, assemble, block, chips, cord, cylinder, emit, export, face, finish, loft,
                           oval, rod, rounded, split, stencil, tile, turn, weather)
 
 finish("Painted metal", .18, .64, "")
@@ -319,6 +319,19 @@ for name in ("K9","M12","SR4"):
             turn((length-46,28,41),X,[(0,23),(20,23),(20,19),(26,19),(26,23),(46,23),(46,10,ink)],iron,10)
     prop(name,.12,170)
 
+
+def zero(p, size, right):
+    """Leave a stencil bridge at the top and bottom of the oval."""
+    for side in sides:
+        for i in range(13):
+            a = side*tau/4 + .11 + i*(tau/2-.22)/12
+            outer = V(p) + size*(right*.234*cos(a) + Z*.345*sin(a))
+            inner = V(p) + size*(right*.145*cos(a) + Z*.258*sin(a))
+            if i:
+                late(face,[prev_outer,outer,inner,prev_inner],letters)
+            prev_outer, prev_inner = outer, inner
+
+
 # The tail, glass and engine fairings follow the shape of the fuselage.
 loft([((0,-7220,893),89,133),((0,-6800,859),161,202),((0,-3510,427),391,370),
       ((0,-2360,222),591,540),((0,-1780,93),933,857),((0,-950,0),1157,1108),
@@ -331,8 +344,9 @@ turn((0,0,991),Z,[(0,435),(220,363),(249,125),(636,125)],iron)
 cylinder((0,0,1450),Z,88,426,rubber)
 loft([((0,1443,231),1148,774),((0,1870,102),1142,924),((0,2495,28),1026,900),
       ((0,3038,-124),763,621),((0,3402,-290),489,356),((0,3501,-350),368,202)],X,glass,18)
-rod((0,1660,1060),(0,2761,792),56,iron)
-rod((0,2761,792),(0,3540,-206),55,iron)
+# The centre post follows the glass all the way down to the nose.
+cord([(0,1570,1020),(0,2050,1024),(0,2680,916),(0,3260,467),(0,3570,31),(0,3610,-203)],54,green,8)
+turn((0,3210,-608),Y,[(0,211),(194,226),(255,186,iron),(273,144,silver),(291,133)],rubber,14)
 for s in sides:
     # Rounded cabin windows, runners and engine exhausts.
     x=1140*s
@@ -343,9 +357,25 @@ for s in sides:
         box((x*1.089,t,427),(94,557,518),glass,44)
         box((x*1.08,t,0),(67,725,120),orange)
         box((x*1.088,t-171,-125),(41,161,42),silver,9)
-    rod((s*963,2451,433),(s*1031,2620,-462),60,olive)
-    rod((s*1003,1360,554),(s*1123,1512,-574),61,olive)
-    rod((s*1083,1353,-374),(s*858,2970,-440),44,iron)
+    # Windscreen pillars, lower seal and wipers.
+    cord([(0,2686,926),(s*356,2672,876),(s*599,2651,768),(s*795,2617,601),(s*979,2558,332),(s*1039,2493,27),
+          (s*968,2429,-297)],53,green,8)
+    cord([(s*939,1619,763),(s*1102,1530,491),(s*1156,1443,231),(s*1088,1366,-26),
+          (s*1042,1355,-241)],52,olive,8)
+    cord([(s*1035,1355,-241),(s*1094,1810,-238),(s*970,2437,-293),(s*754,2972,-327),
+          (s*498,3382,-306),(s*351,3554,-283),(0,3620,-212)],49,green,8)
+    rod((s*205,3601,-86),(s*564,3284,173),19,rubber)
+    rod((s*346,3447,54),(s*662,3178,238),24,iron)
+    box((s*579,2890,-621),(182,316,87),orange,18)
+    for t in (-906,898):
+        rod((s*1024,t,-670),(s*1364,t,-933),32,iron)
+    rod((s*1364,-916,-933),(s*1364,911,-933),38,green)
+    zero((s*1222,882-s*119,-421),411,s*Y)
+    late(stencil,"7",(s*1222,882+s*119,-421),411,letters,s*Y)
+    for t in (-900,-15,882):
+        box((s*1217,t,-677),(34,653,48),green)
+    for t in (-2180,1951):
+        box((s*1166,t,-1418),(178,157,125),orange,14)
     turn((s*531,1122,954),-Y,[(0,169),(400,401),(2077,401),(2551,326),
          (2740,286,steel),(3045,286),(3065,222,ink),(2779,222)],olive,16)
     for i in range(7):
@@ -410,15 +440,45 @@ for side in sides:
     for x in (-2280,-500,1470):
         box((x,y*.912,3305),(553,129,181),rubber,19)
         box((x,y*.863,3305),(468,42,113),silver,20)
+    # Outside of the troop carrier. The top rail carries the rolled canvas.
+    for z in (1070,3470):
+        box((0,side*1608,z),(5074,102,112),iron)
+    for x in (-1850,-620,620,1850):
+        box((x,side*1596,1210),(990,44,111),olive)
+        box((x,side*1592,3190),(994,39,293),canvas)
+        for q in (-349,349):
+            box((x+q,side*1612,3078),(81,53,401),rubber)
+            box((x+q,side*1641,2940),(121,42,88),steel)
+        box((x,side*1642,1070),(355,63,86),amber if x>0 else red)
+    for text,x in (("B",1840),("W",620),("7",-1840)):
+        late(stencil,text,(side*x,side*1590,2180),535,letters,-side*X)
+    zero((-side*620,side*1590,2180),535,-side*X)
     for x in (-1420,41,4375):
         turn((x,side*1220,569),Y*side,[(0,436),(77,554),(378,554),(417,469),
              (429,373,steel),(454,352,olive),(472,154)],rubber,18)
         cylinder((x,y*1.11,569),side*Y,44,131,iron,12)
+        for j in range(8):
+            a=j*tau/8
+            cylinder((x+251*cos(a),side*1682,569+251*sin(a)),Y*side,42,34,steel,6)
+    for x in (-684,4375):
+        box((x,side*1595,1173),(2704 if x<0 else 1370,335,103),iron,22)
+    # Cab steps, mirror brackets, door seams and service panels.
+    for z in (686,972):
+        box((3065,side*1590,z),(822,289,93),steel,16)
+    for x in (2711,5040):
+        box((x,side*1501,2728),(54,67,1327),rubber)
+    box((3860,side*1513,2531),(2274,50,94),olive)
+    for i in range(6):
+        box((4690,side*1512,1417+89*i),(855,48,48),rubber)
+    for z in (2574,3203):
+        rod((4970,side*1480,z),(4880,side*1840,z),30,iron)
+    box((4880,side*1840,2880),(163,282,735),iron,45)
+    box((4792,side*1840,2880),(31,212,625),steel,14)
     for t in (-1035,1057):
         box((t,y*.735,1034),(142,222,40),iron,8)
-    box((4185,y,2848),(138,99,1579),iron)
+    box((4185,y,3032),(102,99,896),iron)
     box((3950,y,2105),(968,20,243),rubber)
-    box((3900,y*1.012,2134),(408,20,58),steel)
+    box((3900,y*1.012,2134),(408,47,58),steel,8)
     for x in (-2401,2401):
         for z in (1778,1918,2058,2198):
             box((x,y*.856,z),(103,36,55),amber)
@@ -428,8 +488,20 @@ for side in sides:
     box((-2446,side*804,1004),(132,1286,18),ink)
     for i in range(7):
         box((-2446,side*(247+174*i),1015),(129,72,10),amber)
-for i in range(6):
-    box((5243,0,1062+i*136),(82,2254,91),rubber)
-box((5294,0,693),(182,3136,218),steel,19)
+# The cab front projects beyond the engine panel. Keep the grille outside it.
+box((5390,0,1431),(97,1894,993),ink,35)
+for i in range(8):
+    box((5443,0,1048+i*107),(53,1826,42),steel)
+box((5160,0,2984),(64,2880,829),glass,21)
+box((5202,0,2983),(49,108,850),iron)
+box((5419,0,712),(244,3198,253),iron,22)
+for side in sides:
+    rod((5222,side*226,2573),(5222,side*917,3027),26,rubber)
+    box((5412,side*1218,1354),(148,513,652),rubber,31)
+    turn((5480,side*1218,1431),X,[(0,202),(45,202),(61,155,tan),(78,145)],steel,14)
+    box((5490,side*1218,1128),(62,346,89),orange,10)
+    box((-2522,side*1510,1414),(87,174,442),rubber,18)
+    for z,colour in ((1314,red),(1514,amber)):
+        box((-2576,side*1510,z),(46,137,159),colour,12)
 prop("Hauler",.6,700)
 export("field")

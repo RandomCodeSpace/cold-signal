@@ -304,8 +304,23 @@ export const harbour={
     for(const z of [40.4,43,45,47,49.6]) wood.box(0x3f3226,42,-.24,z,16,.26,.22)
     for(const x of [46,48,50]) for(const z of [40.3,49.7]) wood.box(0x3f3226,x,-2.2,z,.32,4,.32)
     for(let i=0;i<8;i++) b.box([0x2f6c8a,0xbe4a2b,0x6a7a83][i%3],35.5+(i%4)*.9,.34,40.2+(i>>2)*.9,.8,.5,.6)
+    // The side marks follow the slip. Leave a gap at each raised tread.
+    const slope=turn(0,0,1,Math.atan2(SLIP,6))
+    for(const side of [-1,1]) {
+      for(let i=0;i<12;i++) {
+        const x=29.375+i*1.15
+        if(i===4) continue // Joint between the ramp and the flat floor.
+        box(0xcba34d,x,ground(x,45)+.022,45+side*3.42,.92,.019,.16,x<34?slope:null)
+      }
+      const z=45+side*5
+      for(const x of [34,37,40,43]) {
+        for(const y of [-.52,-1.95]) box(0x333d43,x,y,z,.35,.17,.35)
+        wood.beam(0x694c35,x,-1.19,z,x+1.12,-.28,z,.095)
+      }
+    }
+    art.light('pool',32.42,ground(32.42,45)+.019,45,5.3,3.4,Math.PI/2,-Math.PI/2-Math.atan2(SLIP,6))
     // Low concrete treads follow the slope from wall to wall.
-    for(let x=28.8;x<44;x+=1.15) cement.box(0x5d6568,x,ground(x,45)+.005,45,.2,.07,10.8,x<34?turn(0,0,1,Math.atan2(SLIP,6)):null)
+    for(let x=28.8;x<44;x+=1.15) cement.box(0x5d6568,x,ground(x,45)+.005,45,.2,.07,10.8,x<34?slope:null)
     sign(scene,'SLIP 3',28.3,.75,50.08,1.4,.5,'#1d3340','#e7e1c8').rotation.y=Math.PI
     for(const x of [34.8,43]) {
       box(0x2b3238,x,-.41,45,.5,.1,.3)
@@ -439,6 +454,7 @@ export const harbour={
     scene.add(chartLamp)
     // Chart table with drawers, the chart in use, the log and the manifest on its clipboard.
     wood.box(teak,-7.5,D+.47,-35.6,2.9,.94,.94)
+    box(0x493425,-7.5,D+.079,-35.6,2.96,.128,.99)
     wood.box(0x9c7a54,-7.5,D+.975,-35.6,3.06,.07,1.06)
     for(const [x,z,w,d] of [[-7.5,-36.11,3.06,.03],[-9.02,-35.6,.03,1.06],[-5.98,-35.6,.03,1.06]]) box(0x5a422e,x,D+1.03,z,w,.05,d)
     for(let i=0;i<3;i++) for(let j=0;j<2;j++) {
@@ -446,7 +462,7 @@ export const harbour={
       box(0x7a5c40,x,y,-35.118,.86,.28,.03)
       box(0xc9a45a,x,y,-35.095,.22,.03,.03)
     }
-    art.shade('shadow',-7.5,D+.035,-34.95,3.8,1.1,0,-Math.PI/2)
+    art.shade('shadow',-7.5,D+.035,-35.24,4.6,1.06,0,-Math.PI/2)
     art.quad('chart',-7.75,D+1.016,-35.6,1.36,.92,0,-Math.PI/2)
     for(const z of [-35.42,-35.52]) box(0x23282c,-7.3,D+1.024,z,.5,.012,.05,turn(0,1,0,.35))
     beam(0xc9a45a,-8.1,D+1.024,-35.3,-7.95,D+1.024,-35.56,.008)
@@ -464,6 +480,9 @@ export const harbour={
     b.shape(cone,0x2f4a55,-8.5,D+1.51,-35.75,.22,.14,.22)
     glass.box(0xffe6b8,-8.5,D+1.47,-35.75,.05,.04,.05)
     glow(scene,-8.5,D+1.44,-35.75,0xffd59a,.9)
+    art.light('pool',-8.51,D+1.064,-35.69,1.12,.84,0,-Math.PI/2)
+    art.light('pool',-8.5,D+1.38,-36.285,1.84,1.78)
+    art.shade('vignette',-7,D+.034,-32.925,7.4,6.75,0,-Math.PI/2)
     // Pilot books and two windows on the sea above the table.
     box(0x5a422e,-7.5,D+1.93,-36.2,1.8,.04,.2)
     box(0x1c1814,-7.5,D+2.1,-36.24,1.7,.3,.1)

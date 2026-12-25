@@ -2,7 +2,7 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { installModels, thaw } from './models.js'
-import { finishes, loadSurfaces, project, reflectSky, weathered } from './surfaces.js'
+import { finishes, loadSurfaces, project, reflectSky, surfaces, weathered } from './surfaces.js'
 import { weld } from './rocks.js'
 import { kestrel, blackwing } from './levels.js'
 import { blocks, cabins, ground, rocks, level, objectives } from './mission.js'
@@ -507,6 +507,28 @@ function tower(batch,x,y,z,height) {
   batch.box(steel,x,y+height,z,1.3,.3,1.3)
   batch.beam(white,x,y+height,z,x,y+height+1.5,z,.06)
 }
+
+function archive(scene,b,glass) {
+  const {atlas,paint,decals}=surfaces(texture)
+  const art=decals(scene,atlas(512,[
+    ['chart',320,224,paint.chart({title:'BLACKWING'})],
+    ['meters',192,128,paint.panel()],
+    ['grille',128,64,paint.grille()],
+    ['pool',64,64,paint.soft({colour:[156,220,248],alpha:.32})],
+    ['wash',64,64,paint.soft({colour:[165,215,236],alpha:.42,shape:'band'})]
+  ]))
+  art.slab(b,steel,'chart',5,1.94,-6.79,2.1,1.48)
+  art.slab(b,black,'meters',9,1.95,-6.79,1.8,1.2)
+  for(const x of [5,9]) {
+    art.quad('grille',x,.47,-6.8,1.15,.44)
+    b.box(black,x,2.82,-6.64,2.24,.11,.4)
+    glass.box(0xccf2ff,x,2.753,-6.66,2.07,.04,.17)
+    art.light('wash',x,1.84,-6.74,2.4,1.82)
+    art.light('pool',x,.039,-5.33,3.7,2.96,0,-Math.PI/2)
+  }
+  art.finish()
+}
+
 function radar(scene) {
   const pivot=group(scene,-11,6.8,-18)
   const dish=group(pivot)
@@ -525,7 +547,31 @@ function radar(scene) {
   return pivot
 }
 
-function pickupView(scene,field) {
+function contactShade() {
+  const shade=texture(128,ctx=>{
+    const gradient=ctx.createRadialGradient(64,64,1,64,64,64)
+    gradient.addColorStop(0,'#02050acd')
+    gradient.addColorStop(.6,'#02050a84')
+    gradient.addColorStop(1,'#02050a00')
+    ctx.fillStyle=gradient
+    ctx.fillRect(0,0,128,128)
+  })
+  return new T.MeshBasicMaterial({map:shade,transparent:true,depthWrite:false})
+}
+
+function pickupView(scene,field,umbra) {
+  const plane=new T.PlaneGeometry(1,1).rotateX(-Math.PI/2)
+  function shadow(parent,x,z,w,d) {
+    const patch=mesh(parent,plane,umbra)
+    patch.matrixAutoUpdate=false
+    patch.matrix.makeScale(w,1,d).setPosition(x-parent.position.x,ground(x,z)+.065-parent.position.y,z-parent.position.z)
+    // Follow the slope of the snow and the loading ramp.
+    patch.matrix.elements[1]=w*(ground(x+.5,z)-ground(x-.5,z))
+    patch.matrix.elements[9]=d*(ground(x,z+.5)-ground(x,z-.5))
+  }
+  for(const {x,z,w,d,kind} of blocks) {
+    if(kind==='desk' || kind==='radio') shadow(scene,x,z,w*1.65,d*1.95)
+  }
   const labels={},items=group(scene)
   let shown
   const teal='#76ffda',dark='#09211fd9'
@@ -575,6 +621,7 @@ function pickupView(scene,field) {
           const model=field[item].clone()
           if(item==='medkit') model.rotation.y=-level.spawn.yaw
           node.add(model)
+          if(item==='medkit' || item==='ammo') shadow(node,x,z,1.15,.94)
         }
       }
     }
@@ -715,7 +762,7 @@ function freight(scene,b,glass,metal,truck) {
   sign(scene,'DISPATCH  /  04',48,2.33,-15.45,6,1.12,'#95341b')
 }
 
-function airbase(scene,b,glass,cement,rng,place) {
+function airbase(scene,b,glass,cement,rng,place,umbra) {
   const {box,beam}=b
   const surface=texture(512,ctx=>{
     ctx.fillStyle='#343c49'
@@ -753,15 +800,6 @@ function airbase(scene,b,glass,cement,rng,place) {
     }
   }
   bulbs.finish().material=new T.MeshBasicMaterial({vertexColors:true})
-  const shade=texture(128,ctx=>{
-    const gradient=ctx.createRadialGradient(64,64,1,64,64,64)
-    gradient.addColorStop(0,'#02050acd')
-    gradient.addColorStop(.6,'#02050a84')
-    gradient.addColorStop(1,'#02050a00')
-    ctx.fillStyle=gradient
-    ctx.fillRect(0,0,128,128)
-  })
-  const umbra=new T.MeshBasicMaterial({map:shade,transparent:true,depthWrite:false})
   for(const [x,z] of level.hangars) {
     mesh(scene,new T.PlaneGeometry(5.7,14),umbra,x,.085,z).rotation.x=-Math.PI/2
     mesh(scene,new T.PlaneGeometry(11,4.4),umbra,x,.086,z-1.25).rotation.x=-Math.PI/2
@@ -1001,6 +1039,8 @@ export async function scenery(scene,rest) {
   const aircraft=first?river(scene,b,glass,wood,field):null
   // Pier of the bridge.
   if(first) cement.box(0x9ca3a6,0,-1.6,103,4.6,2.9,22.6)
+  const umbra=contactShade()
+  if(second || level.id===5) mesh(field.Hauler,new T.PlaneGeometry(11,5),umbra,1.4,.048,0).rotation.x=-Math.PI/2
   if(second) freight(scene,b,glass,metal,field.Hauler)
   const rooms=cabins.map(c=>supplyRoom(scene,c,b,glass,cement,field.Supplies,place,parts))
   const crates=blocks.filter(o=>o.kind==='crate')
@@ -1094,7 +1134,7 @@ export async function scenery(scene,rest) {
     lights.push(glow(scene,x,12.21,z,0xff3617,3.5))
     for(const side of [-1,1]) glow(scene,x+side,8.1,z+1.74,0xffba66,2.8).material.opacity=.48
   }
-  const runway=second?airbase(scene,b,glass,cement,rng,place):null
+  const runway=second?airbase(scene,b,glass,cement,rng,place,umbra):null
   if(first) {
     const {x,z}=level.relay
     box(black,x,1.55,z+.43,1.24,.83,.16)
@@ -1106,6 +1146,7 @@ export async function scenery(scene,rest) {
     box(black,7,3.08,1,2.1,1,.32)
     sign(scene,'04',4,1.94,1.18,1.9,1.45,'#495966')
     sign(scene,'OPERATIONS',7,3.15,1.17,2.04,.51)
+    archive(scene,b,glass)
     sign(scene,'ARCHIVE',7,1.32,-5.94,.88,.51,'#16424b','#70ffdd')
     for (const [x,z,text] of [[-11.1,11.63,'CCTV'],[-11,-15,'RDR']]) {
       place('Cabinet',x,0,z,.86)
@@ -1176,5 +1217,5 @@ export async function scenery(scene,rest) {
   scene.traverse(({material})=>{
     if(material?.isMeshBasicMaterial || material?.isSpriteMaterial) material.toneMapped=false
   })
-  return {sky,lights,rooms,runway,aircraft,animate,wear,pickups:pickupView(scene,field),dish:first?radar(scene):null}
+  return {sky,lights,rooms,runway,aircraft,animate,wear,pickups:pickupView(scene,field,umbra),dish:first?radar(scene):null}
 }

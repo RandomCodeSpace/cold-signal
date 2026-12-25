@@ -489,6 +489,17 @@ export const village={
         b.shape(pot,0xb0633f,x+s*.95,y+.17,front+.2,.34,.34,.34)
         for(const a of [.4,1.9]) leaves.push([x+s*.95,y+.55,front+.2,a+i,0,.5,.55])
       }
+      // A shuttered window in each blank gable. The door side already has a pair.
+      for(const side of [-1,1]) {
+        if(!alongX && side>0) continue
+        const yaw=alongX?side*Math.PI/2:Math.PI
+        const a=alongX?x+side*(w/2+.02):x,c=alongX?z:z-d/2-.02
+        art.quad('window',a,y+h-1.9,c,.86,1.2,yaw)
+        for(const q of [-1,1]) art.slab(b,shutters[i%4],'shutter'+i%4,a+(alongX?0:q*.67),y+h-1.9,c+(alongX?q*.67:0),.48,1.2,yaw)
+        box(0xc9c1b0,a,y+h-2.54,c,alongX?.2:1,.08,alongX?1:.2)
+        art.slab(b,0x534837,'closed',a,y+1.63,c,1.02,1.24,yaw)
+        box(0xc9c1b0,a,y+.97,c,alongX?.2:1.14,.08,alongX?1.14:.2)
+      }
       if(alongX) continue
       for(const u of [-1.75,1.75]) {
         art.quad('window',x+u,y+h-1.9,front-.028,.86,1.2)
@@ -794,6 +805,7 @@ export const village={
     for(let k=0;k<4;k++) art.slab(b,0x6a7478,'locker',4.48,cy+.92,-30.7+k*1.08,1.04,1.84,Math.PI/2,.5)
     art.slab(b,0x5a422e,'map',15.77,cy+1.9,-24.2,1.6,1.2,-Math.PI/2)
     art.slab(b,0x5a422e,'board',15.77,cy+1.85,-30,1.5,.94,-Math.PI/2)
+    art.slab(b,0x5a422e,'board',7.48,cy+1.89,-31.75,1.68,1.05)
     art.quad('poster',12.4,cy+1.9,-31.774,.5,.66)
     sign(scene,'ARRESTS  /  06',10,cy+2,-31.77,1.6,.9,'#e6dcc0','#5b1f1a')
     pendant(10.7,cy+3.3,-27.4,.5)
@@ -906,6 +918,7 @@ export const village={
     const search=group(scene,-2,7.2,66)
     mesh(search,new T.CylinderGeometry(.2,3.6,26,32,1,true).translate(0,-13,0),shaft(0xfff2c8,.22)).rotation.x=-1.2
     for(const [x,z] of [[36,56],[37,59.5],[45,64]]) {
+      art.shade('shadow',x,.033,z,2.6,2.8,0,-Math.PI/2)
       for(let k=0;k<14;k++) {
         const a=k*Math.PI/7
         art.quad('hay',x+Math.cos(a)*.78,.7+Math.sin(a)*.78,z,1.4,.36,Math.PI/2,-a)

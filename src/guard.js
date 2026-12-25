@@ -184,7 +184,7 @@ function fallDirection(g) {
 }
 
 // Solve knee flexion from the current ankle target. Keep the sole level in stance.
-function stride(leg,vertical,forward,across,lift) {
+function stride(leg,vertical,forward,across,lift,pitch=0) {
   const {thigh,shin,foot}=leg
   const a=.412,b=.401
   const drop=vertical-lift
@@ -194,7 +194,7 @@ function stride(leg,vertical,forward,across,lift) {
   shin.rotation.x=-knee
   // Each change of a bone also converts its angles, so set the bone once.
   sole.multiplyQuaternions(thigh.quaternion,shin.quaternion).invert()
-  foot.quaternion.copy(sole.multiply(lifted.setFromAxisAngle(xAxis,-lift*1.7)))
+  foot.quaternion.copy(sole.multiply(lifted.setFromAxisAngle(xAxis,pitch)))
 }
 
 // A guard and its shadow fit in 2.5 m. The plane through the camera is correct for each screen shape and zoom.
@@ -231,6 +231,24 @@ export function soldier(scene,kits,i,glow) {
     body.matrixAutoUpdate=shadow.matrixAutoUpdate=moves
   }
 
+  let back,right,drop,roll,clearance
+  function settleFoot(leg,front,offset,lift,bend,age) {
+    const {side}=leg
+    // The toe reaches further than the heel. On a side fall the upper leg rests on the lower one.
+    const edge=.09*Math.abs(back)+.069*Math.abs(right)+.134*Math.max(0,-back)-.046*Math.abs(back*right)
+    const upper=Math.max(0,-side*right)
+    const stack=.137*upper*upper
+    const flex=Math.max(0,back)*(side>0?.129:.027)+.207*upper
+    const fold=clamp((age-.095*(1-side))*2.27,0,1)
+    const length=.798+.01*bend-flex*fold
+    const depth=front*(1-bend)+right*(.023-.108*side)*fold
+    const spread=offset+side*((.15+.057*side)*Math.max(0,-back)-.06)*fold
+    const lateral=side*.108+spread
+    const travel=right*lateral-back*depth
+    const room=clearance-(length+.092)*drop-(travel+edge+stack)*roll
+    stride(leg,length+room*drop,depth-room*roll*back,spread+room*roll*right,lift*(1-bend))
+  }
+
   return (g,y,t,player,scoped)=>{
     if(g.reserve) return show(false)
     const dx=g.x-lastX,dz=g.z-lastZ,d=Math.hypot(dx,dz)
@@ -263,19 +281,23 @@ export function soldier(scene,kits,i,glow) {
     still=!g.hp && age>3?g:null
     const fired=t-(g.lastShot??-1)
     const low=g.strike?.height<.85
-    const flinch=age<.42?Math.sin(age*9)*Math.exp(-age*6):0
-    const recoil=fired<.3?Math.sin(fired*13)*Math.exp(-fired*10):0
+    const flinch=age<.42?Math.sin(age*9)*Math.exp(-age*6)*(1-T.MathUtils.smoothstep(age,.28,.42)):0
+    // The stock comes back before the shoulders follow it.
+    const kick=fired<.3?Math.sin(fired*22)*Math.exp(-fired*16):0
+    const recoil=fired<.3?Math.sin(fired*13)*Math.exp(-fired*10)*(1-T.MathUtils.smoothstep(fired,.2,.3)):0
     const bend=g.hp?(low?.65:.15)*flinch:Math.min(1,age*4)
-    const sway=pace*Math.sin(gait)
+    const swingPhase=Math.sin(gait),supportPhase=Math.cos(gait)
+    const phase=Math.asin(swingPhase)*2/Math.PI
+    const sway=pace*swingPhase
     const breathe=Math.sin(t*2.6+i)*.012
     const scan=ready?0:Math.sin(t*1.65+i*2.2)*.32
     const height=.89-sway*sway*(g.search?.071:.045)-.17*bend
     body.rotation.set(0,-g.yaw,0)
     hip.set(g.x,y+height,g.z)
-    chest.rotation.set(-.062+breathe-.046*pace-.07*raised,sway*(ready?.026:.087),-.032*sway)
-    head.position.set(.027*raised,.558-.026*raised,-.04-.017*raised)
+    chest.rotation.set(-.062+breathe-.046*pace-.07*raised,sway*(ready?.026:.087),-.032*sway+.019*pace*supportPhase*(1-raised))
+    head.position.set(.027*raised,.558-.026*raised,-.04-.017*raised+.009*recoil)
     head.rotation.set(aim*.55+.15-.173*raised,scan,-.102*raised+.025*Math.sin(i+t))
-    arms.position.set(0,.464+.025*raised,-.011+.048*recoil)
+    arms.position.set(0,.464+.025*raised,-.011+.048*kick)
     arms.rotation.set(aim-chest.rotation.x+recoil*.21-flinch*.38+.027*sway,scan*.24,.031*sway)
     if(g.hp) {
       if(g.strike) {
@@ -292,34 +314,63 @@ export function soldier(scene,kits,i,glow) {
       const lean=time*time*(2-time)
       hip.addScaledVector(dir,lean*.39)
       const floor=ground(hip.x,hip.z)
-      const slope=Math.atan(ground(hip.x+dir.x,hip.z+dir.z)-floor)
-      hip.y=floor+.225+.675*(1-lean)+bounce
+      const angle=lean*Math.PI/2-bounce
+      back=cos*dir.z-sin*dir.x
+      right=cos*dir.x+sin*dir.z
+      roll=Math.sin(angle)
+      drop=Math.cos(angle)
+      // The pack supports the shoulders on a backward fall.
+      const support=.258+.072*Math.max(0,back)
+      clearance=height*(1-lean)+support*lean+bounce
       axis.set(dir.z,0,-dir.x)
-      body.quaternion.premultiply(tilt.setFromAxisAngle(axis,lean*(Math.PI/2-slope)-bounce))
-      chest.rotation.x=-.09-.32*Math.sin(time*Math.PI)
-      head.rotation.set(-.19*lean,.29*lean,0)
-      arms.rotation.set(-1.37*lean+bounce,.49*lean,-.23*lean)
+      body.quaternion.premultiply(tilt.setFromAxisAngle(axis,angle))
+      // Rest the whole body and its shadow on the same plane, even across a hillside.
+      const {x,z}=hip
+      const dx=clamp(ground(x-.5,z)-ground(x+.5,z),-.6,.6)
+      const dz=clamp(ground(x,z-.5)-ground(x,z+.5),-.6,.6)
+      axis.set(dx*bend,1,dz*bend).normalize()
+      hip.y=floor+clearance/axis.y
+      body.quaternion.premultiply(tilt.setFromUnitVectors(yAxis,axis))
+      // The snow surface can rise 65 mm above the ground used by movement.
+      shadow.position.set(x,floor+.075,z)
+      shadow.rotation.set(-Math.PI/2,0,-Math.atan2(dir.z,dir.x))
+      shadow.quaternion.premultiply(tilt)
+      const hold=1-bend
+      const rest=lean-2*bounce
+      arms.position.x=-.03*right*lean
+      chest.rotation.set(chest.rotation.x*hold-.09*bend-.25*Math.sin(time*Math.PI)+.07*rest,
+        chest.rotation.y*hold,chest.rotation.z*hold+.012*right*lean)
+      head.rotation.set(head.rotation.x*hold+.19*(1+back)*rest,
+        head.rotation.y*hold+.46*rest,head.rotation.z*hold-.17*right*rest)
+      arms.rotation.set(arms.rotation.x*hold+(-1.42+.1*back)*lean+bounce,
+        arms.rotation.y*hold+(.095+.22*(right+back))*rest,arms.rotation.z*hold+.12*right*rest)
     }
     body.position.copy(hip).addScaledVector(axis.copy(yAxis).applyQuaternion(body.quaternion),-.905)
     for(const leg of legs) {
       const side=leg.side
-      // During stance the ankle travels back by the exact distance the hip advances.
-      const swing=side*reach*pace*Math.asin(Math.sin(gait))*2/Math.PI
+      // Ease into the swing. The planted ankle still travels back by the exact hip advance.
+      const step=side*phase
+      const rising=Math.max(0,side*supportPhase)
+      const swing=reach*pace*step*(rising?1.75-.75*step*step:1)
       const front=swing*forward+side*(1-pace)*.09
       const offset=swing*across*.36+side*(.049+.065*bend)
-      const lift=pace*Math.max(0,side*Math.cos(gait))*.093
-      const x=front*sin+(.108*side+offset)*cos
-      const z=-front*cos+(.108*side+offset)*sin
-      const slope=clamp(ground(g.x+x,g.z+z)-y,-.12,.12)
-      if(g.hp) stride(leg,height-.092-slope,front,offset,lift)
-      else {
-        const down=sin*dir.x+cos*dir.z
-        stride(leg,.798-.08*bend*(1+side),front*(1-bend)-.13*down*bend,offset,0)
+      const lift=pace*rising*.091*(1-.21*step)
+      if(g.hp) {
+        const x=front*sin+(.108*side+offset)*cos
+        const z=-front*cos+(.108*side+offset)*sin
+        const slope=clamp(ground(g.x+x,g.z+z)-y,-.12,.12)
+        stride(leg,height-.092-slope,front,offset,lift,lift*(2.68*step-1.72))
+      } else {
+        settleFoot(leg,front,offset,lift,bend,age)
       }
     }
-    shadow.position.set(hip.x,ground(hip.x,hip.z)+.05,hip.z)
+    if(g.hp) {
+      const load=-.098*pace*supportPhase
+      const x=hip.x+load*cos,z=hip.z+load*sin
+      shadow.position.set(x,ground(x,z)+.07,z)
+      shadow.rotation.set(-Math.PI/2,0,0)
+    }
     shadow.scale.x=g.hp?1:1.85
-    shadow.rotation.z=g.hp?0:-Math.atan2(dir.z,dir.x)
     flash.visible=!!g.hp && fired<.08
   }
 }

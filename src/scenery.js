@@ -999,7 +999,7 @@ export async function scenery(scene,rest) {
   // Snow would hide the small stones, so they have a material without a cover.
   const rubble=snowy?batch(scene):stone
   // The shader puts the snow on the rock and on its cap, so their triangles do not show at the snow line.
-  for(const rock of rocks) stone.shape(rock.geometry,level.id===5?0xb99c86:0xffffff,0,0,0,1,1,1)
+  for(const rock of rocks) stone.shape(rock.surface(level.id===5?0xb99c86:0xffffff),null,0,0,0,1,1,1)
   const frost=powder.clone()
   if(!level.skipTerrain) terrain(scene,rng,level.id===3?concrete.clone():powder,trees,nature,bark,sprays)
   await rest()

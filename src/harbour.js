@@ -304,20 +304,7 @@ export const harbour={
     for(const z of [40.4,43,45,47,49.6]) wood.box(0x3f3226,42,-.24,z,16,.26,.22)
     for(const x of [46,48,50]) for(const z of [40.3,49.7]) wood.box(0x3f3226,x,-2.2,z,.32,4,.32)
     for(let i=0;i<8;i++) b.box([0x2f6c8a,0xbe4a2b,0x6a7a83][i%3],35.5+(i%4)*.9,.34,40.2+(i>>2)*.9,.8,.5,.6)
-    // The side marks follow the slip. Leave a gap at each raised tread.
     const slope=turn(0,0,1,Math.atan2(SLIP,6))
-    for(const side of [-1,1]) {
-      for(let i=0;i<12;i++) {
-        const x=29.375+i*1.15
-        if(i===4) continue // Joint between the ramp and the flat floor.
-        box(0xcba34d,x,ground(x,45)+.022,45+side*3.42,.92,.019,.16,x<34?slope:null)
-      }
-      const z=45+side*5
-      for(const x of [34,37,40,43]) {
-        for(const y of [-.52,-1.95]) box(0x333d43,x,y,z,.35,.17,.35)
-        wood.beam(0x694c35,x,-1.19,z,x+1.12,-.28,z,.095)
-      }
-    }
     art.light('pool',32.42,ground(32.42,45)+.019,45,5.3,3.4,Math.PI/2,-Math.PI/2-Math.atan2(SLIP,6))
     // Low concrete treads follow the slope from wall to wall.
     for(let x=28.8;x<44;x+=1.15) cement.box(0x5d6568,x,ground(x,45)+.005,45,.2,.07,10.8,x<34?slope:null)

@@ -221,20 +221,9 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
   sign(scene,'VENT 3  /  INTAKE',-24,5.75,53.675,2.6,.42,'#2c3438','#e9c38f')
   for(const [z,lean] of [[53.9,.5],[54.6,.8],[57.1,-.6]]) beam(steel,-11.6,4,z,-11.2+Math.abs(lean),6.3,z+lean,.035)
   for(let i=0;i<4;i++) box(i%2?black:hazard,-12,4.03,54+i,.9,.03,1)
-  // Cable runs above the ribs and inset vents along the maintenance walk.
-  for(const side of [-1,1]) {
-    const z=55.5+side*1.95
-    for(const y of [6.15,6.29]) beam(y>6.2?rust:black,-30.4,y,z-side*.14,-11.6,y,z-side*.14,.055)
-    for(let x=-28;x<-12;x+=2) {
-      art.quad('grille',x,5.24,z,1.56,.74,side>0?Math.PI:0)
-      box(hazard,x,4.045,55.5+side*.74,1.84,.025,.07)
-    }
-  }
-  for(const x of [-24,-18]) {
-    box(black,x,6.51,55.5,.48,.15,1.68)
-    glass.box(0xffe2b0,x,6.42,55.5,.32,.05,1.48)
-    art.light('pool',x,4.059,55.5,5.6,3.95,0,-Math.PI/2)
-    for(const side of [-1,1]) art.light('pool',x,6.58,55.5+side*1.86,4.6,4.4,side>0?Math.PI:0)
+  for(const x of [-18,-13]) {
+    glass.box(0xffe2b0,x,6.5,55.5,.5,.05,.2)
+    glow(scene,x,6.4,55.5,0xffc27a,1.6).material.opacity=.5
   }
 
   // Balcony, parapet and the ramp down to the cavern floor.

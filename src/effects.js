@@ -20,21 +20,59 @@ function radial(ctx,x,y,r,stops) {
 }
 const ringTexture=()=>painted(ctx=>radial(ctx,64,64,62,[[0,'#fff6'],[.16,'#fff0'],[.6,'#fff0'],[.8,'#fffc'],[1,'#fff0']]))
 
+function ripple() {
+  const map=painted(ctx=>{
+    for(let i=0;i<22;i++) {
+      const a=i*.286
+      for(const side of [-1,1]) {
+        ctx.strokeStyle=side<0?'#152837':'#c0dadf'
+        ctx.lineWidth=1.6+.8*Math.sin(i*3)
+        ctx.beginPath()
+        ctx.arc(64,64,53+side*1.3+Math.sin(i*4),a,a+.19+.08*Math.cos(i*7))
+        ctx.stroke()
+      }
+    }
+  })
+  const material=new T.ShaderMaterial({
+    transparent:true,depthWrite:false,uniforms:{map:{value:map}},
+    vertexShader:`
+      varying vec2 tile;
+      varying float opacity;
+      void main(){
+        tile=uv;
+        opacity=instanceColor.r;
+        gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
+      }`,
+    fragmentShader:`
+      uniform sampler2D map;
+      varying vec2 tile;
+      varying float opacity;
+      void main(){
+        vec4 wave=texture2D(map,tile);
+        gl_FragColor=vec4(wave.rgb*${level.id===3?'.26':'1.'},wave.a*opacity);
+        #include <colorspace_fragment>
+      }`
+  })
+  material.map=map
+  return material
+}
+
 function splashes(scene,capacity,rain=false) {
   const rings=pool(scene,capacity,new T.PlaneGeometry().rotateX(-Math.PI/2),
-    new T.MeshBasicMaterial({toneMapped:false,map:ringTexture(),color:0xcfe4f4,transparent:true,blending:T.AdditiveBlending,depthWrite:false}))
+    rain?new T.MeshBasicMaterial({toneMapped:false,map:ringTexture(),color:0xcfe4f4,transparent:true,blending:T.AdditiveBlending,depthWrite:false}):ripple())
   const crown=new T.BufferGeometry(),vertices=[]
   for(let i=0;i<13;i++) {
+    if(!rain && (i===2 || i===7 || i===8)) continue
     const a=i*6.28/13,x=Math.cos(a),z=Math.sin(a),h=.42+.29*Math.sin(i*9)
     const u=Math.cos(a+.49),v=Math.sin(a+.49)
     vertices.push(x*.17,0,z*.17,x*.44,h,z*.44,u*.17,0,v*.17,
       x*.17,0,z*.17,x*.32,.16,z*.32,u*.32,.16,v*.32,
       x*.17,0,z*.17,u*.32,.16,v*.32,u*.17,0,v*.17)
-    vertices.push(x*.55,h+.14,z*.55,x*.56,h+.26,z*.56,x*.55+z*.058,h+.19,z*.55-x*.058)
+    if(rain) vertices.push(x*.55,h+.14,z*.55,x*.56,h+.26,z*.56,x*.55+z*.058,h+.19,z*.55-x*.058)
   }
   crown.setAttribute('position',new T.Float32BufferAttribute(vertices,3))
-  const crowns=pool(scene,capacity,crown,new T.MeshBasicMaterial({color:0xcdeaff,side:T.DoubleSide,
-    transparent:true,opacity:rain?.26:.44,blending:T.AdditiveBlending,depthWrite:false}))
+  const crowns=pool(scene,capacity,crown,new T.MeshBasicMaterial({color:rain?0xcdeaff:level.id===3?0x55717e:0xb2cacf,side:T.DoubleSide,
+    transparent:true,opacity:rain?.26:.46,blending:rain?T.AdditiveBlending:T.NormalBlending,depthWrite:false}))
   crowns.material.forceSinglePass=true
   const matrix=new T.Matrix4(),fade=new T.Color()
   function draw(pos,f,size,ring) {
@@ -42,11 +80,11 @@ function splashes(scene,capacity,rain=false) {
     const w=size*(.24+.76*f)
     if(ring) {
       rings.setMatrixAt(rings.count,matrix.makeScale(w,1,w).setPosition(pos.x,pos.y,pos.z))
-      rings.setColorAt(rings.count++,fade.setScalar(.32*(1-f)))
+      rings.setColorAt(rings.count++,fade.setScalar(rain?.32*(1-f):.64*(1-f)**2))
       rings.instanceMatrix.needsUpdate=rings.instanceColor.needsUpdate=true
     }
     if(f<.54) {
-      const h=Math.sin(f*5.81)*size*(rain?.76:.39)
+      const h=Math.sin(f*5.81)*size*(rain?.76:.24)
       crowns.setMatrixAt(crowns.count++,matrix.makeScale(w,h,w).setPosition(pos.x,pos.y,pos.z))
       crowns.instanceMatrix.needsUpdate=true
     }
@@ -140,14 +178,15 @@ function volume(scene,size,map,sun,fire=false) {
       uniform vec3 direction;
       varying vec2 tile;
       varying vec4 colorFade, frameLight;
-      varying float clearance;
+      varying float clearance,softness;
       void main(){
         vec4 shape=instanceMatrix[0], plane=instanceMatrix[1];
         float c=cos(shape.z),s=sin(shape.z);
         mat2 turn=mat2(c,s,-s,c);
         vec2 offset=turn*(position.xy*shape.xy);
         vec3 delta=vec3(offset,0.)*mat3(viewMatrix);
-        vec4 center=viewMatrix*instanceMatrix[3];
+        vec4 center=viewMatrix*vec4(instanceMatrix[3].xyz,1.);
+        softness=instanceMatrix[3].w;
         // Cull very close clouds before a single quad can fill the screen.
         float nearFade=smoothstep(.08,.52,-center.z/shape.y);
         gl_Position=projectionMatrix*(center+vec4(offset*nearFade,0.,0.));
@@ -164,7 +203,7 @@ function volume(scene,size,map,sun,fire=false) {
       uniform vec3 sun;
       varying vec2 tile;
       varying vec4 colorFade, frameLight;
-      varying float clearance;
+      varying float clearance,softness;
       vec4 sampleTile(float n){
         return texture2D(sheet,(tile+vec2(mod(n,4.),3.-floor(n*.25)))*.25);
       }
@@ -176,6 +215,11 @@ function volume(scene,size,map,sun,fire=false) {
           if(colorFade.g>colorFade.r*3.) rgb=vec3(gas.g,gas.r,gas.r)*1.7;
           gas.a*=smoothstep(.08,.36,gas.r);
         #else
+          if(softness>0.){
+            float radius=length(tile-.5);
+            gas.a*=1.-smoothstep(.18,.46,radius);
+            if(softness>1.) gas.a*=1.-smoothstep(.0,.37,radius);
+          }
           vec3 dir=frameLight.xyz;
           vec3 lit=mix(1.-gas.rgb,gas.rgb,step(vec3(0.),dir));
           float direct=dot(lit,dir*dir);
@@ -183,7 +227,7 @@ function volume(scene,size,map,sun,fire=false) {
           vec3 rgb=vec3(.065,.079,.096)+sun*(.04+.88*direct*direct+.48*fold);
           rgb*=.48+.83*smoothstep(.16,.77,gas.g);
         #endif
-        gl_FragColor=vec4(rgb*colorFade.rgb,gas.a*colorFade.a*smoothstep(0.,.14,clearance));
+        gl_FragColor=vec4(rgb*colorFade.rgb,gas.a*colorFade.a*smoothstep(0.,softness>0.?.29:.14,clearance));
         #include <colorspace_fragment>
       }`
   })
@@ -194,12 +238,12 @@ function volume(scene,size,map,sun,fire=false) {
   const matrix=new T.Matrix4()
   // A billboard needs no object rotation. Use the free matrix columns for its data.
   // Smoke uses twelve frames. The last row holds four separate jets.
-  function add(pos,w,h,angle,f,color,alpha,n=up,d=h) {
+  function add(pos,w,h,angle,f,color,alpha,n=up,d=h,softness=0) {
     if(alpha<=0 || mesh.count>=size) return
     matrix.set(w,n.x,color.r,pos.x,
       h,n.y,color.g,pos.y,
       angle,n.z,color.b,pos.z,
-      f>1?f:f*(fire?15:11),d,alpha,1)
+      f>1?f:f*(fire?15:11),d,alpha,softness)
     mesh.setMatrixAt(mesh.count++,matrix)
     mesh.instanceMatrix.needsUpdate=true
   }
@@ -280,15 +324,19 @@ const shades={snow:0xe9f6ff,metal:0x92989c,gear:0x717c82,stone:0xadb6be,sand:0xa
 function debris(scene,streaks) {
   const mesh=pool(scene,96,new T.DodecahedronGeometry(1),new T.MeshLambertMaterial())
   mesh.setColorAt(0,white)
+  const grains=pool(scene,192,new T.DodecahedronGeometry(1),new T.MeshBasicMaterial({toneMapped:false,
+    transparent:true,opacity:level.id===3 || level.id===4?.57:1}))
+  grains.setColorAt(0,white)
   const particles=Array.from({length:96},()=>({point:new T.Vector3(),velocity:new T.Vector3(),life:0,color:new T.Color()}))
   const piece=new T.Object3D()
   let cursor=0
   function scatter(hit,n,kind) {
     const blast=kind==='blast',metal=kind==='metal',gear=kind==='gear',snow=kind==='snow',water=kind==='water'
+    const sand=kind==='sand'
     for(let i=0;i<(gear?6:blast?50:metal?17:13);i++) {
       const p=particles[cursor++%particles.length]
       p.hot=(metal || blast) && i%4!==0
-      const speed=(blast?12:metal?11:gear?1.9:water?5.7:4.5)*(.4+Math.random()*.9)
+      const speed=(blast?12:metal?11:gear?1.9:water?4.2:4.5)*(.4+Math.random()*.9)
       p.point.copy(hit).addScaledVector(n,gear?.16:.045)
       p.velocity.set(Math.random()-.5,Math.random()-.37,Math.random()-.5)
       p.velocity.addScaledVector(n,.25+Math.random()*.52-p.velocity.dot(n)).multiplyScalar(speed)
@@ -301,10 +349,24 @@ function debris(scene,streaks) {
       p.split=false
       p.shutter=.007+Math.random()*.025
       p.water=water
+      p.grain=(snow && hit.material!=='blast') || sand || water
+      p.snow=snow
+      if(water) {
+        p.size=.006+Math.random()*.011
+        p.life=.83
+        p.color.set(level.id===3?0x869da6:i%5?0xc5d4d7:0xffffff)
+      } else if(p.grain) {
+        p.size*=snow?.68:.63
+        p.color.set(snow?0xc5dbed:0xb88557).multiplyScalar(.74+.35*Math.random())
+      } else if(kind==='stone') {
+        p.size*=.17+.54*Math.random()
+        p.color.set(0xa9a6a1).multiplyScalar(.6+.6*Math.random())
+      }
     }
   }
   function animate(dt) {
     let count=0
+    grains.count=0
     for(const p of particles) {
       if((p.life-=dt)<=0) continue
       const v=p.velocity
@@ -320,9 +382,21 @@ function debris(scene,streaks) {
         p.bounce=false
         p.split=Math.random()<.42
       }
-      if(p.water) {
-        tint.setRGB(.64,1.07,1.32)
-        streaks.draw(p.point,v,.012+v.length()*.013,p.size,tint)
+      if(p.grain) {
+        const r=p.size*Math.min(1,p.life*8)
+        piece.position.copy(p.point)
+        piece.rotation.set(0,0,p.water?0:p.life*24+v.x)
+        piece.scale.set(r,r*(p.water?1.3:.76),r)
+        piece.updateMatrix()
+        grains.setMatrixAt(grains.count,piece.matrix)
+        grains.setColorAt(grains.count++,p.color)
+        if(p.snow && p.life<.24) {
+          piece.position.addScaledVector(v,(.24-p.life)*.42)
+          piece.scale.multiplyScalar(.52)
+          piece.updateMatrix()
+          grains.setMatrixAt(grains.count,piece.matrix)
+          grains.setColorAt(grains.count++,p.color)
+        }
         continue
       }
       if(p.hot) {
@@ -341,6 +415,7 @@ function debris(scene,streaks) {
       mesh.setMatrixAt(count,piece.matrix)
       mesh.setColorAt(count++,p.color)
     }
+    if(grains.count) grains.instanceMatrix.needsUpdate=grains.instanceColor.needsUpdate=true
     mesh.count=count
     if(count) mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true
   }
@@ -373,14 +448,7 @@ function spindrift(smoke,player,t) {
   for(let i=0;i<9;i++) {
     const f=(t*.34+i*.391)%1,x=player.x+32*f-16,z=player.z+Math.sin(i*9)*13
     point.set(x,ground(x,z)+.24+.25*Math.sin(i+t*3),z)
-    smoke.add(point,5+gust*3,.83+gust*.75,.06,f,tint,(.16+gust*.29)*Math.sin(f*Math.PI),up,.42)
-  }
-  for(let i=0;i<level.rocks.length;i++) {
-    const [x,z,w,,h]=level.rocks[i]
-    if((player.x-x)**2+(player.z-z)**2>24**2) continue
-    const f=(t*.59+i*.41)%1
-    point.set(x+f*w*.85,ground(x,z)+h*(1-.25*f*f),z)
-    smoke.add(point,3+f*4,1.3,-.19,f,tint,(.26+.23*gust)*Math.sin(f*Math.PI))
+    smoke.add(point,8+gust*4,.7+gust*.58,.018,f,tint,(.15+gust*.21)*Math.sin(f*Math.PI),up,.42,2)
   }
 }
 
@@ -444,6 +512,7 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
     p.size=size
     p.angle=Math.random()*6.28
     p.distance=.06
+    p.softness=0
     p.jetTile=0
     p.stretch=1
     return p
@@ -504,6 +573,7 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
     const size=gear?.46:metal?.38:powder?1.38:.77
     const dust=cloud(hit,normal,shades[kind],size,gear?.32:metal?.41:powder?.81:.49,metal?.33:powder?.62:.39,gear?.9:powder?.81:1.33)
     dust.flash=metal
+    if(powder) dust.softness=1
     if(gear) dust.pos.addScaledVector(normal,.13)
     if(!gear && !metal) {
       const jet=cloud(hit,normal,shades[kind],size*.83,powder?.41:.24,powder?.94:.51,1.4)
@@ -546,11 +616,11 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
       if(p.water) {
         spray.draw(p.pos,f,1.08,true)
         if(f<.58) {
-          const h=.64*Math.sin(f*5.4)
+          const h=.37*Math.sin(f*5.4)
           point.copy(p.pos)
           point.y+=h*.36
-          tint.setRGB(1.42,1.6,1.81)
-          smoke.add(point,.22,h+.02,.06,12,tint,.85,up,h*.39)
+          tint.set(level.id===3?0x7899a6:0xc0d5dc)
+          smoke.add(point,.22,h+.02,.06,12,tint,.49,up,h*.39)
         }
         p.age+=dt
         continue
@@ -565,7 +635,7 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
         smoke.add(point,w,h,angle,p.jetTile,p.color,p.alpha*(1-f),p.n,p.distance+h*.39)
       } else {
         const fade=p.span>1?Math.exp(-3.8*f*f)*(1-f):1-f
-        smoke.add(p.pos,w,w*p.stretch,p.angle+f*(p.stretch<1?.06:.66),f,p.color,p.alpha*fade,p.n,p.distance)
+        smoke.add(p.pos,w,w*p.stretch,p.angle+f*(p.stretch<1?.06:.66),f,p.color,p.alpha*fade,p.n,p.distance,p.softness)
       }
       if(p.flash) {
         fire.add(p.pos,.19,.19,p.angle,.03,white,1)
@@ -595,10 +665,12 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
       light.intensity=105*(1-age/.21)**3
     }
     if(age<.2) {
-      const f=age/.2,w=1.65+2.7*Math.sqrt(f)
+      const flash=Math.max(0,1-age/.033)
+      const f=age/.2,w=(1.65+2.7*Math.sqrt(f))*(1+.4*flash)
       point.copy(blast)
       point.y+=w*.31
-      fire.add(point,w,w*.86,.3+f*.35,.09+.88*f,white,1-f*f,up,w*.31)
+      tint.setScalar(1+.58*flash)
+      fire.add(point,w,w*.86,.3+f*.35,.09+.88*f,tint,1-f*f,up,w*.31)
     }
   }
   return {impact,tracer,animate,clouds,flames,sun}

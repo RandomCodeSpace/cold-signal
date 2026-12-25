@@ -54,7 +54,8 @@ export const fortress={
     [[28,-18],[28,-9]],[[36,-6],[35,1]],[[11,-13],[7,-13],[9,-6]],
     [[-21,-30],[-17,-32]],[[4,-25],[3,-29]],[[17,-29],[17,-24]],
     [[-4,-20],[-4,-14]], [[23,-20],[29,-20],[29,-27]],
-    [[45,-31],[39,-25]],[[40,-31],[30,-32]],[[44,-23],[34,-22]],[[38,-35],[18,-35]]
+    // The reserve comes from behind the east buildings, out of sight of the mast.
+    [[51,-13],[39,-25]],[[57,-36],[30,-32]],[[56,-12],[34,-22]],[[60,-14],[18,-35]]
   ],
   build({scene,T,b,metal,glass,cement,ice,field,glow,sign,tower,lights,ground,batch,wear}) {
     const iron=0x333e4a,black=0x1c242d,oxide=0xb63f25

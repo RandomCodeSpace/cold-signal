@@ -4,6 +4,8 @@ import { campaign, kestrel, blackwing } from './levels.js'
 // One mission is active. Rendering, navigation and ballistics share its geometry.
 export let chapter, level, objectives, cameras, blocks, cabins, rocks, covers
 let solids, grid, width
+// Two indexes over blocks and solids. They keep the cost of a sight line low on large maps.
+let walls, screens
 // Shots throw sparks from these blocks.
 const steel=new Set(['pole','crate','bridgeRail','container','trailer','cab','door','rail','van','coach','hull','steel','cargo','winch','crane','cage','mast','tank','drum','drums','genset','pump','lorry','bowser','engine','duct','train','rack','switchboard','vent'])
 // The same patrol order sets the guard's appearance, behaviour and carried gear.
@@ -40,7 +42,7 @@ export function ground(x, z) {
     const t=clamp((77-z)/32,0,1)
     const bank=clamp((Math.abs(z-103)-5)/6,0,1)
     const valley=Math.abs(x)<2.6?0:3*(bank-1)
-    return valley+8*t*t*(3-2*t)+Math.max(0,z-122)*.18+Math.max(0,Math.abs(x)-24)*.54
+    return valley+8*t*t*(3-2*t)+Math.max(0,z-122)*.18+Math.max(0,Math.abs(x)-24)*.54*clamp((z-45)/10,0,1)
   }
   const t = clamp((z - 22) / 23, 0, 1)
   return 8 * t * t * (3 - 2 * t) + Math.max(0, Math.abs(x) - 31) * .31
@@ -105,7 +107,7 @@ export function selectMission(id) {
   if(level===blackwing) {
     airfield()
     for(const cargo of level.containers) block('container',...cargo)
-    for(const side of [-1,1]) block('trailer',74.5,7+side*1.53,5.1,.16,3.7)
+    for(const side of [-1,1]) block('trailer',74.5,7+side*1.53,5.1,.26,3.7) // Thinner sides fit between two points of the path grid.
     block('cab',78.5,7,3,3.2,3.75)
   } else if(level===kestrel) {
     operations()
@@ -145,39 +147,83 @@ export function selectMission(id) {
     }
   }
   for(const [x,z,w,d,bottom,h] of level.roofs??[]) solids.push({...bounds(x,z,w,d),bottom,y:0,h})
+  walls=index(blocks)
+  screens=index(solids)
+  shells=[]
+  enclosed=0
   width=level.east+32
   grid=Array.from({length:width*(level.south+39)},(_,i)=> {
     const x=i%width-31,z=Math.floor(i/width)-38
     const door=cabins.findIndex(c=>Math.abs(x-c.door.x)<1.28 && Math.abs(z-c.door.z)<.51)
     return {x,z,door,wall:blocked(x,z,.38,[door])}
   })
+  areas=null
+  connect([])
 }
 
-selectMission(1)
+// Squares of 4 m list the boxes that a ray or a person in them can touch.
+// The outer squares have no outer edge, so each position has a square.
+const square=4,reach=.5
+function index(boxes) {
+  const west=Math.min(...boxes.map(b=>b.left)),east=Math.max(...boxes.map(b=>b.right))
+  const north=Math.min(...boxes.map(b=>b.near)),south=Math.max(...boxes.map(b=>b.far))
+  const columns=Math.ceil((east-west)/square)+1,rows=Math.ceil((south-north)/square)+1
+  const map={west,north,columns,rows,boxes,squares:Array.from({length:columns*rows},()=>[]),seen:new Uint32Array(boxes.length),pass:0}
+  boxes.forEach((b,i)=>{
+    const last=column(map,b.right+reach),end=row(map,b.far+reach)
+    for(let v=row(map,b.near-reach);v<=end;v++) {
+      for(let u=column(map,b.left-reach);u<=last;u++) map.squares[v*columns+u].push(i)
+    }
+  })
+  return map
+}
+function column(map,x) { return Math.max(0,Math.min(map.columns-1,(x-map.west)/square|0)) }
+function row(map,z) { return Math.max(0,Math.min(map.rows-1,(z-map.north)/square|0)) }
 
 export function blocked(x,z,r=.36,open=[]) {
-  return x < (level.west??-31) || x>level.east || z < -38 || z > level.south ||
-    blocks.some(b=>!(b.kind==='door' && open.includes(b.door)) && x>b.left-r && x<b.right+r && z>b.near-r && z<b.far+r)
+  if(x < (level.west??-31) || x>level.east || z < -38 || z > level.south) return true
+  for(const i of walls.squares[row(walls,z)*walls.columns+column(walls,x)]) {
+    const b=blocks[i]
+    if(x>b.left-r && x<b.right+r && z>b.near-r && z<b.far+r && !(b.kind==='door' && open.includes(b.door))) return true
+  }
+  return false
 }
 
 // Return distance to the first solid along a unit ray. Chain link passes light and rounds.
 export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact,open=[],r=walk ? .37 : 0) {
+  limit=sweep(walk?walls:screens,x,y,z,dx,dy,dz,limit,walk,impact,open,r)
+  return walk?limit:dig(x,y,z,dx,dy,dz,shelter(x,y,z,dx,dy,dz,limit,impact),impact)
+}
+// The first box along the ray. Visit the squares in order and stop at the first hit.
+function sweep(map,x,y,z,dx,dy,dz,limit,walk,impact,open,r) {
   const ix = 1/(dx || 1e-9), iz = 1/(dz || 1e-9), iy = 1/(dy || 1e-9)
-  for (const b of walk?blocks:solids) {
-    if (b.kind==='door' && open.includes(b.door)) continue
-    const a = (b.left-r-x)*ix, c = (b.right+r-x)*ix
-    const e = (b.near-r-z)*iz, f = (b.far+r-z)*iz
-    let start = Math.max(0,Math.min(a,c),Math.min(e,f))
-    let end = Math.min(Math.max(a,c),Math.max(e,f))
-    let vertical=false
-    if (!walk) {
-      const low=((b.bottom??-6)-y)*iy, high=(b.y+b.h-y)*iy
-      vertical=Math.min(low,high)>start
-      start = Math.max(start,Math.min(low,high))
-      end = Math.min(end,Math.max(low,high))
-    }
-    if (start <= end && start < limit) {
+  const {boxes,squares,columns,rows,seen}=map,pass=map.pass=map.pass+1>>>0
+  let u=column(map,x),v=row(map,z),first=-1
+  const du=dx>0?1:-1,dv=dz>0?1:-1
+  let nextU=dx?(map.west+square*(u+(dx>0))-x)/dx:Infinity
+  let nextV=dz?(map.north+square*(v+(dz>0))-z)/dz:Infinity
+  for(;;) {
+    for(const i of squares[v*columns+u]) {
+      if(seen[i]===pass) continue
+      seen[i]=pass
+      const b=boxes[i]
+      const a = (b.left-r-x)*ix, c = (b.right+r-x)*ix
+      const e = (b.near-r-z)*iz, f = (b.far+r-z)*iz
+      let start = Math.max(0,Math.min(a,c),Math.min(e,f))
+      let end = Math.min(Math.max(a,c),Math.max(e,f))
+      // At the same distance the earlier box wins, as in the order of the list.
+      if (start>end || start>limit || (start===limit && i>first)) continue
+      let vertical=false
+      if (!walk) {
+        const low=((b.bottom??-99)-y)*iy, high=(b.y+b.h-y)*iy
+        vertical=Math.min(low,high)>start
+        start = Math.max(start,Math.min(low,high))
+        end = Math.min(end,Math.max(low,high))
+        if (start>end || start>limit || (start===limit && i>first)) continue
+      }
+      if (b.kind==='door' && open.includes(b.door)) continue
       limit = start
+      first = i
       if(impact) {
         impact.material=steel.has(b.kind)?'metal':'stone'
         impact.vertical=vertical
@@ -187,9 +233,57 @@ export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact,open=[],r=walk ? .3
           vertical?[0,-Math.sign(dy),0]:side?[-Math.sign(dx),0,0]:[0,0,-Math.sign(dz)]
       }
     }
+    if(nextU<nextV) {
+      if(nextU>limit) break
+      u+=du
+      if(u<0 || u>=columns) break
+      nextU+=square*du/dx
+    } else {
+      if(!(nextV<=limit)) break
+      v+=dv
+      if(v<0 || v>=rows) break
+      nextV+=square*dv/dz
+    }
   }
-  if(!walk) limit=traceCover(covers,x,y,z,dx,dy,dz,limit,impact)
-  if (!walk && (impact || level.ground || (level===blackwing && (x>69 || x+dx*limit>69 || y<0 || y+dy*limit<0)) || z>22 || z+dz*limit>22)) {
+  return limit
+}
+// World bounds of the covers. The two meshes of a rock share one, because traceCover uses their order.
+let shells=[],enclosed=0
+const near=[]
+function enclose() {
+  shells=[]
+  for(let i=0;i<covers.length;i++) {
+    const {min,max}=covers[i].geometry.boundingBox.clone().applyMatrix4(covers[i].matrixWorld)
+    const last=i<rocks.length && i%2?shells.pop():{meshes:[],left:Infinity,right:-Infinity,low:Infinity,high:-Infinity,near:Infinity,far:-Infinity}
+    last.meshes.push(covers[i])
+    // One centimetre covers the rounding in the exact test.
+    last.left=Math.min(last.left,min.x-.01)
+    last.right=Math.max(last.right,max.x+.01)
+    last.low=Math.min(last.low,min.y-.01)
+    last.high=Math.max(last.high,max.y+.01)
+    last.near=Math.min(last.near,min.z-.01)
+    last.far=Math.max(last.far,max.z+.01)
+    shells.push(last)
+  }
+  enclosed=covers.length
+}
+// Test the exact triangles only for the rocks and vehicles that the ray can touch.
+function shelter(x,y,z,dx,dy,dz,limit,impact) {
+  // The vehicles join the covers after their models load.
+  if(enclosed!==covers.length) enclose()
+  const ix = 1/(dx || 1e-9), iz = 1/(dz || 1e-9), iy = 1/(dy || 1e-9)
+  near.length=0
+  for(const b of shells) {
+    const a=(b.left-x)*ix,c=(b.right-x)*ix,e=(b.near-z)*iz,f=(b.far-z)*iz
+    const start=Math.max(0,Math.min(a,c),Math.min(e,f)),end=Math.min(limit,Math.max(a,c),Math.max(e,f))
+    if(start>end) continue
+    const low=(b.low-y)*iy,high=(b.high-y)*iy
+    if(Math.max(start,Math.min(low,high))<=Math.min(end,Math.max(low,high))) near.push(...b.meshes)
+  }
+  return near.length?traceCover(near,x,y,z,dx,dy,dz,limit,impact):limit
+}
+function dig(x,y,z,dx,dy,dz,limit,impact) {
+  if (impact || level.ground || (level===blackwing && (x>69 || x+dx*limit>69 || y<0 || y+dy*limit<0)) || z>22 || z+dz*limit>22) {
     const step=.5/Math.max(1,Math.hypot(dx,dy,dz))
     const below=t=>y+dy*t<ground(x+dx*t,z+dz*t)
     for(let i=0;i<limit;i+=step) {
@@ -210,30 +304,148 @@ export function trace(x,y,z,dx,dy,dz,limit,walk=false,impact,open=[],r=walk ? .3
   }
   return limit
 }
+// The cheapest test comes first, and the first obstacle ends the work.
 function visible(a,y,b,by,open) {
-  return trace(a.x,y,a.z,b.x-a.x,by-y,b.z-a.z,1,false,null,open)===1
+  const dx=b.x-a.x,dy=by-y,dz=b.z-a.z
+  return sweep(screens,a.x,y,a.z,dx,dy,dz,1,false,null,open,0)===1 &&
+    shelter(a.x,y,a.z,dx,dy,dz,1)===1 && dig(a.x,y,a.z,dx,dy,dz,1)===1
 }
 const cell = (x,z) => (Math.round(z)+38)*width+Math.round(x)+31
 // A shared grid allows guards to reach the last reported position around buildings.
-function nextStep(g,goal,open) {
-  if (trace(g.x,0,g.z,goal.x-g.x,0,goal.z-g.z,1,true,null,open)===1) return goal
-  const source=cell(g.x,g.z), queue=[source], via=new Int16Array(grid.length).fill(-1)
-  via[source]=source
-  let best=source
-  for (let i=0;i<queue.length;i++) {
-    const n=queue[i]
-    if (distance(grid[n],goal)<distance(grid[best],goal)) best=n
-    if (distance(grid[best],goal)<.8) break
-    for (const j of [n-width,n+width,n-1,n+1]) {
-      if (via[j]!==-1 || grid[j].wall || Math.abs(grid[j].x-grid[n].x)>1) continue
-      if (grid[j].door>=0 && !open.includes(grid[j].door)) continue
-      via[j]=n
-      queue.push(j)
+// Cells with the same area number connect. An open door can join two areas.
+let areas,doors,fields
+// Neighbours in the search order: north, south, west, east.
+function beside(n) {
+  const x=n%width,found=[]
+  if(n>=width && areas[n-width]) found.push(n-width)
+  if(n+width<grid.length && areas[n+width]) found.push(n+width)
+  if(x>0 && areas[n-1]) found.push(n-1)
+  if(x<width-1 && areas[n+1]) found.push(n+1)
+  return found
+}
+function connect(open) {
+  const key=open.join()
+  if(areas && key===doors) return
+  doors=key
+  fields=[]
+  areas=new Uint16Array(grid.length)
+  const queue=new Uint16Array(grid.length),free=Uint8Array.from(grid,c=>!c.wall && (c.door<0 || open.includes(c.door))?1:0)
+  let area=0
+  for(let n=0;n<grid.length;n++) {
+    if(!free[n]) continue
+    area++
+    let head=0,tail=1
+    queue[0]=n
+    free[n]=0
+    while(head<tail) {
+      const c=queue[head++],x=c%width
+      areas[c]=area
+      if(c>=width && free[c-width]) free[queue[tail++]=c-width]=0
+      if(c+width<grid.length && free[c+width]) free[queue[tail++]=c+width]=0
+      if(x>0 && free[c-1]) free[queue[tail++]=c-1]=0
+      if(x<width-1 && free[c+1]) free[queue[tail++]=c+1]=0
     }
   }
-  while (via[best]!==source) best=via[best]
+}
+// Steps from the cells nearest to a goal, measured outwards from them. Guards with the same goal share one field.
+function field(goal,within) {
+  const key=goal.x+' '+goal.z+' '+within
+  const known=fields.findIndex(f=>f.key===key)
+  if(known>=0) {
+    const [f]=fields.splice(known,1)
+    fields.unshift(f)
+    return f
+  }
+  // Reuse the memory of the oldest field.
+  const f=fields.length<16?{steps:new Int16Array(grid.length),queue:new Uint16Array(grid.length)}:fields.pop()
+  fields.unshift(f)
+  const x=clamp(Math.round(goal.x),-31,width-32),z=clamp(Math.round(goal.z),-38,level.south)
+  let best=Infinity
+  const ends=[]
+  function visit(u,v) {
+    if(u<-31 || u>width-32 || v<-38 || v>level.south) return
+    const n=cell(u,v)
+    if(!areas[n] || !within.includes(areas[n])) return
+    const d=distance(grid[n],goal)
+    // Each cell closer than .8 ends a search. Else only the nearest cells do.
+    if(d>best && d>=.8) return
+    if(d<best && best>=.8) ends.length=0
+    ends.push(n)
+    best=Math.min(best,d)
+  }
+  // Search in growing rings. A cell in ring r is at least r-gap from the goal.
+  const gap=distance({x,z},goal)
+  for(let r=0;r-gap<=Math.max(best,.8);r++) {
+    for(let u=x-r;u<=x+r;u++) {
+      visit(u,z-r)
+      if(r) visit(u,z+r)
+    }
+    for(let v=z-r+1;v<z+r;v++) {
+      visit(x-r,v)
+      visit(x+r,v)
+    }
+  }
+  f.key=key
+  f.near=best
+  f.head=0
+  f.tail=ends.length
+  f.steps.fill(-1)
+  ends.forEach((n,i)=>{f.queue[i]=n;f.steps[n]=0})
+  return f
+}
+// Continue the search only until each of these cells has its number of steps.
+function measure(f,cells) {
+  const {steps,queue}=f
+  let {head,tail}=f
+  while(head<tail && cells.some(n=>steps[n]<0)) {
+    // Ask again only after some cells, because the question costs more than a cell.
+    for(let i=0;i<32 && head<tail;i++) {
+      const c=queue[head++],x=c%width,next=steps[c]+1
+      if(c>=width && areas[c-width] && steps[c-width]<0) steps[queue[tail++]=c-width]=next
+      if(c+width<grid.length && areas[c+width] && steps[c+width]<0) steps[queue[tail++]=c+width]=next
+      if(x>0 && areas[c-1] && steps[c-1]<0) steps[queue[tail++]=c-1]=next
+      if(x<width-1 && areas[c+1] && steps[c+1]<0) steps[queue[tail++]=c+1]=next
+    }
+  }
+  f.head=head
+  f.tail=tail
+}
+// The nearest open point that a guard can walk to in a straight line: a cell, or a point straight ahead in a narrow gap.
+function wayOut(g,free,area) {
+  const x=Math.round(g.x),z=Math.round(g.z),near=[]
+  const add=p=>{
+    const n=areas[cell(p.x,p.z)]
+    if(area?n===area:n) near.push(p)
+  }
+  for(let u=Math.max(-31,x-6);u<=Math.min(width-32,x+6);u++) {
+    add({x:u,z:g.z})
+    for(let v=Math.max(-38,z-6);v<=Math.min(level.south,z+6);v++) add(grid[cell(u,v)])
+  }
+  for(let v=Math.max(-38,z-6);v<=Math.min(level.south,z+6);v++) add({x:g.x,z:v})
+  return near.sort((a,b)=>distance(a,g)-distance(b,g)).find(free)
+}
+function nextStep(g,goal,open) {
+  if (sweep(walls,g.x,0,g.z,goal.x-g.x,0,goal.z-g.z,1,true,null,open,.37)===1) return goal
+  connect(open)
+  const source=cell(g.x,g.z),here=grid[source],gap=distance(here,goal)
+  const free=p=>sweep(walls,g.x,0,g.z,p.x-g.x,0,p.z-g.z,1,true,null,open,.36)===1
+  // The nearest cell of a guard in a corner or a narrow gap can be in a wall. Its neighbours can be behind that wall.
+  let exits=beside(source)
+  if(here.wall) exits=exits.filter(n=>free(grid[n]))
+  // A pocket between two blocks can have an entrance that is too narrow for the grid.
+  const area=areas[cell(goal.x,goal.z)],out=area && exits.every(n=>areas[n]!==area) && wayOut(g,free,area)
+  if(out) return out
+  if(gap<.8 || !exits.length) return here.wall?wayOut(g,free) ?? here:here
+  const f=field(goal,[...new Set(exits.map(n=>areas[n]))].sort())
+  if(gap<=f.near && f.near>=.8) return here
+  measure(f,exits)
+  // On equal routes the first direction wins.
+  let best=-1
+  for(const n of exits) if(f.steps[n]>=0 && (best<0 || f.steps[n]<f.steps[best])) best=n
   return grid[best]
 }
+
+selectMission(1)
 
 export function mission(stage=0) {
   const posted=level.routes.length-(stage<4?(level.reserves??0):0)
@@ -271,8 +483,36 @@ export function restore(saved) {
       if(g.hp===0 && !g.reserve) fresh.pickups.push(guardDrop(g,i))
     })
   }
-  return {...fresh,...copy,player:{...fresh.player,...copy.player,hp:100},
-    guards:fresh.guards.map((g,i)=>copy.guards?.[i]??g)}
+  const state={...fresh,...copy,calm:3,player:{...fresh.player,...copy.player,hp:100},
+    guards:fresh.guards.map((g,i)=>copy.guards?.[i]??g),cameras:fresh.cameras.map((c,i)=>copy.cameras?.[i]??c)}
+  if(!usable(state)) return mission()
+  // A place can be closed after an update of the chapter.
+  if(blocked(state.player.x,state.player.z,.3,state.open)) Object.assign(state.player,level.spawn)
+  return state
+}
+// A damaged save or a save of a different chapter would stop the game in the first step.
+function usable(s) {
+  const count=n=>Number.isFinite(n) && n>=0,place=o=>Number.isFinite(o?.x) && Number.isFinite(o.z),p=s.player
+  return (s.chapter??level.id)===level.id && [0,1,2,3,4].includes(s.stage) && count(s.time)
+    && place(p) && Number.isFinite(p.yaw) && Number.isFinite(p.pitch) && count(p.meds) && count(p.grenades)
+    && !!p.guns?.[p.weapon] && Object.entries(p.guns).every(([id,mag])=>guns[id] && count(mag?.ammo) && count(mag.reserve))
+    && [s.pickups,s.open,s.looted].every(Array.isArray)
+    && s.cameras.every(place) && s.pickups.every(o=>place(o) && (o.item in guns || ['ammo','medkit','grenade'].includes(o.item)))
+    && s.guards.every((g,i)=>place(g) && Number.isFinite(g.yaw) && count(g.hp) && !!level.routes[i][g.index])
+}
+// The state for a retry. Guards that know nothing stay where they are. After an alarm, each guard starts
+// at the point of its patrol that is farthest from the player.
+export function checkpoint(s) {
+  const copy=structuredClone(s),fresh=mission(s.stage)
+  Object.assign(copy,{alarm:0,frag:null,chapter:level.id})
+  copy.guards=copy.guards.map((g,i)=>{
+    if(!g.hp) return g
+    if(!s.alarm && !g.search && distance(g,s.player)>4) return {...g,suspicion:0}
+    const route=level.routes[i],far=route.reduce((a,b)=>Math.hypot(b[0]-s.player.x,b[1]-s.player.z)>Math.hypot(a[0]-s.player.x,a[1]-s.player.z)?b:a)
+    const index=(route.indexOf(far)+1)%route.length,[x,z]=far,[u,v]=route[index]
+    return {...fresh.guards[i],x,z,index,yaw:Math.atan2(u-x,z-v)}
+  })
+  return copy
 }
 export function eye(p) { return ground(p.x,p.z)+(p.prone?.4:p.crouch?.94:1.65) }
 export function stance(p,name) {
@@ -377,11 +617,12 @@ function interact(s,input,dt,signal) {
     if(channel.duration) {
       s.broadcast=0
       for(const [i,g] of s.guards.entries()) {
-        if(g.reserve) {
+        const relief=g.reserve
+        if(relief) {
           g.hp=roleIndex(i)===2?4:2
           g.reserve=false
         }
-        if(g.hp && distance(g,channel)<38) investigate(g,channel,channel.duration+4)
+        if(g.hp && (relief || distance(g,channel)<38)) investigate(g,channel,channel.duration+4)
       }
       signal('broadcast')
       return
@@ -418,7 +659,7 @@ export function swap(p,id=nextGun(p)) {
   if(!p.guns[id] || p.weapon===id) return
   p.weapon=id
   p.reload=0
-  p.cool=.24
+  p.cool=Math.max(p.cool,.24)
   delete p.lastShot
 }
 export function heal(p) {
@@ -535,11 +776,13 @@ function grenade(s,dt,signal) {
 
 function shoot(s,signal,scope,triggerAim) {
   const p=s.player
-  if (p.cool || p.reload) return
+  if (p.cool>0 || p.reload) return
   const mag=p.guns[p.weapon],gun=guns[p.weapon]
   if (!mag.ammo) return
   mag.ammo--
-  p.cool=gun.interval
+  s.calm=0
+  // The wait can end between two steps. Subtract the rest, so the rate is the same at each frame rate.
+  p.cool+=gun.interval
   s.shots++
   const {pitch,yaw}=triggerAim??sight(p)
   const strength=(p.prone?.42:p.crouch?.68:1)*(scope?.74:1)*gun.kick
@@ -599,7 +842,7 @@ function round(s,signal,yaw,pitch,gun) {
 }
 function detect(s,g,y,arc,range,dt,signal) {
   const p=s.player,d=distance(g,p)
-  const seen=d<range && (d<2.2 || Math.abs(angle(bearing(g,p)-g.yaw))<arc)
+  const seen=!s.calm && d<range && (d<2.2 || Math.abs(angle(bearing(g,p)-g.yaw))<arc)
     && visible(g,y,p,eye(p)-.09,s.open)
   const rate=(p.prone?.31:p.crouch?.49:.92)*(1.75-d/range)
   g.suspicion=clamp(g.suspicion+dt*(seen?(s.alarm?3:rate):-.55),0,1)
@@ -681,9 +924,10 @@ export function tick(s,input,dt,signal) {
   s.alarm=Math.max(0,s.alarm-dt)
   const p=s.player
   if (level.id>=assistChapter && p.hp<=lowHealth && heal(p)) signal('heal')
-  p.cool=Math.max(0,p.cool-dt)
+  p.cool=Math.max(-dt,p.cool-dt)
+  s.calm=Math.max(0,(s.calm||0)-dt)
   // Let the last shot finish before the reload animation starts.
-  if (!p.cool && autoReloads(p.weapon) && !p.guns[p.weapon].ammo) reload(p,signal)
+  if (p.cool<=0 && autoReloads(p.weapon) && !p.guns[p.weapon].ammo) reload(p,signal)
   if (p.reload) {
     p.reload=Math.max(0,p.reload-dt)
     if (!p.reload) {

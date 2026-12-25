@@ -272,42 +272,108 @@ export const harbour={
     wet.box(quay,-26,-.15,-33.5,28,.3,13)
     wet.box(quay,36,-.15,6.15,16,.3,66.3)
     wet.box(quay,36,-.15,95.35,16,.3,89.3)
+    // Use the same wet aggregate under the paint, with the gain for a pale surface.
+    const edge=new T.Color(0xb7a23a).multiplyScalar(10)
     for(const [x,z,w,d] of [[44.2,6.15,.4,66.3],[44.2,95.35,.4,89.3],[-26,-40.2,28,.4],[-40.2,-33.5,.4,13]]) {
       cement.box(coping,x,(SEA-1)/2,z,w,-SEA+1,d)
-      box(0xb7a23a,x,.04,z,w+.02,.06,d+.02)
+      wet.box(edge,x,.012,z,w+.02,.024,d+.02)
     }
-    // Cast bollards on a foot plate, with a mooring lip.
+    // Cast the shaft, flared lip and painted crown in one piece.
+    const lip=[[.173,.056,0x232b31],[.14,.52,0x58656c],[.225,.573,0x29343d],
+      [.222,.646,0x48535a],[.187,.687,0x323f49],[.181,.691,0xb7a23a],[0,.705,0xc9ae46]]
+    const post=new T.LatheGeometry(lip.map(([r,y])=>new T.Vector2(r,y)),14),iron=[]
+    // Only one triangle at the centre of the crown.
+    const span=6*(lip.length-1)
+    post.setIndex([...post.index.array].filter((_,i)=>i%span<span-3))
+    for(let i=0;i<post.attributes.position.count;i++) {
+      const [r,,tint]=lip[i%lip.length]
+      if(!r) post.attributes.normal.setXYZ(i,0,1,0)
+      const wear=r?1+.13*Math.sin(Math.floor(i/lip.length)%14*8.4):1
+      new T.Color(tint).multiplyScalar(wear).toArray(iron,i*3)
+    }
+    post.setAttribute('color',new T.Float32BufferAttribute(iron,3))
     for(const [kind,x,z,w] of extra) if(kind==='bollard') {
       box(0x2d3338,x,.03,z,w,.06,w)
-      b.shape(drum,0x39424a,x,.3,z,.3,.56,.3)
-      b.shape(drum,0x39424a,x,.61,z,.45,.1,.45)
-      b.shape(drum,0xb7a23a,x,.68,z,.36,.05,.36)
+      b.shape(post,null,x,0,z,1,1,1)
     }
     // Earlier puddles used these random values. Skip them, so that the houses keep their places.
     for(let i=0;i<160;i++) rng()
-    for(const [x,z] of harbour.lamps) art.light('pool',x,.03,z+.4,6.4,6.4,0,-Math.PI/2)
-    for(let x=-12;x<44;x+=3) box(0xc9b24a,x,.01,-24.9,1.6,.02,.14)
-    for(let z=-22;z<56;z+=4) box(0xc9b24a,-8.5,.01,z,.14,.02,2)
+    // The coast road is 2 cm above the quay. Keep the pool just above the paint.
+    for(const [x,z] of harbour.lamps) art.light('pool',x,z>52?.03:.007,z+.4,6.4,6.4,0,-Math.PI/2)
+    const dash=new T.PlaneGeometry(1,1).rotateX(-Math.PI/2)
+    const paintLine=new T.Color(0xc9b24a).multiplyScalar(11)
+    for(let x=-12;x<44;x+=3) wet.shape(dash,paintLine,x,.004,-24.9,1.6,1,.14)
+    for(let z=-22;z<56;z+=4) wet.shape(dash,paintLine,-8.5,.004,z,.14,1,2)
 
-    // Slip under the timber dock, where the boat put in.
-    cement.box(0x5d6568,39,SLIP-.15,45,10,.3,11.4)
-    cement.box(0x5d6568,31,SLIP/2-.15,45,6.47,.3,11.4,turn(0,0,1,Math.atan2(SLIP,6)))
-    cement.box(0x4b5355,47,-2.9,45,6.2,.3,11.4,turn(0,0,1,-.17))
+    // Keep a single strip of grain along the longest axis of each dock timber.
+    const timberUV=[]
+    function timber(tint,x,y,z,w,h,d) {
+      const board=d>w&&w>h
+      const block=new T.BoxGeometry(w,h,d,board?3:1),{position:p,normal:n}=block.attributes,colors=[]
+      const axis=w>h&&w>d?0:h>d?1:2,side=(axis+1)%3,other=(axis+2)%3
+      const offset=x*.37+z*.59,row=(Math.floor(offset*11)%6+.57)/6
+      for(let i=0;i<p.count;i++) {
+        // Darken the edges of the deck boards where moisture sits in the joint.
+        const joint=board&&Math.abs(p.getX(i))>w*.4
+        if(board&&!joint) p.setX(i,Math.sign(p.getX(i))*(w/2-.015))
+        const u=n.getComponent(i,axis)?side:axis
+        const v=u===side||n.getComponent(i,side)?other:side
+        timberUV.push(p.getComponent(i,u)/2.75+offset,p.getComponent(i,v)*.26+row)
+        const shade=(y+p.getY(i)<-2?.4:n.getY(i)<0?.76:1)*(.97+.13*Math.sin(offset*29))
+        new T.Color(tint).multiplyScalar(joint?shade*.37:shade).toArray(colors,i*3)
+      }
+      block.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+      wood.shape(block,null,x,y,z,1,1,1)
+    }
+
+    // Shear the slab so the top runs exactly between the quay and the slip floor.
+    function ramp(tint,x,y,drop) {
+      const slab=new T.BoxGeometry(6,.3,11.4),p=slab.attributes.position
+      for(let i=0;i<p.count;i++) p.setY(i,p.getY(i)+p.getX(i)*drop/6)
+      slab.computeVertexNormals()
+      cement.shape(slab,tint,x,y+drop/2-.15,45,1,1,1)
+    }
+    ramp(0x62696c,31,0,SLIP)
+    cement.box(0x535b5f,39,SLIP-.15,45,10,.3,11.4)
+    ramp(0x4b5355,47,SLIP,-.7)
+    const slope=turn(0,0,1,Math.atan2(SLIP,6))
+    const upright=new T.CylinderGeometry(.035,.035,1.08,6,1,true)
+    const rail=new T.CylinderGeometry(1,1,1,8).rotateZ(Math.PI/2)
     for(const z of [39.6,50.4]) {
       cement.box(0x5f666a,36,SLIP/2-.6,z,16,-SLIP+1.2,.6)
-      for(let x=28.5;x<=44;x+=1.55) box(0x2a3136,x,.55,z,.07,1.1,.07)
-      box(0x2a3136,36,1.08,z,16,.07,.07)
-      box(0x2a3136,36,.6,z,16,.05,.05)
-      for(let x=34;x<=50;x+=3) wood.box(0x4a3a2c,x,-1.6,z+(z<45?.4:-.4),.3,3.4,.3)
+      for(let x=28.5;x<=44;x+=1.55) b.shape(upright,0x485359,x,.54,z,1,1,1)
+      b.shape(rail,0x59656c,36,1.08,z,16,.035,.035)
+      b.shape(rail,0x465159,36,.6,z,16,.025,.025)
+      for(let x=34;x<=50;x+=3) timber(0x614f40,x,-1.6,z+(z<45?.4:-.4),.3,3.4,.3)
     }
-    for(let x=34.2;x<50;x+=.5) wood.box(rng()<.1?0x5b4836:0x7a6550,x,-.05,45,.46,.12,11.6)
-    for(const z of [40.4,43,45,47,49.6]) wood.box(0x3f3226,42,-.24,z,16,.26,.22)
-    for(const x of [46,48,50]) for(const z of [40.3,49.7]) wood.box(0x3f3226,x,-2.2,z,.32,4,.32)
-    for(let i=0;i<8;i++) b.box([0x2f6c8a,0xbe4a2b,0x6a7a83][i%3],35.5+(i%4)*.9,.34,40.2+(i>>2)*.9,.8,.5,.6)
-    const slope=turn(0,0,1,Math.atan2(SLIP,6))
+    for(let x=34.2;x<50;x+=.5) timber(rng()<.1?0x665747:0x876f5b,x,-.05,45,.481,.12,11.6)
+    for(const z of [40.4,43,45,47,49.6]) timber(0x544439,42,-.24,z,16,.26,.22)
+    for(const x of [46,48,50]) for(const z of [40.3,49.7]) timber(0x574a3e,x,-2.2,z,.32,4,.32)
+    const tub=new T.BoxGeometry(.8,.58,.6,1,2,1),sides=tub.attributes.position
+    for(let i=0;i<sides.count;i++) {
+      const y=sides.getY(i),scale=y<0?.88:y>0?1:.96
+      sides.setXYZ(i,sides.getX(i)*scale,y?y-.04:.19,sides.getZ(i)*scale)
+    }
+    tub.computeVertexNormals()
+    for(let i=0;i<8;i++) {
+      const tint=[0x2f6c8a,0xbe4a2b,0x6a7a83][i%3],colors=[]
+      for(let j=0;j<sides.count;j++) {
+        const y=sides.getY(j)
+        new T.Color(tint).multiplyScalar(y<0?.42:y>.2?1.08:.83).toArray(colors,j*3)
+      }
+      tub.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+      b.shape(tub,null,35.5+(i%4)*.9,.34,40.2+(i>>2)*.9,1,1,1)
+    }
     art.light('pool',32.42,ground(32.42,45)+.019,45,5.3,3.4,Math.PI/2,-Math.PI/2-Math.atan2(SLIP,6))
-    // Low concrete treads follow the slope from wall to wall.
-    for(let x=28.8;x<44;x+=1.15) cement.box(0x5d6568,x,ground(x,45)+.005,45,.2,.07,10.8,x<34?slope:null)
+    // Only the worn crown of each tread stands above the slab.
+    const tread=new T.PlaneGeometry(.2,10.8,3,1).rotateX(-Math.PI/2),ridge=tread.attributes.position
+    for(let i=0;i<ridge.count;i++) {
+      const x=ridge.getX(i)
+      if(Math.abs(x)<.08) ridge.setXY(i,Math.sign(x)*.078,.017)
+      else ridge.setY(i,-.012)
+    }
+    tread.computeVertexNormals()
+    for(let x=28.8;x<44;x+=1.15) cement.shape(tread,x<34?0x73797a:0x646b6c,x,ground(x,45),45,1,1,1,x<34?slope:null)
     sign(scene,'SLIP 3',28.3,.75,50.08,1.4,.5,'#1d3340','#e7e1c8').rotation.y=Math.PI
     for(const x of [34.8,43]) {
       box(0x2b3238,x,-.41,45,.5,.1,.3)
@@ -315,30 +381,87 @@ export const harbour={
     }
     glow(scene,34.8,-.55,45,0xffb46a,2.2).material.opacity=.6
 
+    // Mirror the half widths from bow to stern. Each row sets the height, beam, length,
+    // paint, brightness and share of the rise at the ends of the deck.
+    function plating(side,rows) {
+      const rim=side.concat(side.slice().reverse().map(([z,x,rise])=>[z,-x,rise]))
+      const n=rim.length,geo=new T.CylinderGeometry(1,1,1,n,rows.length-1)
+      const p=geo.attributes.position,colors=[]
+      for(let i=0;i<p.count;i++) {
+        const u=p.getX(i),v=p.getZ(i),j=Math.round(Math.atan2(u,v)*n/(2*Math.PI))
+        const [z,x,sheer=0]=u||v?rim[(j+n)%n]:[0,0]
+        const [y,w,d,color,shade,lift=0]=rows[Math.round((p.getY(i)+.5)*(rows.length-1))]
+        p.setXYZ(i,x*w,y+sheer*lift,z*d)
+        new T.Color(color).multiplyScalar(shade*(1+.08*Math.sin(3*x+2*z))).toArray(colors,i*3)
+      }
+      geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+      geo.computeVertexNormals()
+      return geo
+    }
+    function casing(color,rows) {
+      const corners=[[.5,.46],[.46,.5],[-.46,.5],[-.5,.46]]
+      return plating(corners,rows.map(([y,w,d,shade])=>[y,w,d,color,shade]))
+    }
+    function tint(geo,color,shade) {
+      const p=geo.attributes.position,colors=[]
+      for(let i=0;i<p.count;i++) {
+        const light=shade(p.getX(i),p.getY(i),p.getZ(i),i)
+        new T.Color(color).multiplyScalar(light).toArray(colors,i*3)
+      }
+      geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+      return geo
+    }
+    function panes(color) {
+      return tint(new T.BoxGeometry(1,1,1,2,2,1),color,(x,y,z)=>(y>0?.36:y<0?.62:1.04)*(1-1.5*Math.abs(x*z)))
+    }
+
     // The fishing boat that brought you in, still idling at the foot of the slip.
     const boat=group(scene,54.6,SEA,45)
     const hull=batch(boat)
-    hull.box(0x284e63,0,.55,0,6.4,1.5,2.9)
-    hull.shape(bow,0x284e63,3.75,.55,0,1.65,1.5,1.1,turn(0,1,0,Math.PI/2))
-    hull.box(0x9d2f25,0,-.15,0,6.3,.25,2.8)
-    hull.box(0xd8d4c8,0,1.32,0,6.6,.08,3)
-    hull.box(0xd8d4c8,-1,2.05,0,2.1,1.5,2)
-    hull.box(0x1b2228,-1,2.9,0,2.4,.12,2.3)
+    const blue=0x284e63,keel=0x9d2f25,cream=0xd8d4c8
+    const fishing=plating([
+      [4.85,.035,.28],[4.37,.72,.17],[3.25,1.32,.05],[2,1.47],[.2,1.5],[-2.55,1.47],[-3.15,1.32,.04],[-3.3,1.03,.05]
+    ],[
+      [-.275,.68,.84,keel,.38],[-.045,.81,.9,keel,.8],[-.025,.82,.91,blue,.45],[.24,.9,.96,blue,.78],
+      [1.16,.965,.98,blue,1.24,.9],[1.27,.967,.982,blue,.59,1],[1.28,1,1,cream,.62,1],
+      [1.34,1,1,cream,1.1,1],[1.36,.981,.993,cream,.91,1]
+    ])
+    hull.shape(fishing,null,0,0,0,1,1,1,turn(0,1,0,Math.PI/2))
+    hull.shape(casing(cream,[[1.3,2,1.9,.44],[1.95,2.1,2,.97],[2.55,2.1,2,.85],[2.85,2.18,2.08,.46]]),null,-1,0,0,1,1,1)
+    hull.shape(casing(0x1b2228,[[2.84,2.4,2.3,.65],[2.92,2.4,2.3,1.4],[2.96,2.33,2.23,1]]),null,-1,0,0,1,1,1)
     hull.beam(0xb0b6ba,-1,2.9,0,-1,5.6,0,.05)
     // Window posts of the wheelhouse.
     for(const u of [-1.05,-.35,.35,1.05]) for(const side of [-1,1]) {
       hull.box(0xd8d4c8,-1+side*1.08,2.25,u*.96,.06,.52,.1)
       hull.box(0xd8d4c8,-1+u,2.25,side*1.03,.1,.52,.06)
     }
-    hull.box(0x3a4a2f,1.6,1.5,0,1.8,.35,1.9)
-    for(const s of [-1,1]) hull.box(0x151a1f,-.3+s*.2,1.4,s*1.47,.9,.5,.05)
-    hull.finish()
+    hull.shape(casing(0x3a4a2f,[[1.325,1.8,1.9,.55],[1.64,1.8,1.9,1.12],[1.675,1.73,1.83,.88]]),null,1.6,0,0,1,1,1)
+    const pad=casing(0x151a1f,[[-.025,.9,.5,.72],[.025,.9,.5,1.32]])
+    for(const s of [-1,1]) hull.shape(pad,null,-.3+s*.2,1.4,s*1.47,1,1,1,turn(1,0,0,s*Math.PI/2))
+    function marinePaint(parts) {
+      skin(parts,'steel',{metres:1.46,sheen:.68}).material.color.multiplyScalar(1.68)
+    }
+    marinePaint(hull)
     const cabin=batch(boat)
-    cabin.box(0xffd59a,-1,2.25,0,2.14,.5,2.04)
+    cabin.shape(panes(0xffd59a),null,-1,2.25,0,2.14,.5,2.04)
     cabin.box(0xff3a22,-1,3.02,-.9,.2,.14,.14)
-    cabin.finish().material=new T.MeshBasicMaterial({vertexColors:true})
+    for(const side of [-1,1]) cabin.beam(0x867e6e,-4.71,-SEA-.04,side*1.4,-3.08,1.39,side,.028)
+    const windows=cabin.finish()
+    windows.material=new T.MeshBasicMaterial({vertexColors:true})
     glow(boat,-1,5.6,0,0xfff1d0,1.2)
-    for(const z of [43.6,46.4]) beam(0xc9c1a8,50.1,.05,z,51.5,SEA+1.4,z<45?44:46,.03)
+    // Only the ends of the lines on the pier stay fixed as the stern rises and falls.
+    const tips=windows.geometry.attributes.position,fixed=[],local=new T.Vector3(),inverse=new T.Quaternion()
+    for(let i=0;i<tips.count;i++) if(tips.getX(i)<-4) {
+      fixed.push([i,new T.Vector3().fromBufferAttribute(tips,i).add(boat.position)])
+    }
+    function moor() {
+      inverse.copy(boat.quaternion).invert()
+      for(const [i,point] of fixed) {
+        local.subVectors(point,boat.position).applyQuaternion(inverse)
+        tips.setXYZ(i,local.x,local.y,local.z)
+      }
+      tips.needsUpdate=true
+    }
 
     // Net shed with Mara's radio.
     for(const [x,z,w,d] of [[22,43.9,8,.3],[22,48.1,8,.3],[18.15,46,.3,4.5]]) wood.box(0x8a7a62,x,1.5,z,w,3,d)
@@ -371,11 +494,17 @@ export const harbour={
     sign(scene,'NETS  /  KEEP OUT',22,2.6,48.26,2.4,.45,'#3a2e24','#efe4c8')
 
     // Boatyard: a trawler on blocks.
-    plate.box(0x2e5a7a,2,2.6,43.3,3.4,2.2,8.6)
-    plate.shape(bow,0x2e5a7a,2,2.6,48.23,1.96,2.2,1.27)
-    plate.box(0x8e2b22,2,1.2,43.3,3,.9,8.4)
-    plate.box(0xdad6cc,2,4.3,41.5,2.6,1.9,3)
-    glass.box(0x2a3a44,2,4.7,43.02,2.4,.5,.04)
+    const marine=0x2e5a7a,red=0x8e2b22
+    const trawler=plating([
+      [6.2,.04,.39],[5.53,1.08,.28],[4.75,1.51,.15],[3,1.68,.04],[0,1.7],[-3.5,1.62,.07],[-4.17,1.43,.13],[-4.3,1,.15]
+    ],[
+      [.75,.832,.973,red,.38],[1.03,.88,.978,red,.66],[1.57,.947,.98,red,1.09],[1.59,.952,.981,marine,.64],
+      [1.92,.974,.991,marine,.98,.15],[3.51,1,1,marine,1.18,.95],[3.65,1,1,marine,.83,1],[3.7,.983,.998,marine,1.34,1]
+    ])
+    plate.shape(trawler,null,2,0,43.3,1,1,1)
+    const house=casing(0xdad6cc,[[3.35,2.5,2.9,.42],[4.45,2.6,3,1],[5.14,2.6,3,.75],[5.25,2.49,2.9,1.11]])
+    plate.shape(house,null,2,0,41.5,1,1,1)
+    glass.shape(panes(0x2a3a44),null,2,4.7,43.02,2.4,.5,.04)
     for(const z of [40,44,48]) for(const s of [-1,1]) wood.box(0x5a4a38,2+s*1.2,.4,z,.5,.8,.9)
     for(const s of [-1,1]) for(let z=39;z<=49;z+=2.5) beam(0x9aa2a8,2+s*2.4,0,z,2+s*2.4,5.2,z,.05)
     for(const s of [-1,1]) for(const y of [1.8,3.6]) box(0x9aa2a8,2+s*2.4,y,44,.06,.06,10)
@@ -880,18 +1009,32 @@ export const harbour={
     // Harbour tug alongside the outer quay.
     const tug=group(scene,52,SEA,-6)
     const tugHull=batch(tug)
-    tugHull.box(0x1f2a30,0,.7,0,3.6,1.8,9)
-    tugHull.shape(bow,0x1f2a30,0,.7,-5.5,1.5,1.8,1.3,turn(0,1,0,Math.PI))
-    tugHull.box(0xb8352a,0,1.7,0,3.7,.2,9.1)
-    tugHull.box(0xe9e6df,0,2.7,1,2.4,1.8,3)
-    tugHull.shape(drum,0xb8352a,0,4,2.2,.8,1.6,.8)
-    for(let i=0;i<8;i++) tugHull.shape(drum,0x111111,1.85,1.1,-3.5+i,.5,.5,.5,turn(0,0,1,Math.PI/2))
-    tugHull.finish()
+    const dark=0x1f2a30,scarlet=0xb8352a
+    const tugPlates=plating([
+      [6.8,.09,.36],[6.47,.85,.29],[5.65,1.54,.16],[4.1,1.83,.03],[3.45,1.85],[-3.53,1.85],[-4.25,1.58,.035],[-4.55,.89,.055]
+    ],[
+      [-.2,.87,.9,dark,.43],[.21,.945,.985,dark,.75],[1.13,.98,.99,dark,1.38,.59],[1.58,.97,.99,dark,.66,1],
+      [1.6,1,1,scarlet,.58,1],[1.755,1,1,scarlet,1.16,1],[1.8,.98,.994,scarlet,.93,1]
+    ])
+    tugHull.shape(tugPlates,null,0,0,0,1,1,1,turn(0,1,0,Math.PI))
+    const pilot=casing(0xe9e6df,[
+      [1.79,2.32,2.96,.2],[2.04,2.31,2.96,.96],[2.57,2.29,2.95,.89],[2.65,2.26,2.93,.58],
+      [3.37,2.31,3,.24],[3.41,2.45,3.12,.32],[3.52,2.45,3.12,1.08],[3.6,2.34,3.06,.94]
+    ])
+    tugHull.shape(pilot,null,0,0,1,1,1,1)
+    const profile=[[.29,-.58],[.32,-.35],[.34,.68],[.34,.8],[.285,.8],[.285,-.35]]
+    const stack=new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r,y)),18)
+    const soot=[.27,1,.69,.34,.06,.03]
+    tugHull.shape(tint(stack,scarlet,(x,y,z,i)=>soot[i%soot.length]),null,0,4,2.2,1,1,1)
+    const tyre=tint(new T.TorusGeometry(.175,.075,4,8),0x111111,(x,y,z)=>.18+5*Math.hypot(x,y)+y+2*z)
+    for(let i=0;i<8;i++) tugHull.shape(tyre,null,1.85,1.1,-3.5+i,1,1,1.8,turn(0,1,0,Math.PI/2))
+    marinePaint(tugHull)
     glow(tug,0,4.8,2.2,0xfff1d0,1.2)
     glow(tug,1.3,3.2,-1,0x29ff7a,.9)
 
     brick.finish(brickMap,2.6)
-    skin(wood,'planks')
+    // Dock timbers are first in this batch. Keep the default projection on the buildings.
+    skin(wood,'planks').geometry.attributes.uv.array.set(timberUV)
     skin(plate,'steel',{metres:1.5,sheen:.7})
     skin(wet,'asphalt',{polish:[.022,.66,0],stain:[.3,.24,.26,0],wet:harbour.lamps.length})
     skin(lime,'plaster')
@@ -901,6 +1044,7 @@ export const harbour={
       ripple.offset.set(t*.012,t*.02)
       boat.position.y=SEA+Math.sin(t*1.3)*.07
       boat.rotation.set(Math.sin(t*1.1)*.025,0,Math.sin(t*.8)*.04)
+      moor()
       tug.position.y=SEA+Math.sin(t*.9+1)*.06
       tug.rotation.z=Math.sin(t*.7)*.02
       radar.rotation.y=t*2.1

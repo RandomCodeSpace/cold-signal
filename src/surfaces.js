@@ -122,14 +122,28 @@ void main() {
     bool top=flank.y>.65;
     vec2 spot=top?vec2(vSpot.x,-vSpot.z):vec2(vSpot.x+vSpot.z,vSpot.y);
     vec4 fine=texture2D(grain,spot*GRAIN);
-    // Rain draws the stains down the walls.
-    vec4 broad=texture2D(grain,spot*(top?vec2(.043):vec2(.19,.047)));
+    #ifdef FROZEN
+      // The wind sweeps loose snow along the river.
+      vec4 broad=texture2D(grain,mat2(.035,.017,-.008,.083)*spot);
+    #else
+      // Rain draws the stains down the walls.
+      vec4 broad=texture2D(grain,spot*(top?vec2(.043):vec2(.19,.047)));
+    #endif
     #ifdef USE_MAP
       diffuseColor*=texture2D(map,vMapUv);
     #endif
   #endif
-  #ifdef USE_COLOR
+  #ifdef FROZEN
+    float drift=.52*broad.a+.27*broad.b+.21*fine.a;
+    float trail=smoothstep(.11,.85,vColor.g+.64*(.5-drift));
+    diffuseColor.rgb*=mix(vec3(.91,.95,1.),vec3(.51,.58,.68),trail)*vColor.r;
+  #elif defined(USE_COLOR)
     diffuseColor.rgb*=vColor.rgb;
+    #ifdef WET
+      // The yellow lines use a gain above one. A coat of paint fills the pits in the asphalt.
+      float paint=saturate(vColor.r-1.);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vColor.rgb*.09,.62*paint);
+    #endif
   #endif
   ${include('alphatest_fragment')}
   diffuseColor.rgb*=(1.+stain.x*(broad.a*2.-1.)+stain.y*(fine.b*2.-1.))*mix(vec3(.95,1.,1.05),vec3(1.05,1.,.95),broad.a);
@@ -148,8 +162,22 @@ void main() {
     #else
       vec3 slope=vec3((fine.xy*2.-1.)*stain.z,1.);
     #endif
-    #ifdef USE_AOMAP
-      // The wind leaves smooth crust between rough drifts.
+    #ifdef FROZEN
+      slope.xy*=(.29+1.57*drift)*(1.-.38*trail);
+      gleam=.52+.16*trail-.29*drift;
+      if(vColor.b>0.) {
+        // Snow collects at the banks. Clear patches show deeper blue and reflect a smoother sky.
+        float ice=smoothstep(.05,.92,vColor.b*(1.9-1.9*drift));
+        float frost=smoothstep(.34,.72,drift+.19*(fine.b-.5));
+        vec3 blue=vec3(.052,.141,.194)+vec3(.14,.19,.23)*frost;
+        blue*=.73+.32*diffuseColor.g+.34*(fine.b-.5);
+        diffuseColor.rgb=mix(diffuseColor.rgb,blue,ice*(.92-.33*frost));
+        float clear=ice*(1.-.82*frost);
+        facing=mix(facing,vec3(0.,1.,0.),.85*clear);
+        slope.xy*=1.-.7*clear;
+        gleam=mix(gleam,.89,clear);
+      }
+    #elif defined(USE_AOMAP)
       slope.xy*=mix(.25,1.7,broad.a);
       gleam+=.35*(.5-broad.a);
     #endif
@@ -157,20 +185,12 @@ void main() {
       // Water stands in the low places. It is smooth and hides the stones below.
       float pool=smoothstep(.56,.62,broad.a)*smoothstep(.96,.99,facing.y);
       gleam=mix(gleam,.96,pool);
-      slope.xy*=1.-.93*pool;
+      slope.xy*=(1.-.93*pool)*(1.-.33*paint);
       diffuseColor.rgb*=mix(.8,.34,pool);
     #endif
     vec3 bump=facing*slope.z+(top?vec3(slope.x,0.,-slope.y):flank.x>flank.z?vec3(0.,slope.y,slope.x):vec3(slope.xy,0.));
   #endif
   vec3 glow=emissive*(diffuseColor.g*2.);
-  #ifdef USE_AOMAP
-    #ifdef USE_COLOR
-      // The frozen river has a blue vertex colour.
-      float ice=smoothstep(.17,.27,vColor.b-vColor.r);
-      gleam=mix(gleam,.9,ice);
-      bump=mix(bump,facing,ice*.8);
-    #endif
-  #endif
   #ifdef PROJECTED
     vec3 normal=normalize(normalMatrix*bump);
     #ifdef DOUBLE_SIDED

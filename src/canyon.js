@@ -435,7 +435,66 @@ function crash(T,{Kite,Rotor},wreck,batch,granite,turn) {
   }
   return body.finish(granite,1)
 }
-function build({scene,T,shaft,b,stone:rock,metal,glass,cement,field,glow,group,mesh,sign,batch,tower,texture,rng,lights,granite,sun,ambient}) {
+
+// Cross sections from the shaft to the tip. The centre of the sheet bows
+// out of the plane between the leading and trailing edges.
+function vane(T,rows) {
+  const sheet=new T.BoxGeometry(2,2,.016,2,2),p=sheet.attributes.position
+  for(let i=0;i<p.count;i++) {
+    const u=p.getX(i),[r,x,w,pitch]=rows[p.getY(i)+1]
+    p.setXYZ(i,x+u*w,r,p.getZ(i)+pitch*(u+.45*(1-u*u)))
+  }
+  sheet.computeVertexNormals()
+  return sheet
+}
+
+function lathe(T,rows,n) {
+  return new T.LatheGeometry(rows.map(([r,y])=>new T.Vector2(r,y)),n)
+}
+
+function tank(T,paint,oxide,glass) {
+  // The top band rolls over the lip and down inside the tank to the water.
+  const shell=lathe(T,[[1.2,0],[1.2,.5],[1.2,1.054],[1.22,1.082],[1.18,1.104],[1.166,.96]],32)
+  const p=shell.attributes.position,colors=[],zinc=new T.Color(0x9cb0bb)
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i),wave=Math.cos(x*8+z*5)*Math.sin(z*9-x)
+    if(y===.5) {
+      const bend=.995+.011*wave
+      p.setXYZ(i,x*bend,y+.06*Math.sin(3*x+z),z*bend)
+    }
+    const shade=[.31,1.06,.78,.9,1.22,.24][i%6]+wave*(y===.5?.24:.085)
+    zinc.clone().multiplyScalar(shade).toArray(colors,i*3)
+  }
+  shell.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  shell.computeVertexNormals()
+  // Join the normals at the two ends of the rolled sheet.
+  const n=shell.attributes.normal
+  for(let i=0;i<6;i++) {
+    const j=p.count-6+i
+    n.setXYZ(i,n.getX(i)+n.getX(j),n.getY(i)+n.getY(j),n.getZ(i)+n.getZ(j))
+    n.copyAt(j,n,i)
+  }
+  shell.normalizeNormals()
+  paint.shape(shell,null,-6.5,0,94.5,1,1,1)
+  const hoop=lathe(T,[[1.19,-.03],[1.223,0],[1.19,.03]],32)
+  for(const y of [.12,.84]) oxide.shape(hoop,0xa49c92,-6.5,y,94.5,1,1,1)
+
+  // The rim cuts off the reflected sky at the edge of the water.
+  const water=new T.PlaneGeometry(2,2,8,10).rotateX(-Math.PI/2),v=water.attributes.position
+  const deep=new T.Color(0x244451),sky=new T.Color(0xf2a36d),surface=[]
+  for(let i=0;i<v.count;i++) {
+    const a=v.getX(i),b=v.getZ(i)
+    const x=a*Math.sqrt(1-b*b/2),z=b*Math.sqrt(1-a*a/2),rim=x*x+z*z
+    v.setXYZ(i,1.185*x,0,1.185*z)
+    const ripple=Math.sin(14*z-6*x+2*Math.sin(5*x+3*z))*.5+.5*Math.cos(9*x+11*z)
+    const light=.17-.11*z+.045*x+.12*ripple+.22*Math.max(0,ripple)**3
+    deep.clone().lerp(sky,Math.max(0,light)).multiplyScalar(1-.51*rim*rim).toArray(surface,i*3)
+  }
+  water.setAttribute('color',new T.Float32BufferAttribute(surface,3))
+  glass.shape(water,null,-6.5,1.013,94.5,1,1,1)
+}
+
+function build({scene,T,shaft,splitWindow,panelGlow,b,stone:rock,metal,glass,cement,field,glow,group,mesh,sign,batch,tower,texture,rng,lights,granite,sun,ambient}) {
   const {box,beam}=b
   const steel=0x39424a,black=0x15191c,rust=0x8f4d2c,olive=0x55603d,ochre=0xc49a4a,ore=0x5b4436
   const turn=(y,x=0,z=0)=>new T.Quaternion().setFromEuler(new T.Euler(x,y,z,'YXZ'))
@@ -528,41 +587,63 @@ function build({scene,T,shaft,b,stone:rock,metal,glass,cement,field,glow,group,m
   // The boulders and their gravel are already in this batch. Sand rests on the ledges.
   finish('canyon',rock,3,1.54,{rock:true,beds:[.006,.21],stain:[.34,.24,.4,0],polish:[.012,.3,0],cover:[0xc98f62,.8]})
 
-  // Tyre tracks lead from the crash to the mine gate.
+  // Keep the same 128 random samples so that the rest of the valley stays in place.
+  const pressure=Array.from({length:128},rng)
   const ruts=texture(256,ctx=>{
-    for(const x of [52,204]) {
-      const dust=ctx.createLinearGradient(x-35,0,x+35,0)
-      dust.addColorStop(0,'#0000')
-      dust.addColorStop(.5,'#000a')
-      dust.addColorStop(1,'#0000')
+    // One tile is one turn of the truck tyre. Each of its 14 chevrons
+    // presses a dark edge into the sand and leaves a low ridge behind it.
+    const tread=ctx.createLinearGradient(0,0,0,11)
+    tread.addColorStop(0,'#3c2012be')
+    tread.addColorStop(.28,'#4e2a177a')
+    tread.addColorStop(.74,'#6b422638')
+    tread.addColorStop(.9,'#f3c79185')
+    tread.addColorStop(1,'#f3c79100')
+    for(const wheel of [0,1]) {
+      const x=48+wheel*160,dust=ctx.createLinearGradient(x-25,0,x+25,0)
+      dust.addColorStop(0,'#60381e00')
+      dust.addColorStop(.24,'#58321c7e')
+      dust.addColorStop(.5,'#60381e64')
+      dust.addColorStop(.76,'#5d361e67')
+      dust.addColorStop(1,'#60381e00')
       ctx.fillStyle=dust
-      ctx.fillRect(x-35,0,70,256)
-      for(let y=0;y<256;y+=8) for(const side of [-1,1]) {
-        ctx.fillStyle='rgba(0,0,0,'+(.35+rng()*.55)+')'
-        ctx.setTransform(side,.32,0,1,x,y)
-        ctx.fillRect(.6,0,11,4)
-        ctx.resetTransform()
+      ctx.fillRect(x-25,0,50,256)
+      ctx.save()
+      ctx.fillStyle=tread
+      for(let i=-1;i<14;i++) for(const side of [-1,1]) {
+        const k=wheel*28+(i+14)%14*2+Number(side>0)
+        ctx.globalAlpha=.46+.54*pressure[k]
+        ctx.setTransform(side,.5,0,1,x,(i+wheel*.38)*256/14)
+        ctx.beginPath()
+        ctx.roundRect(.1,0,13+pressure[k+56]*2.6,11,1.5)
+        ctx.fill()
       }
+      ctx.restore()
     }
   })
   ruts.wrapT=T.RepeatWrapping
+  ruts.anisotropy=4
   const path=[]
   for(let i=1;i<road.length;i++) {
     const [ax,az]=road[i-1],[bx,bz]=road[i],n=Math.ceil(Math.hypot(bx-ax,bz-az)/2)
     for(let j=0;j<n;j++) path.push([mix(ax,bx,j/n),mix(az,bz,j/n)])
   }
   path.push(road.at(-1))
-  const tracks=new T.PlaneGeometry(1,1,1,path.length-1)
+  const tracks=new T.PlaneGeometry(1,1,1,path.length-1),shades=[]
+  let distance=0
   path.forEach(([x,z],i)=>{
     const [ax,az]=path[Math.max(0,i-1)],[bx,bz]=path[Math.min(path.length-1,i+1)],len=Math.hypot(bx-ax,bz-az)
+    distance+=Math.hypot(x-ax,z-az)
     for(const side of [0,1]) {
       const u=x+(side-.5)*3.4*(bz-az)/len,v=z-(side-.5)*3.4*(bx-ax)/len
       tracks.attributes.position.setXYZ(i*2+side,u,ground(u,v)+.018,v)
-      tracks.attributes.uv.setXY(i*2+side,side,i*.57)
+      tracks.attributes.uv.setXY(i*2+side,side,distance/3.41)
+      const fade=Math.min(1,i/(2+side),(path.length-1-i)/(3-side))
+      shades.push(1,1,1,fade*(.34+.44*pressure[(i+side*47)%128]))
     }
   })
+  tracks.setAttribute('color',new T.Float32BufferAttribute(shades,4))
   const decal={transparent:true,depthWrite:false,side:T.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}
-  mesh(scene,tracks,new T.MeshBasicMaterial({map:ruts,color:0x3c2414,opacity:.46,...decal}))
+  mesh(scene,tracks,new T.MeshBasicMaterial({map:ruts,vertexColors:true,...decal}))
 
   // Crash site. The rotor is still turning when the player stands up.
   const puff=texture(64,ctx=>{
@@ -666,20 +747,19 @@ function build({scene,T,shaft,b,stone:rock,metal,glass,cement,field,glow,group,m
   tower(b,-12.5,0,99.8,9)
   lights.push(glow(scene,-12.5,10.6,99.8,0xff3617,3))
   for(const [a,c] of [[-1,-1],[1,-1],[-1,1],[1,1]]) {
-    beam(steel,-3+a*1.1,0,95+c*1.1,-3+a*.28,9,95+c*.28,.07)
+    beam(steel,-3+a*1.1,0,95+c*1.1,-3+a*.21,9.22,95+c*.21,.07)
     for(let y=0;y<9;y+=3) beam(steel,-3+a*(1.1-y*.091),y,95+c*(1.1-y*.091),-3-a*(.83-y*.091),y+3,95+c*(.83-y*.091),.035)
   }
-  box(steel,-3,8.3,95,1.9,.08,1.9)
-  box(steel,-3,9.3,95,.3,.5,1.5)
+  box(steel,-3,8.3,95,1.9,.08,1.35)
+  b.shape(new T.CylinderGeometry(.235,.27,1.8,12),steel,-3,9.3,95,1,1,1,turn(0,Math.PI/2))
   box(rust,-3,9.9,93.7,.06,1.3,1.5)
   const pump=group(scene,-3,9.3,95.85),vanes=batch(pump)
-  for(let i=0;i<16;i++) vanes.box(i%4?0xa7adb0:rust,Math.sin(i*Math.PI/8)*1.35,Math.cos(i*Math.PI/8)*1.35,0,.42,1.7,.03,turn(0,0,-i*Math.PI/8).multiply(turn(.35)))
-  vanes.shape(new T.TorusGeometry(2.15,.035,5,24),steel,0,0,0,1,1,1)
+  const sail=vane(T,[[.19,0,.022,.008],[.64,-.032,.066,.058],[2.14,0,.26,.083]])
+  for(let i=0;i<16;i++) vanes.shape(sail,i%4?0xabb1ae:rust,0,0,0,1,1,1,turn(0,0,-i*Math.PI/8))
+  vanes.shape(new T.TorusGeometry(2.15,.035,5,32),steel,0,0,0,1,1,1)
   vanes.finish().castShadow=false
-  beam(steel,-3,9.2,95,-3,.9,95,.03)
-  paint.shape(round,0x78898b,-6.5,.55,94.5,1.25,1.1,1.25)
-  for(const y of [.12,.84,1.08]) oxide.shape(round,0xbd9885,-6.5,y,94.5,1.27,.058,1.27)
-  glass.shape(round,0x3f7f86,-6.5,1.115,94.5,1.15,.02,1.15)
+  beam(steel,-3,9.2,95,-3,.5,95,.03)
+  tank(T,paint,oxide,glass)
   beam(steel,-3,.5,95,-5.4,.9,94.7,.05)
 
   // Checkpoint: gatehouse, raised boom, the camera generator and a searchlight.
@@ -688,8 +768,8 @@ function build({scene,T,shaft,b,stone:rock,metal,glass,cement,field,glow,group,m
   for(const y of [1.3,2.1]) box(steel,13.42,y,65,.17,.08,1.8)
   for(const z of [64.22,65,65.78]) box(steel,13.42,1.7,z,.08,.75,.07)
   box(black,15,2.79,65,3.5,.16,3.5)
-  glass.box(0xffb866,13.47,1.7,65,.05,.7,1.5)
-  glow(scene,13.3,1.7,65,0xff9a3c,2.2).material.opacity=.5
+  glass.shape(splitWindow(0xf5b676),null,13.47,1.7,65,1.5,.7,.05,turn(-Math.PI/2))
+  panelGlow(scene,13.3,1.7,65,2.2,1.3,0xffa450,.21).rotation.y=-Math.PI/2
   box(steel,12.9,.6,62.7,.3,1.2,.3)
   for(let i=0;i<7;i++) box(i%2?0xd9d4c4:0xb5321c,12.9-i*.34-.17,1.3+i*.72,62.7,.76,.12,.1,turn(0,0,-1.13))
   box(black,13.3,.95,62.7,.5,.5,.3)
@@ -819,7 +899,7 @@ function build({scene,T,shaft,b,stone:rock,metal,glass,cement,field,glow,group,m
   for(const y of [1.85,2.75]) box(black,-8,y,-.42,1.85,.1,.16)
   for(const x of [-8.84,-8,-7.16]) box(steel,x,2.3,-.43,.08,.85,.1)
   box(black,-8,3.88,-3,6.6,.16,5.6)
-  glass.box(0xffc27a,-8,2.3,-.47,1.6,.8,.05)
+  glass.shape(splitWindow(0xffc888),null,-8,2.3,-.47,1.6,.8,.05)
   paint.box(0x454e50,-4.55,.65,-3,.7,1.3,1.6)
   paint.box(black,-4.19,1.16,-3,.12,.51,1.24,turn(0,0,.3))
   for(let i=0;i<6;i++) {
@@ -941,26 +1021,42 @@ function build({scene,T,shaft,b,stone:rock,metal,glass,cement,field,glow,group,m
   sign(scene,'SHAFT 3   /   NO ENTRY',2,5.6,-30.24,6.6,.8,'#3a2418','#e9c38f')
 
   // Vent stack: the way in.
-  b.shape(drum,0x8d8478,-25,.6,-31,1.5,1.2,1.5)
-  paint.box(0x59626a,-25,2.4,-31,2.6,2.4,2.6)
+  cement.shape(round,0xb7afa2,-25,.6,-31,1.5,1.2,1.5)
+  // Cut the throat out of the casing so the vanes can turn behind the guard.
+  const casing=new T.Shape()
+  casing.moveTo(-1.3,-.8).lineTo(1.3,-.8).lineTo(1.3,1.6).lineTo(-1.3,1.6)
+  casing.holes.push(new T.Path().absarc(0,0,.72,0,Math.PI*2))
+  paint.box(0x59626a,-25,2.4,-31.12,2.6,2.4,2.36)
+  paint.shape(new T.ExtrudeGeometry(casing,{depth:.24,curveSegments:16,bevelEnabled:false}),0x59626a,-25,2,-29.94,1,1,1)
   box(black,-25,3.65,-31,2.9,.1,2.9)
-  b.shape(drum,black,-25,2,-29.68,.72,.04,.72,turn(0,Math.PI/2))
-  for(let i=0;i<5;i++) box(steel,-25,1.4+i*.3,-29.62,1.6,.04,.04)
+  const throat=lathe(T,[[.738,-.26],[.127,-.26],[.104,-.07],[0,-.048]],16)
+  b.shape(throat,black,-25,2,-29.66,1,1,1,turn(0,Math.PI/2))
+  const grille=new T.BoxGeometry(2,.049,.038,3),bars=grille.attributes.position
+  for(let i=0;i<bars.count;i++) {
+    const x=bars.getX(i),end=Math.abs(x)===1
+    bars.setXYZ(i,Math.sign(x)*(end?.8:.74),bars.getY(i),bars.getZ(i)-(end?.106:0))
+  }
+  grille.computeVertexNormals()
+  for(let i=0;i<5;i++) paint.shape(grille,0x85919a,-25,1.4+i*.3,-29.62,1,1,1)
   sign(scene,'VENT 3',-25,3.18,-29.68,1.4,.44,'#2c3438','#e9c38f')
   // The hatch slides along its rails when the hoist house releases it.
   box(0x050708,-23.5,.62,-31,.1,.92,.84)
-  for(const y of [.12,1.13]) box(steel,-23.44,y,-30.62,.14,.08,1.75)
-  for(const z of [-31.46,-30.54]) box(steel,-23.46,.62,z,.12,1,.08)
-  for(const y of [.32,.56,.8]) box(0x59626a,-23.43,y,-31,.03,.03,.84)
+  for(const y of [.12,1.13]) paint.box(0x525b65,-23.49,y,-30.62,.23,.08,1.75)
+  for(const z of [-31.46,-30.54]) paint.box(0x47515a,-23.52,.62,z,.18,.94,.08)
+  for(const y of [.32,.56,.8]) box(0x59626a,-23.438,y,-31,.024,.03,.86)
   const hatch=group(scene,-23.4,.62,-31),leaf=batch(hatch)
-  leaf.box(0x2f6a55,0,0,0,.05,.94,.88)
-  for(const y of [-.36,.36]) leaf.box(0x24473c,.035,y,0,.03,.1,.84)
-  for(const z of [-.36,.36]) leaf.box(0x24473c,.035,0,z,.03,.82,.1)
-  leaf.shape(new T.TorusGeometry(.15,.02,5,14),0xc49a4a,.07,0,0,1,1,1,turn(Math.PI/2))
-  leaf.box(0xc49a4a,.06,0,0,.02,.03,.28)
+  leaf.box(0x326c58,0,0,0,.048,.93,.88)
+  const lip=new T.Shape()
+  lip.moveTo(-.4,-.4).lineTo(.4,-.4).lineTo(.4,.4).lineTo(-.4,.4)
+  lip.holes.push(new T.Path().moveTo(-.32,-.32).lineTo(-.32,.32).lineTo(.32,.32).lineTo(.32,-.32))
+  leaf.shape(new T.ExtrudeGeometry(lip,{depth:.013,bevelThickness:.009,bevelSize:.012,bevelSegments:1}),0x2b5145,.031,0,0,1,1,1,turn(Math.PI/2))
+  leaf.shape(new T.TorusGeometry(.15,.018,6,28),0xc49a4a,.065,0,0,1,1,1,turn(Math.PI/2))
+  const handle=lathe(T,[[.014,-.15],[.014,-.05],[.043,-.025],[.043,.025],[.014,.05],[.014,.15]],8)
+  leaf.shape(handle,0xbd9042,.064,0,0,1,1,1,turn(0,Math.PI/2))
   leaf.finish()
   const fan=group(scene,-25,2,-29.66),blades=batch(fan)
-  for(let i=0;i<4;i++) blades.box(0x9aa3a6,0,0,0,.2,1.3,.03,turn(0,0,i*Math.PI/4).multiply(turn(.4)))
+  const blade=vane(T,[[.091,0,.019,.008],[.36,.028,.078,.035],[.64,.105,.102,.032]])
+  for(let i=0;i<8;i++) blades.shape(blade,0x6c797d,0,0,-.145,1,1,1,turn(0,0,i*Math.PI/4))
   blades.finish().castShadow=false
   const draft=[0,1].map(()=>cloud(0xd8c2a2,.25))
 

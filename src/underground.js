@@ -1,5 +1,6 @@
 // Chapter 6. The lab is carved as rooms [x0,z0,x1,z1,style,ceiling,floor] on a one metre grid.
 import { surfaces } from './surfaces.js'
+import { weld } from './rocks.js'
 
 // Rock fills every other cell. Collision, walls, floors and ceilings follow from this list.
 const east=52,south=62
@@ -21,6 +22,77 @@ rooms.forEach(([x0,z0,x1,z1],i)=>{
   for(let z=z0;z<=z1;z++) plan.fill(i,(z+38)*columns+x0+31,(z+38)*columns+x1+32)
 })
 const room=(x,z)=>x<-31 || x>east || z<-38 || z>south?-2:plan[(z+38)*columns+x+31]
+
+// A wall stone can reach 2.2 m along the wall and 1.65 m behind it.
+// Keep the whole stone if either row of cells behind it meets an opening.
+function buried(x,z,dx,dz) {
+  const along=dx?z:x
+  for(let i=Math.round(along-2.2);i<=Math.round(along+2.2);i++) {
+    const a=dx?Math.round(x):i,c=dz?Math.round(z):i
+    if(room(a,c)>=0 || room(a+dx,c+dz)>=0) return false
+  }
+  return true
+}
+
+// Keep the normals of the complete stone where the wall or floor cuts it.
+function exposed(g,visible) {
+  const p=g.attributes.position,index=[],order=g.index.array
+  for(let i=0;i<order.length;i+=3) {
+    const a=order[i],b=order[i+1],c=order[i+2]
+    if(visible(p,a) || visible(p,b) || visible(p,c)) index.push(a,b,c)
+  }
+  return g.clone().setIndex(index)
+}
+
+// Soften the light where two panels meet.
+function lining(T,color,wall) {
+  const g=new T.BoxGeometry(1,1,1,1,wall?3:1,wall?1:3)
+  const p=g.attributes.position,base=new T.Color(color),colors=[]
+  for(let i=0;i<p.count;i++) {
+    const t=wall?p.getY(i):p.getZ(i)
+    if(Math.abs(t)<.5) {
+      if(wall) p.setY(i,t*2.3)
+      else p.setZ(i,t*2.3)
+    }
+    base.clone().multiplyScalar(Math.abs(t)===.5?.61:1).toArray(colors,3*i)
+  }
+  g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  return g
+}
+
+// Keep the exposed sides of a box, including the short returns into doorways.
+function shell(g,keep) {
+  const n=g.attributes.normal
+  g.setIndex(Array.from(g.index.array).filter(i=>keep(n.getY(i),n.getZ(i))))
+  g.clearGroups()
+  return g
+}
+
+function parapet(T,w,h,d) {
+  const g=new T.BoxGeometry(w,h,d,1,2),p=g.attributes.position
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
+    if(!y) p.setY(i,h/2-.018)
+    if(y>0) p.setXYZ(i,x-.018*Math.sign(x),y,z-.018*Math.sign(z))
+  }
+  g.computeVertexNormals()
+  return g
+}
+
+// Mineral deposits flare at the rock and taper towards the drip.
+function formation(T,floor=false) {
+  const cone=new T.ConeGeometry(1,1,floor?12:7,floor?4:2,true),p=cone.attributes.position
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i),a=Math.atan2(x,z)
+    const waist=Math.cos(y*Math.PI)
+    // Preserve the six original flats where the player takes cover.
+    const width=floor?1-.115*Math.sin(3*a)**2-.028*waist:1-.027*Math.cos(3*a)-waist*(.14+.09*Math.sin(3*a+2*y))
+    const lean=waist*(floor?.011:.048)
+    p.setXYZ(i,x*width+lean,y,z*width-.5*lean)
+  }
+  return weld(cone.toNonIndexed())
+}
+
 // The duct and its balcony sit four metres above the cavern. A ramp joins them.
 const ramp=x=>clamp((6.5-x)/3,0,4)
 function ground(x,z) {
@@ -69,11 +141,87 @@ function runs(visit) {
 }
 const steps=[-5,-3,-1,1,3,5].map(x=>['step',x+.5,56,2,1,ramp(x)+1.1])
 
-function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,texture,rng,lights,sky,sun,ambient}) {
+// Each pressed sheet spans two opposite blades. The first sheet carries the round centre joint.
+function impeller(T,centre) {
+  const sections=[[0,0,.196,0],[.075,0,.181,0],[.139,0,.139,0],[.184,0,.068,0],
+    [.226,-.01,.068,.042],[.54,-.045,.172,.076],[.74,-.037,.206,.079],[.89,.017,.198,.067],[.977,.098,.14,.042]]
+  const sheet=new T.BoxGeometry(.024,16,2,1,16,4),p=sheet.attributes.position
+  for(let i=0;i<p.count;i++) {
+    const row=Math.abs(p.getY(i)),side=p.getY(i)<0?-1:1,u=p.getZ(i)*side
+    const [radius,offset,width,pitch]=sections[row]
+    let x=p.getX(i),z=offset+width*u
+    if(row<4) {
+      if(centre) x=x<0?-.25:.155-1.5*(radius*radius+z*z)
+      else z*=.5
+    } else x+=.035+pitch*(u+.55*(1-u*u))
+    // Round the tips to leave the same gap to the rim at every angle.
+    const y=row===8?Math.sqrt(radius*radius-z*z)-.02*u*u:radius
+    p.setXYZ(i,x,side*y,side*z)
+  }
+  sheet.computeVertexNormals()
+  return sheet
+}
+
+// Whole waves across each tile keep the slope continuous at every seam.
+function ripples(ctx,rng) {
+  const slope=new Float32Array(256*256),wave=new Float32Array(256),step=Math.PI/128
+  for(let i=0;i<46;i++) {
+    const a=rng()*Math.PI,f=4+28*rng()**2,dx=Math.round(f*Math.cos(a)),dy=Math.round(f*Math.sin(a))
+    const phase=rng()*256|0,amp=(.15+.16*rng())/(1+.025*f),fine=.1+.18*rng(),shift=rng()*Math.PI*2
+    for(let j=0;j<256;j++) wave[j]=amp*(Math.sin(j*step)+fine*Math.sin(2*j*step+shift))
+    for(let y=0,k=0;y<256;y++) for(let x=0;x<256;x++,k++) slope[k]+=wave[(x*dx+y*dy+phase)&255]
+  }
+  const image=ctx.createImageData(256,256),data=image.data
+  for(let i=0;i<slope.length;i++) {
+    const s=slope[i],q=Math.max(0,s-1.04)**2,shine=q/(1+.52*q)
+    data[4*i]=12+2*s+36*shine
+    data[4*i+1]=60+6*s+45*shine
+    data[4*i+2]=60+5*s+46*shine
+    data[4*i+3]=255
+  }
+  ctx.putImageData(image,0,0)
+}
+
+// The lamp and the shade of the bank stay put while the ripples drift past.
+function sump(T) {
+  const g=new T.PlaneGeometry(10,12,8,8).rotateX(-Math.PI/2),p=g.attributes.position,colors=[]
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),z=p.getZ(i),edge=Math.min(1,(5-Math.abs(x))*.7,(6-Math.abs(z))*.7)
+    const lit=1/(1+.18*(x*x+z*z))**2
+    colors.push(.31+.38*edge+.48*lit,.24+.47*edge+1.06*lit,.32+.41*edge+.88*lit)
+  }
+  g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  return g
+}
+
+// The centre of one spoke extends through the wheel into the pump.
+function spoke(T,shaft) {
+  const n=shaft?5:2,g=shell(new T.BoxGeometry(1,n,1,1,n),y=>!y),p=g.attributes.position
+  for(let i=0;i<p.count;i++) {
+    const y=p.getY(i),end=Math.abs(y)===n/2,hub=shaft && Math.abs(y)<1
+    const x=hub?(p.getX(i)<0?-.044:.11):p.getX(i)*(shaft?.054:.044)
+    p.setXYZ(i,x,Math.sign(y)*(end?.616:hub?.075:.103),p.getZ(i)*(end?.057:hub?.18:.09))
+  }
+  g.computeVertexNormals()
+  return g
+}
+
+// Cut the tube ends on the bisector of each turn. The last end has a cap.
+function returnPipe(T,length,top,base) {
+  const g=new T.CylinderGeometry(.12,.12,length,8,1,!!top),p=g.attributes.position
+  if(!top) shell(g,y=>y>=0)
+  for(let i=0;i<p.count;i++) {
+    const y=p.getY(i),cut=y>0?top:base
+    if(cut) p.setY(i,y+cut[0]*p.getX(i)+cut[1]*p.getZ(i))
+  }
+  return g
+}
+
+function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,texture,rng,lights,sky,sun,ambient,bevel,panelGlow}) {
   const {box,beam}=b
-  const steel=0x39424a,black=0x121518,dark=0x2b3336,hazard=0xd9a520,rust=0x7d4630,teal=0x2f7f86
+  const steel=0x39424a,black=0x121518,dark=0x2b3336,hazard=0xd9a520,teal=0x2f7f86
   const turn=(y,x=0,z=0)=>new T.Quaternion().setFromEuler(new T.Euler(x,y,z,'YXZ'))
-  const drum=new T.CylinderGeometry(1,1,1,14),tyre=new T.CylinderGeometry(1,1,1,8),spike=new T.ConeGeometry(1,1,6),ring=new T.TorusGeometry(1,.08,6,20)
+  const drum=new T.CylinderGeometry(1,1,1,14),tyre=new T.CylinderGeometry(1,1,1,8),spike=formation(T),ring=new T.TorusGeometry(1,.08,6,20)
   // No sky reaches this far down. The sun stays as a shadowless fill from above.
   scene.background=new T.Color(0x05080b)
   scene.fog?.color.set(0x0a1015)
@@ -100,6 +248,10 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
   const stone=batch(scene),pane=batch(scene),gear=batch(scene)
   const {skin:finishWith,paint,atlas,decals}=surfaces(texture,6061)
   const boxes={colours:['#c9b88a','#8a6a2e','#3f6a5a','#7d4630','#54606a','#d8d2c0'],back:'#15181a',lean:false,min:.03,max:.05}
+  const closeup=draw=>(ctx,w,h)=>{
+    ctx.scale(1.5,1.5)
+    draw(ctx,w/1.5,h/1.5)
+  }
   // Instrument faces, tape boxes, papers and light pools share one texture.
   const sheet=atlas(1024,[
     ['breaker',192,256,paint.fuses({label:'CCTV  POWER',cols:5,rows:3})],
@@ -147,9 +299,9 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
     ['script',96,128,paint.sheet({rows:14,page:'#e9e2cf'})],
     ['stencil',192,128,paint.stencil({base:[85,96,61],lines:['LAB 9','FORTRESS'],boards:5,mark:'09'})],
     ['wash',64,128,paint.soft({colour:[255,190,120],alpha:.42,shape:'band'})],
-    ['gauges',256,128,paint.panel({dials:3})],
-    ['hazard',192,96,paint.stencil({base:[217,165,32],ink:'#1c1c1c',lines:['DANGER','440 V'],hazard:true})],
-    ['grille',128,96,paint.grille({base:[58,64,68]})],
+    ['gauges',384,192,closeup(paint.panel({dials:3}))],
+    ['hazard',288,144,closeup(paint.stencil({base:[217,165,32],ink:'#1c1c1c',lines:['DANGER','440 V'],hazard:true}))],
+    ['grille',384,288,paint.grille({base:[58,64,68]})],
     ['speaker',96,96,paint.grille({base:[40,44,46],holes:true})],
     ['plate',128,96,paint.plate({text:'LAB 9',small:'POWER'})],
     ['cradle',128,96,paint.plate({text:'MASTER',small:'REEL 0412',base:[143,47,26]})],
@@ -171,6 +323,10 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
   const skin={lab:cement,tunnel:cement,hall:cement,duct:gear,cave:stone}
   const tone={lab:[0xd4dadd,0x8d979c,0xc3c9cc],tunnel:[0x7d8387,0x5b6063,0x6f7477],hall:[0x8c9193,0x666b6d,0x777c7e],
     duct:[0x59646b,0x414b52,0x525d64],cave:[0x5d534b,0x4b433d,0x514942]}
+  const rockFace=weld(new T.DodecahedronGeometry(1))
+  const sides={duct:lining(T,tone.duct[0],true),cave:lining(T,tone.cave[0],true)}
+  const wall=shell(new T.BoxGeometry(),(y,z)=>!y && z>=0),lintel=shell(new T.BoxGeometry(),(y,z)=>y<=0 && z>=0)
+  const plane=new T.PlaneGeometry(),stripe=plane.clone().rotateX(-Math.PI/2)
   rooms.forEach(([x0,z0,x1,z1,style,ceil,floor=0],i)=>{
     const x=(x0+x1)/2,z=(z0+z1)/2,w=x1-x0+1,d=z1-z0+1
     // A low ceiling stops just inside the taller room beside it.
@@ -182,122 +338,188 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
       return .02
     }
     const west=inset(-1,0),right=inset(1,0),north=inset(0,-1),back=inset(0,1)
+    if(style==='duct') {
+      gear.shape(lining(T,tone.duct[2],false),null,x+(west-right)/2,ceil+.2,z,w-west-right,.4,d)
+      gear.shape(lining(T,tone.duct[1],false),null,x,floor-.2,z,w,.4,d)
+      return
+    }
     skin[style].box(tone[style][2],x+(west-right)/2,ceil+.2,z+(north-back)/2,w-west-right,.4,d-north-back)
     // The ramp, the dock and its tunnel mouths get their own floors below.
-    if(i!==2 && style!=='hall' && i<24) skin[style].box(tone[style][1],x,floor-.2,z,w,.4,d)
+    if(style==='cave') {
+      if(i!==2) stone.box(tone.cave[1],x,floor-.2,z,w,.4,d)
+    } else if(style!=='hall' && i<24) cement.shape(stripe,tone[style][1],x,floor,z,w,1,d)
   })
   runs((style,x,z,w,d,from,ceil,dx,dz,solid)=>{
-    skin[style].box(tone[style][0],x,(from+ceil)/2,z,w,ceil-from,d)
-    if(style==='lab' && solid) box(teal,x-dx*.16,from+1.05,z-dz*.16,dx?.02:w,.12,dz?.02:d)
+    const inward=turn(Math.atan2(-dx,-dz)),span=dx?d:w
+    if(sides[style] && solid) skin[style].shape(sides[style],null,x,(from+ceil)/2,z,w,ceil-from,d)
+    else skin[style].shape(solid?wall:lintel,tone[style][0],x,(from+ceil)/2,z,span,ceil-from,.3,inward)
+    if(style==='lab' && solid) b.shape(plane,teal,x-dx*.156,from+1.05,z-dz*.156,span,.12,1,inward)
     if(style!=='cave') return
+    // The centre sits .65 m behind the face. Rotation about its normal preserves depth.
+    const face=solid && exposed(rockFace,(p,i)=>dx*p.getX(i)+dz*p.getZ(i)<-.65)
     // Boulders break up the flat cave faces. They stay within the wall thickness of the player.
     for(let u=1.1-Math.max(w,d)/2;u<Math.max(w,d)/2;u+=2.3) for(let y=1.2;y<ceil-from+.5;y+=3.1) {
       const lump=1.5+rng()*.6,shade=rng()<.5?0x62574e:0x54493f,rise=from+y+rng(),tall=1.7+rng()*.5,lean=rng()
       const a=x+dx*.5+(dx?0:u),c=z+dz*.5+(dz?0:u)
       // Keep the wall clear behind the intercom panel, the wing sign and the balcony lamp.
       if([[6,2.3,25.7,3],[19,5.3,29.5,2.9],[-8.5,6.6,49.6,1.6]].some(([u,v,w,r])=>Math.abs(a-u)<r && Math.abs(rise-v)<2.1 && Math.abs(c-w)<1)) continue
-      stone.stone(shade,a,rise,c,dx?1:lump,tall,dz?1:lump,dx?turn(0,lean):turn(0,0,lean))
+      const surface=solid && buried(a,c,dx,dz)?face:rockFace
+      stone.shape(surface,shade,a,rise,c,dx?1:lump,tall,dz?1:lump,dx?turn(0,lean):turn(0,0,lean))
     }
   })
 
+  function fan(x,y,r,pairs,tint) {
+    const side=x<0?1:-1,rotor=group(scene,x,y,55.5),blades=batch(rotor)
+    const sheet=impeller(T,false)
+    for(let i=0;i<pairs;i++) blades.shape(i?sheet:impeller(T,true),0x384650,0,0,0,1,r,r,turn(side<0?Math.PI:0,i*Math.PI/pairs))
+    blades.finish().castShadow=false
+
+    // The flange reaches the wall at the back and turns in around the blade tips.
+    const section=[[1.09,-.25],[1.083,.14],[1.067,.19],[1.018,.19],[1,.14],[1,-.23]]
+    const lip=new T.LatheGeometry(section.map(([width,h])=>new T.Vector2(width*r,h)),48)
+    gear.shape(lip,0x596972,x,y,55.5,1,1,1,turn(0,0,-side*Math.PI/2))
+    const opening=new T.CircleGeometry(1.014*r,48),colors=[],light=new T.Color(tint)
+    for(let i=0;i<opening.attributes.position.count;i++) {
+      const shade=i?.57+.12*opening.attributes.position.getY(i)/r:1
+      light.clone().multiplyScalar(shade).toArray(colors,3*i)
+    }
+    opening.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+    glass.shape(opening,null,x-side*.215,y,55.5,1,1,1,turn(side*Math.PI/2))
+    // The intake guard is in front of the blades. The exhaust bars are behind them.
+    for(const offset of side>0?[-.8,0,.8]:[-1.6,1.6]) {
+      const span=2*Math.sqrt((1.05*r)**2-offset*offset)
+      gear.shape(bevel(.05,side>0?.05:.08,span,.011),0x50616b,x+(side>0?.2:.1),y+offset,55.5,1,1,1)
+    }
+    return rotor
+  }
+
   // Vent duct. The intake fan turns behind the spawn.
+  // Only the open profile is visible. Both ends meet the ceiling frame or the floor.
+  const rib=new T.PlaneGeometry(.12,1,5),{position:ribs,normal:normals}=rib.attributes
+  for(let i=0;i<ribs.count;i++) {
+    const j=i%6,s=j<3?-1:1,k=Math.min(j,5-j)
+    ribs.setXYZ(i,s*(k===2?.046:.06),ribs.getY(i),[-.06,.046,.06][k])
+    normals.setXYZ(i,k===2?0:s,0,k===2?1:0)
+  }
   for(let x=-29;x<-11;x+=2) {
-    for(const z of [53.56,57.44]) box(0x5a656d,x,5.3,z,.12,2.6,.12)
-    box(0x5a656d,x,6.54,55.5,.12,.12,4)
+    for(const z of [53.56,57.44]) gear.shape(rib,0x66747c,x,5.25,z,1,2.5,1,z>55.5?turn(Math.PI):null)
+    gear.shape(rib,0x66747c,x,6.54,55.5,1,4,1,turn(0,Math.PI/2))
   }
   // Long folds stiffen the sheet metal between the frames.
-  for(const z of [53.53,57.47]) for(const y of [4.75,5.75]) box(0x47525a,-21,y,z,18,.07,.06)
-  box(0x2c3236,-21,4.02,55.5,19,.04,1.4)
-  for(let x=-29.5;x<-12;x+=.5) box(0x1d2124,x,4.045,55.5,.05,.02,1.4)
-  glass.shape(drum,0xcfe8ff,-30.47,5.3,55.5,1.24,.03,1.24,turn(0,0,Math.PI/2))
-  b.shape(ring,steel,-30.3,5.3,55.5,1.3,1.3,1.3,turn(Math.PI/2))
-  for(const y of [4.5,5.3,6.1]) box(steel,-30.05,y,55.5,.05,.05,2.5)
-  glow(scene,-30.2,5.3,55.5,0xbfe4ff,5)
-  const intake=group(scene,-30.25,5.3,55.5),vanes=batch(intake)
-  for(let i=0;i<3;i++) vanes.box(0x1a1f23,0,0,0,.05,2.4,.44,turn(0,i*Math.PI/3).multiply(turn(.5)))
-  vanes.finish().castShadow=false
+  const fold=bevel(19,.07,.06,.014)
+  for(const z of [53.53,57.47]) for(const y of [4.75,5.75]) gear.shape(fold,0x4e5b63,-21,y,z,1,1,1)
+  gear.shape(bevel(19,.018,1.4,.006),0x303b42,-21,4.009,55.5,1,1,1)
+  const tread=new T.BoxGeometry(.055,.014,1.4),edge=tread.attributes.position
+  for(let i=0;i<edge.count;i++) if(edge.getY(i)>0) edge.setX(i,.56*edge.getX(i))
+  tread.computeVertexNormals()
+  shell(tread,y=>y>-.99)
+  for(let x=-29.5;x<-12;x+=.5) gear.shape(tread,0x414c53,x,4.022,55.5,1,1,1)
+  const intake=fan(-30.25,5.3,1.185,3,0xcfe8ff)
+  panelGlow(scene,-30,5.3,55.5,5,5,0xbfe4ff,.22).rotation.y=Math.PI/2
   // The sign stands on a plate in front of the duct ribs.
-  box(dark,-24,5.75,53.64,2.76,.56,.06)
+  gear.shape(bevel(2.76,.56,.06,.014),dark,-24,5.75,53.64,1,1,1)
   sign(scene,'VENT 3  /  INTAKE',-24,5.75,53.675,2.6,.42,'#2c3438','#e9c38f')
   for(const [z,lean] of [[53.9,.5],[54.6,.8],[57.1,-.6]]) beam(steel,-11.6,4,z,-11.2+Math.abs(lean),6.3,z+lean,.035)
-  for(let i=0;i<4;i++) box(i%2?black:hazard,-12,4.03,54+i,.9,.03,1)
+  for(let i=0;i<4;i++) gear.box(i%2?black:hazard,-12,4.015,54+i,.9,.03,1)
+  const lens=bevel(.5,.13,.2,.018),colours=[]
+  for(let i=0;i<lens.attributes.position.count;i++) {
+    new T.Color(lens.attributes.normal.getY(i)<0?0xffe2b0:0x374249).toArray(colours,3*i)
+  }
+  lens.setAttribute('color',new T.Float32BufferAttribute(colours,3))
   for(const x of [-18,-13]) {
-    glass.box(0xffe2b0,x,6.5,55.5,.5,.05,.2)
-    glow(scene,x,6.4,55.5,0xffc27a,1.6).material.opacity=.5
+    glass.shape(lens,null,x,6.535,55.5,1,1,1)
+    panelGlow(scene,x,6.45,55.5,1.6,1.3,0xffc27a,.43).rotation.x=Math.PI/2
   }
 
   // Balcony, parapet and the ramp down to the cavern floor.
-  stone.box(tone.cave[0],-5.65,1.995,53,.32,3.99,7)
-  cement.box(0x7d8387,-6,4.55,53,1,1.1,7)
-  beam(steel,-6,5.2,49.6,-6,5.2,56.4,.04)
-  stone.box(tone.cave[1],.42,1.81,58,12.66,.4,3,turn(0,0,-.3218))
+  stone.box(tone.cave[0],-5.65,1.995,53,.344,4.01,7)
+  cement.shape(parapet(T,1,1.124,7),0x7d8387,-6,4.562,53,1,1,1)
+  beam(0x68767f,-6,5.17,49.6,-6,5.17,56.4,.049)
+  // Vertical ends meet both landings. The top follows the same plane as ground().
+  const slope=lining(T,tone.cave[1],false).scale(12,.4,3),points=slope.attributes.position
+  for(let i=0;i<points.count;i++) points.setY(i,points.getY(i)-points.getX(i)/3)
+  slope.computeVertexNormals()
+  stone.shape(slope,null,.5,1.8,58,1,1,1)
   for(const [,x,z,w,d,h] of steps) {
-    cement.box(0x7d8387,x,h/2,z,w,h,d)
-    box(hazard,x,h+.03,z,w,.06,.2)
+    cement.shape(parapet(T,w,h,d),0x7d8387,x,h/2,z,1,1,1)
+    gear.shape(stripe,hazard,x,h+.004,z,w-.04,1,.2)
   }
   sign(scene,'LABORATORY  9',-5.475,2.3,53,5.2,1.1,'#1a2228','#cfd8dc').rotation.y=Math.PI/2
-  glass.box(0xffc27a,-8.5,6.6,49.56,.9,.25,.08)
-  glow(scene,-8.5,6.5,49.9,0xffa850,2.6).material.opacity=.55
+  glass.box(0xffcd8f,-8.5,6.6,49.56,.9,.25,.124)
+  panelGlow(scene,-8.5,6.6,49.64,2.6,1.9,0xffa850,.55)
 
   // Cavern: sump lake, pumps, stalactites and the intercom bay.
-  const ripple=texture(256,ctx=>{
-    ctx.fillStyle='#0a3436'
-    ctx.fillRect(0,0,256,256)
-    // Draw each wave again across the tile edges, so the pattern repeats without a cut.
-    for(let i=0;i<46;i++) {
-      const line=1+rng()*2,x=rng()*256,y=rng()*256,w=12+rng()*36,h=3+rng()*8,lean=rng()*.7-.35
-      for(const u of [-256,0,256]) for(const v of [-256,0,256]) {
-        ctx.strokeStyle=i%3?'#8ffff012':'#02181a55'
-        ctx.lineWidth=line*(i%3?2.4:5)
-        ctx.beginPath()
-        ctx.ellipse(x+u,y+v,w,h,lean,.3,2.7)
-        ctx.stroke()
-        if(i%3!==1) continue
-        ctx.strokeStyle='#b8fff52e'
-        ctx.lineWidth=1
-        ctx.stroke()
-      }
-    }
-  })
+  const ripple=texture(256,ctx=>ripples(ctx,rng))
   ripple.wrapS=ripple.wrapT=T.RepeatWrapping
   ripple.repeat.set(2,2.4)
-  mesh(scene,new T.PlaneGeometry(10,12).rotateX(-Math.PI/2),new T.MeshBasicMaterial({map:ripple,color:0x9ffff0}),17.5,.05,51.5)
+  mesh(scene,sump(T),new T.MeshBasicMaterial({map:ripple,color:0x9ffff0,vertexColors:true}),17.5,.05,51.5)
+  const bank=exposed(rockFace,(p,i)=>.12+.3*p.getY(i)>0)
   for(let i=0;i<40;i++) {
     const side=i%4,u=rng()*(side<2?10:12)-(side<2?5:6),r=.5+rng()*.45
-    stone.stone(0x3f3833,17.5+(side<2?u:side===2?-5:5),.12,51.5+(side<2?(side?6:-6):u),r,.3,r*.8,turn(i))
+    stone.shape(bank,0x3f3833,17.5+(side<2?u:side===2?-5:5),.12,51.5+(side<2?(side?6:-6):u),r,.3,r*.8,turn(i))
   }
-  const foam=new T.RingGeometry(.88,1,16).rotateX(-Math.PI/2)
+  const foam=new T.RingGeometry(.927,1,18).rotateX(-Math.PI/2),lip=foam.attributes.position,foamTint=[]
+  for(let i=0;i<lip.count;i++) {
+    const a=Math.atan2(lip.getZ(i),lip.getX(i)),f=.4+.34*Math.sin(4*a)+.22*Math.cos(7*a)
+    lip.setXYZ(i,lip.getX(i)*(1+.038*f),0,lip.getZ(i)*(1+.038*f))
+    foamTint.push(.009+.046*f,.061+.175*f,.062+.148*f)
+  }
+  foam.setAttribute('color',new T.Float32BufferAttribute(foamTint,3))
+  // Three tangent sections share the same bore. The straight ends enter the pump and the water.
+  const inlet=new T.Vector3(11.5,1.5,0),bend=new T.Vector3(13,1.2,0),outlet=new T.Vector3(13.3,-.1,0)
+  const top=bend.clone().lerp(inlet,.12),bottom=bend.clone().lerp(outlet,.14)
+  const pipes=[new T.LineCurve3(inlet,top),new T.QuadraticBezierCurve3(top,bend,bottom),new T.LineCurve3(bottom,outlet)]
+    .map((path,i)=>new T.TubeGeometry(path,i===1?4:1,.13,12))
+  const body=bevel(1.6,1.8,3,.023),cover=parapet(T,1.7,.08,3.1),foot=shell(parapet(T,1.8,.1,3.2),y=>y>=0)
+  const flange=new T.CylinderGeometry(1,1,1,10),indicator=shell(parapet(T,.1,.044,.3),y=>y>=0)
+  const enamel=[],signal=[]
+  for(let i=0;i<body.attributes.position.count;i++) {
+    new T.Color(0x4a7564).multiplyScalar(.81+.31*body.attributes.position.getY(i)).toArray(enamel,3*i)
+  }
+  for(let i=0;i<indicator.attributes.position.count;i++) {
+    const y=indicator.attributes.position.getY(i)
+    new T.Color(0x6affb8).multiplyScalar(y>.018?1:y>0?.54:.16).toArray(signal,3*i)
+  }
+  body.setAttribute('color',new T.Float32BufferAttribute(enamel,3))
+  indicator.setAttribute('color',new T.Float32BufferAttribute(signal,3))
   for(const z of [48,53.5]) {
-    gear.box(0x3f6a5a,11,.9,z,1.6,1.8,3)
+    gear.shape(body,null,11,.9,z,1,1,1)
     art.quad('gauges',10.194,1.25,z+.75,1.1,.55,-Math.PI/2)
     art.quad('hazard',11.806,1.25,z,.9,.45,Math.PI/2)
-    box(steel,11,.05,z,1.8,.1,3.2)
-    box(black,11,1.84,z,1.7,.08,3.1)
-    // The outlet bends down into the lake.
-    beam(0x5a6a70,11.5,1.5,z,13,1.2,z,.13)
-    beam(0x5a6a70,13,1.24,z,13.3,-.1,z,.13)
-    b.stone(0x5a6a70,13,1.2,z,.17,.17,.17)
-    for(const [u,v] of [[11.9,1.42],[13.14,.6]]) b.shape(tyre,steel,u,v,z,.21,.07,.21,turn(0,0,u<12?1.37:.22))
-    for(const r of [.24,.44]) glass.shape(foam,r<.3?0x4f9f98:0x2a6f6a,13.3,.056,z,r,1,r)
-    beam(0x5a6a70,11,1.8,z-.8,11,11.8,z-.8,.12)
-    glass.box(0x62ffb0,10.18,1.68,z+1,.03,.1,.3)
+    b.shape(foot,steel,11,.05,z,1,1,1)
+    b.shape(cover,0x222b2e,11,1.84,z,1,1,1)
+    for(const pipe of pipes) gear.shape(pipe,0x65787a,0,0,z,1,1,1)
+    for(const [u,v,tilt] of [[11.9,1.42,Math.atan(5)],[13.14,.6,Math.atan(.3/1.3)]]) b.shape(flange,steel,u,v,z,.21,.07,.21,turn(0,0,tilt))
+    for(const r of [.24,.44]) glass.shape(foam,null,13.3,.056,z,r,1,r,turn(r*9))
+    b.shape(returnPipe(T,9.8,z===48?[0,0]:[0,1]),0x536769,11,6.7,z-.8,1,1,1)
+    glass.shape(indicator,null,10.18,1.68,z+1,1,1,1,turn(0,0,Math.PI/2))
   }
-  beam(0x5a6a70,11,11.6,52.7,11,11.6,31,.12)
-  beam(0x5a6a70,11,11.6,31,19,11.6,29.8,.12)
+  const angle=Math.atan(1.2/8),cut=Math.tan((Math.PI/2-angle)/2)
+  b.shape(returnPipe(T,21.7,[0,-1],[cut,0]),0x536769,11,11.6,41.85,1,1,1,turn(0,Math.PI/2))
+  b.shape(returnPipe(T,Math.hypot(8,1.2),null,[0,cut]),0x536769,15,11.6,30.4,1,1,1,turn(angle,0,-Math.PI/2))
+  const grip=new T.TorusGeometry(1,.078,5,26),shaft=spoke(T,true),bar=spoke(T,false)
   const wheels=[48,53.5].map(z=>{
     const wheel=group(scene,10.1,1,z-.6),rim=batch(wheel)
-    rim.shape(ring,0x1d2326,0,0,0,.62,.62,.62,turn(Math.PI/2))
-    for(let i=0;i<3;i++) rim.box(rust,0,0,0,.05,1.2,.09,turn(0,i*Math.PI/3))
+    rim.shape(grip,0x2c3234,0,0,0,.62,.62,.62,turn(Math.PI/2))
+    for(let i=0;i<3;i++) rim.shape(i?bar:shaft,0x97462c,0,0,0,1,1,1,turn(0,i*Math.PI/3))
     rim.finish().castShadow=false
     return wheel
   })
+  const spire=formation(T,true),base=rockFace.clone(),skirt=base.attributes.position,shade=[]
+  for(let i=0;i<skirt.count;i++) {
+    const y=skirt.getY(i)
+    if(y<0) skirt.setY(i,y*1.5)
+    new T.Color(0x4b433d).multiplyScalar(.53+.53*y).toArray(shade,3*i)
+  }
+  base.setAttribute('color',new T.Float32BufferAttribute(shade,3))
+  base.computeVertexNormals()
   for(const [x,z,h] of [[5,50,3.4],[16.5,38,3.8],[-2,47.5,2.6]]) {
-    stone.shape(spike,0x5d534b,x,h/2,z,.85,h,.85)
-    stone.stone(0x4b433d,x,.2,z,1,.4,1)
+    stone.shape(spire,0x60594e,x,h/2,z,.85,h,.85)
+    stone.shape(base,null,x,.2,z,1,.4,1)
   }
   for(let i=0;i<34;i++) {
     const x=-3+rng()*26,z=31+rng()*27,h=1.2+rng()*3.2
-    stone.shape(spike,i%3?0x5d534b:0x6a5d52,x,12-h/2,z,.3+h*.13,h,.3+h*.13,turn(0,Math.PI))
+    stone.shape(spike,i%3?0x5d534b:0x6a5d52,x,12-h/2,z,.3+h*.13,h,.3+h*.13,turn(i,Math.PI))
     if(i<22) stone.stone(0x514942,-3+rng()*26,12,31+rng()*27,2+rng()*2,.7+rng()*.6,2+rng()*2,turn(i))
   }
   box(black,6,2.3,25.62,3.2,1.5,.14)
@@ -310,16 +532,17 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
   glass.box(0xf2fbff,19,4.55,29.56,2.6,.12,.06)
   glow(scene,19,4.4,29.9,0xdff4ff,3).material.opacity=.5
   // The exhaust fan closes the view down the duct and lights the lake below it.
-  cement.box(0x5b6063,24.2,7.5,55.5,.5,7,7)
-  glass.shape(drum,0xbff7ee,23.93,7.5,55.5,2.9,.03,2.9,turn(0,0,Math.PI/2))
-  b.shape(ring,steel,23.85,7.5,55.5,3,3,3,turn(Math.PI/2))
-  for(const a of [-1,1]) box(steel,23.8,7.5+a*1.6,55.5,.06,.08,5.6)
-  glow(scene,23.4,7.5,55.5,0x8ffff0,11).material.opacity=.5
-  const exhaust=group(scene,23.7,7.5,55.5),sails=batch(exhaust)
-  for(let i=0;i<2;i++) sails.box(0x141a1d,0,0,0,.06,5.6,.9,turn(0,i*Math.PI/2).multiply(turn(.45)))
-  sails.finish().castShadow=false
+  cement.shape(bevel(.55,7,7,.045),0x5b6063,24.225,7.5,55.5,1,1,1)
+  const exhaust=fan(23.7,7.5,2.9,2,0xbff7ee)
+  panelGlow(scene,23.44,7.5,55.5,11,11,0x8ffff0,.18).rotation.y=-Math.PI/2
   const bat=new T.BufferGeometry()
-  bat.setAttribute('position',new T.Float32BufferAttribute([-.34,.03,.04,0,0,-.1,0,0,.1,.34,.03,.04,0,0,.1,0,0,-.1],3))
+  const wings=[]
+  for(const s of [-1,1]) {
+    const edge=[[0,0,-.1],[s*.16,.03,-.075],[s*.34,.03,.04],[s*.2,.018,.02],[s*.14,.01,.07],[s*.08,.01,.048],[0,0,.1]]
+    if(s<0) edge.reverse()
+    for(let i=0;i<edge.length;i++) wings.push(s*.095,.02,-.027,...edge[i],...edge[(i+1)%edge.length])
+  }
+  bat.setAttribute('position',new T.Float32BufferAttribute(wings,3))
   const bats=[0,1,2].map(()=>mesh(scene,bat,new T.MeshBasicMaterial({color:0x08090a,side:T.DoubleSide})))
   const drop=texture(32,ctx=>{
     const fade=ctx.createRadialGradient(16,16,1,16,16,16)
@@ -337,10 +560,13 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
   const haze=cloud(0x1f9a88,.13)
   haze.position.set(17.5,2.5,51.5)
   haze.scale.set(15,4.9,1)
+  // Sample the same soft spot across the ring width to feather both edges.
+  const wavelet=new T.RingGeometry(.91,1,28).rotateX(-Math.PI/2),uv=wavelet.attributes.uv
+  for(let i=0;i<uv.count;i++) uv.setXY(i,i<uv.count/2?0:1,.5)
   const drips=[[15,48],[20,54]].map(([x,z])=>{
     stone.shape(spike,0x6a5d52,x,10.6,z,.5,2.8,.5,turn(0,Math.PI))
-    return {x,z,bead:cloud(0x9ffff0,.8),ring:mesh(scene,new T.RingGeometry(.8,1,20).rotateX(-Math.PI/2),
-      new T.MeshBasicMaterial({color:0xbffff4,transparent:true,depthWrite:false}),x,.07,z)}
+    return {x,z,bead:cloud(0x9ffff0,.8),ring:mesh(scene,wavelet,
+      new T.MeshBasicMaterial({map:drop,color:0xbffff4,transparent:true,depthWrite:false}),x,.07,z)}
   })
   for(const x of [-12,-8]) {
     glass.box(0xffc27a,x,3.5,35,.3,.08,.3)
@@ -379,14 +605,14 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
     glass.box(0xfff2d0,x,5.16,z,.4,.06,3)
     if(z<39) glow(scene,x,5,z,0xffe2a8,3.4).material.opacity=.42
   }
-  for(let i=0;i<14;i++) box(i%2?black:hazard,-28.75+i,.012,35.75,1,.02,.3)
+  for(let i=0;i<14;i++) b.shape(stripe,i%2?black:hazard,-28.75+i,.005,35.75,1,1,.3)
 
   // White corridor with doors north to the lab wing.
   for(let x=-24;x<=42;x+=6) {
     glass.box(0xf2fbff,x,4.37,17.5,3,.05,.5)
     if((x+24)%12===0) glow(scene,x,4.2,17.5,0xdff4ff,3).material.opacity=.36
   }
-  box(teal,8.5,.012,17.5,72,.02,.25)
+  b.shape(stripe,teal,8.5,.005,17.5,72,1,.25)
   for(const [x,text] of [[6,'VOICE LAB'],[20,'BOOTHS 3-4'],[35,'ARCHIVE'],[-14,'SCRIPTS']]) {
     for(const side of [-1.54,1.54]) box(steel,x+side,1.5,15.48,.12,3,.18)
     box(steel,x,3.04,15.48,3.24,.12,.14)
@@ -556,7 +782,7 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
   for(const [x,z] of [[35.5,3],[35.5,10]]) glass.box(0xfff4e0,x,4.97,z,2,.05,2)
   for(const z of [3,10]) glow(scene,35.5,4.7,z,0xffe6bc,4).material.opacity=.3
   for(const z of [-4,-10]) glass.box(0xffc27a,37.44,3.4,z,.06,.25,.5)
-  for(const x of [33.8,37.2]) for(let i=0;i<5;i++) box(hazard,x,.012,-12.2+i*2.4,.3,.02,1.6)
+  for(const x of [33.8,37.2]) for(let i=0;i<5;i++) b.shape(stripe,hazard,x,.005,-12.2+i*2.4,.3,1,1.6)
   // Every reel shares one geometry. Each frame only rewrites their matrices.
   // The flanges take the reel face from the atlas. The edge shows the wound tape.
   const disc=new T.CylinderGeometry(.3,.3,.05,20).rotateX(Math.PI/2)
@@ -568,19 +794,25 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
     }
   }
   const spools=new T.InstancedMesh(disc,new T.MeshLambertMaterial({map:sheet.map}),reels.length),pose=new T.Object3D()
-  spools.frustumCulled=false
+  // The reels rotate in place, so one bound covers every frame.
+  disc.computeBoundingSphere()
+  spools.boundingSphere=new T.Sphere().setFromPoints(reels.map(([x,y,z])=>new T.Vector3(x,y,z)))
+  spools.boundingSphere.radius+=disc.boundingSphere.radius+.001
   scene.add(spools)
 
   // Rail dock: platform, crane, dispatch office and the fortress freight.
   cement.box(tone.hall[1],10.5,-.45,-21,80,.9,15)
   cement.box(0x3d4144,10.5,-1.1,-32,84,.4,7)
-  box(hazard,10.5,.012,-28.1,80,.02,.3)
+  b.shape(stripe,hazard,10.5,.005,-28.1,80,1,.3)
   for(const side of [-1,1]) box(0x4a4e50,10.5,-.74,-31.2+side*.72,84,.14,.08)
-  for(let x=-31;x<53;x+=1.5) box(0x33281f,x,-.86,-31.2,.26,.1,2.4)
+  // Sleepers sink into the pit floor. The beams end inside the columns.
+  const sleeper=shell(new T.BoxGeometry(),y=>y>=0)
+  for(let x=-31;x<53;x+=1.5) b.shape(sleeper,0x33281f,x,-.86,-31.2,.26,.1,2.4)
+  const girder=shell(new T.BoxGeometry(),(y,z)=>y<=0 && !z)
   for(let x=-24;x<=48;x+=8) {
-    cement.box(0x666b6d,x,4.5,-13.72,.8,9,.44)
-    cement.box(0x666b6d,x,4.5,-35.28,.8,9,.44)
-    cement.box(0x666b6d,x,8.7,-24.5,.8,.6,21.6)
+    cement.shape(lintel,0x666b6d,x,4.5,-13.72,.8,9,.44,turn(Math.PI))
+    cement.shape(lintel,0x666b6d,x,4.5,-35.28,.8,9,.44)
+    cement.shape(girder,0x666b6d,x,8.7,-24.5,.8,.6,21.6)
     glass.box(0xffcf8a,x,8.36,-21,.5,.08,1.6)
     if((x+24)%16===0) glow(scene,x,8.1,-21,0xffb45c,5).material.opacity=.4
     // Each lamp throws a pool on the platform and washes the walls between the ribs.
@@ -763,7 +995,7 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
   let left=null
 
   // Wet granite. The lamps draw highlights on it.
-  stone.finish(granite,4.5,{rock:true,damp:true,stain:[.34,.24,.4,0],polish:[.035,.56,0]}).material.color.setScalar(2.1)
+  stone.finish(granite,4.5,{rock:true,damp:true,beds:[.048,.17],relief:.8,stain:[.4,.18,.27,0],polish:[.032,.49,0]}).material.color.setScalar(2.1)
   finishWith(gear,'steel')
   art.finish()
   pane.finish().material=new T.MeshBasicMaterial({color:0x9fe8ff,opacity:.14,transparent:true,depthWrite:false,side:T.DoubleSide})
@@ -779,10 +1011,11 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
     drips.forEach(({x,z,bead,ring},i)=>{
       const fall=(t*.45+i*.53)%1,drop=Math.min(1,fall*2.2),wide=Math.max(0,fall-.45)*1.8
       bead.position.set(x,9.2-9.1*drop*drop,z)
-      bead.scale.set(.09,.22,1)
+      bead.scale.set(.067,.19,1)
+      bead.material.opacity=.78*Math.min(1,60*(1-drop))
       bead.visible=drop<1
       ring.scale.setScalar(.1+wide*1.6)
-      ring.material.opacity=wide?.6*(1-wide):0
+      ring.material.opacity=.53*Math.min(1,wide*16)*(1-wide)**2
     })
     bats.forEach((bat,i)=>{
       const a=t*(1.1+i*.23)+i*2,r=5+i*2.5

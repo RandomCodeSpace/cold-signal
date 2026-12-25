@@ -84,6 +84,15 @@ finish_tree("Trunk")
 
 def spray(root, tip, span, heavy, angle):
     lo, hi = (.47, 1) if heavy else (0, .46)
+    # Allow a full span below the branch on the shortest tree. Keep each
+    # low spray intact so its needles leave the same gaps on sloping ground.
+    if .88*(min(root.z, tip.z)-span.z) <= 3250:
+        points = [root-span*.75, tip-span*.75, tip+span*.25, root+span*.25]
+        for p in points:
+            p.z = max(2270, p.z)
+        panel(points, [(0, lo), (1, lo), (1, hi), (0, hi)])
+        return
+
     # Move the whole spray with the leaning trunk. Keep the original plane
     # so that a branch seen on edge fades as a unit.
     for low, high in zip(centres, centres[1:]):
@@ -95,17 +104,16 @@ def spray(root, tip, span, heavy, angle):
     sway = sin(3*angle+root.z*.002)
 
     def section(p, width):
-        # Keep the lowest needles above eye height on the shortest tree.
-        return (p-span*min(width*start, (p.z-2270)/span.z), p+span*(width*(1-start)))
+        return p-span*(width*start), p+span*(width*(1-start))
 
     a, d = section(root, .93+.08*sway)
-    b, c = section(tip-span*min(.08+.055*sway, (tip.z-2270)/span.z), .93-.12*sway)
-    if root.z > 5200 or span.length < 1210:
+    b, c = section(tip-span*(.08+.055*sway), .93-.12*sway)
+    if not heavy or span.length < 1250:
         panel([a, b, c, d], [(0, lo), (1, lo), (1, hi), (0, hi)])
         return
     # The snow loads the outer half more heavily, bending the tip down.
     u = .54+.06*sway
-    e, f = section(root.lerp(tip, u)+span*(.105 if heavy else .065), 1.09+.08*sway)
+    e, f = section(root.lerp(tip, u)+span*.105, 1.09+.08*sway)
     panel([a, e, f, d], [(0, lo), (u, lo), (u, hi), (0, hi)])
     panel([e, b, c, f], [(u, lo), (1, lo), (1, hi), (u, hi)])
 

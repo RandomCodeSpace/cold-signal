@@ -631,7 +631,7 @@ function updateHUD(p,marker,dt) {
   const x=side?(dir<0?.08:.92):.5+marker.x*.5,y=side?(touch?.35:.5):clamp(.5-marker.y*.5,.23,.73)
   const {clientWidth,clientHeight}=$('hud')
   $('marker').className=side?(dir<0?'side left':'side'):''
-  // The marker moves as a layer. With left and top, Safari on the iPhone kept old copies of it on the screen.
+  // The marker has its own layer. In a shared layer, Safari does not clear the old place of a part with a drop shadow.
   $('marker').style.transform='translate('+x*clientWidth+'px,'+y*clientHeight+'px) translate(-50%,-50%)'
   text($('marker').lastChild,Math.ceil(d)+' m')
   const use=interaction(s)

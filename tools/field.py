@@ -319,19 +319,6 @@ for name in ("K9","M12","SR4"):
             turn((length-46,28,41),X,[(0,23),(20,23),(20,19),(26,19),(26,23),(46,23),(46,10,ink)],iron,10)
     prop(name,.12,170)
 
-
-def zero(p, size, right):
-    """Leave a stencil bridge at the top and bottom of the oval."""
-    for side in sides:
-        for i in range(13):
-            a = side*tau/4 + .11 + i*(tau/2-.22)/12
-            outer = V(p) + size*(right*.234*cos(a) + Z*.345*sin(a))
-            inner = V(p) + size*(right*.145*cos(a) + Z*.258*sin(a))
-            if i:
-                late(face,[prev_outer,outer,inner,prev_inner],letters)
-            prev_outer, prev_inner = outer, inner
-
-
 # The tail, glass and engine fairings follow the shape of the fuselage.
 loft([((0,-7220,893),89,133),((0,-6800,859),161,202),((0,-3510,427),391,370),
       ((0,-2360,222),591,540),((0,-1780,93),933,857),((0,-950,0),1157,1108),
@@ -367,11 +354,6 @@ for s in sides:
     rod((s*205,3601,-86),(s*564,3284,173),19,rubber)
     rod((s*346,3447,54),(s*662,3178,238),24,iron)
     box((s*579,2890,-621),(182,316,87),orange,18)
-    for t in (-906,898):
-        rod((s*1024,t,-670),(s*1364,t,-933),32,iron)
-    rod((s*1364,-916,-933),(s*1364,911,-933),38,green)
-    zero((s*1222,882-s*119,-421),411,s*Y)
-    late(stencil,"7",(s*1222,882+s*119,-421),411,letters,s*Y)
     for t in (-900,-15,882):
         box((s*1217,t,-677),(34,653,48),green)
     for t in (-2180,1951):
@@ -446,13 +428,6 @@ for side in sides:
     for x in (-1850,-620,620,1850):
         box((x,side*1596,1210),(990,44,111),olive)
         box((x,side*1592,3190),(994,39,293),canvas)
-        for q in (-349,349):
-            box((x+q,side*1612,3078),(81,53,401),rubber)
-            box((x+q,side*1641,2940),(121,42,88),steel)
-        box((x,side*1642,1070),(355,63,86),amber if x>0 else red)
-    for text,x in (("B",1840),("W",620),("7",-1840)):
-        late(stencil,text,(side*x,side*1590,2180),535,letters,-side*X)
-    zero((-side*620,side*1590,2180),535,-side*X)
     for x in (-1420,41,4375):
         turn((x,side*1220,569),Y*side,[(0,436),(77,554),(378,554),(417,469),
              (429,373,steel),(454,352,olive),(472,154)],rubber,18)
@@ -462,9 +437,7 @@ for side in sides:
             cylinder((x+251*cos(a),side*1682,569+251*sin(a)),Y*side,42,34,steel,6)
     for x in (-684,4375):
         box((x,side*1595,1173),(2704 if x<0 else 1370,335,103),iron,22)
-    # Cab steps, mirror brackets, door seams and service panels.
-    for z in (686,972):
-        box((3065,side*1590,z),(822,289,93),steel,16)
+    # Mirror brackets, door seams and service panels.
     for x in (2711,5040):
         box((x,side*1501,2728),(54,67,1327),rubber)
     box((3860,side*1513,2531),(2274,50,94),olive)

@@ -149,20 +149,24 @@ function createSplashes(scene,covered) {
     }
   }
 }
+const saturate=t=>Math.max(0,Math.min(1,t))
 const holeTexture=()=>painted(ctx=>{
-  radial(ctx,64,64,62,[[0,'#0000'],[.2,'#5d5b56c0'],[.45,'#7b79734c'],[1,'#7b797300']])
-  ctx.strokeStyle='#17181a8c'
-  for(let i=0;i<9;i++) {
-    const a=i*.71+.3*Math.sin(i*5),r=27+17*Math.abs(Math.sin(i*2.7))
-    ctx.lineWidth=1.3+i%3
-    ctx.beginPath()
-    ctx.moveTo(64+Math.cos(a)*12,64+Math.sin(a)*12)
-    ctx.lineTo(64+Math.cos(a+.17)*r*.6,64+Math.sin(a+.17)*r*.6)
-    ctx.lineTo(64+Math.cos(a)*r,64+Math.sin(a)*r)
-    ctx.stroke()
+  const image=ctx.createImageData(128,128),pixels=image.data
+  const {grit,patch}=mottling(173)
+  for(let i=0;i<grit.length;i++) {
+    const u=i%128,v=i>>7,x=u-63.5,y=v-63.5,r=Math.hypot(x,y)
+    // A small pit opens onto broken aggregate. Dust lets the wall show through.
+    const flake=patch(u/13,v/13),stone=patch(17+u/4,21+v/4),grain=grit[i]
+    const pit=saturate((9-r+6*stone+2*grain)/5)
+    const chip=saturate((23-r+26*flake+10*stone+5*grain)/4)
+    const face=45*(.3*x+y)/(r+2)+83*stone+60*grain
+    const shade=17+(1-pit)*(109+chip*face+22*grain)
+    pixels[4*i]=shade+5
+    pixels[4*i+1]=shade+2
+    pixels[4*i+2]=shade-4
+    pixels[4*i+3]=115*pit+157*chip+75*saturate(1-r/62)**2*(1+flake+grain)
   }
-  radial(ctx,67,68,22,[[0,'#0e0b08'],[.67,'#e3d8becc'],[1,'#9f958300']])
-  radial(ctx,64,64,19,[[0,'#050607'],[.62,'#0c0d0ef2'],[1,'#0c0d0e00']])
+  ctx.putImageData(image,0,0)
 })
 const scorchTexture=()=>painted(ctx=>{
   // Vary the ash at three scales, from loose patches down to individual grains.
@@ -349,15 +353,22 @@ function streakPool(scene,size) {
 }
 
 const rimTexture=()=>painted(ctx=>{
-  radial(ctx,64,64,57,[[0,'#100f11'],[.33,'#211e1c'],[.39,'#9e998d'],[.48,'#363430cc'],[1,'#19161500']])
-  for(let i=0;i<48;i++) {
-    const a=i*.131
-    ctx.strokeStyle=i<24?'#f0e2c4cb':'#676870c0'
-    ctx.lineWidth=1+i%4
-    ctx.beginPath()
-    ctx.arc(64,64,21+2*Math.sin(i*7),a,a+.14)
-    ctx.stroke()
+  const image=ctx.createImageData(128,128),pixels=image.data
+  const {grit,patch}=mottling(359)
+  for(let i=0;i<grit.length;i++) {
+    const u=i%128,v=i>>7,x=u-63.5,y=v-63.5,r=Math.hypot(x,y)
+    // The raised edge catches light on one side. Scrapes follow the torn paint.
+    const fold=patch(u/9,v/9),scrape=patch(21+u/7,36+v/2)+.42*grit[i]
+    const pit=saturate((10-r+4*fold+3*scrape)/3)
+    const lip=saturate((16-r+13*fold+8*scrape+.18*x)/3)
+    const shine=saturate(.4+(.75*x-.5*y)/(r+1)+1.2*scrape)
+    const shade=16+(1-pit)*(31+lip*(38+111*shine)+25*scrape)
+    pixels[4*i]=shade
+    pixels[4*i+1]=shade+1
+    pixels[4*i+2]=shade+4
+    pixels[4*i+3]=177*pit+lip*(113+91*shine)+108*saturate(1-r/57)**2*(1+fold+scrape)
   }
+  ctx.putImageData(image,0,0)
 })
 // A flat stamp cuts through the drift at a rock. Copy only the ground
 // triangles under each mark, including the snow above the collision surface.
@@ -456,12 +467,12 @@ function debris(scene,streaks) {
       p.velocity.addScaledVector(n,.25+Math.random()*.52-p.velocity.dot(n)).multiplyScalar(speed)
       if(blast) p.velocity.y*=.72
       p.life=.16+Math.random()*(blast?.68:gear?.11:.31)
-      p.size=(gear?.009:metal?.016:snow?.03:blast?.045:water?.019:.023)*(.38+Math.random())
+      p.size=(gear?.009:metal?.011:snow?.03:blast?.045:water?.019:.023)*(.38+Math.random())
       p.color.set(shades[kind]).multiplyScalar(.45+Math.random()*.85)
       p.drag=snow?3.6:gear?5:.65
       p.bounce=p.hot
       p.split=false
-      p.shutter=.007+Math.random()*.025
+      p.shutter=.005+Math.random()*(metal?.013:.023)
       p.water=water
       p.grain=(snow && hit.material!=='blast') || sand || water
       p.snow=snow
@@ -475,7 +486,7 @@ function debris(scene,streaks) {
         p.color.set(snow?0xc5dbed:0xaa724b).multiplyScalar(snow?.74+.35*grain:.42+1.12*grain)
       } else if(kind==='stone') {
         p.grain=covered
-        p.size*=.17+.54*Math.random()
+        p.size*=.13+.43*Math.random()
         p.color.set(0xa9a6a1).multiplyScalar(.6+.6*Math.random())
       }
     }
@@ -521,8 +532,9 @@ function debris(scene,streaks) {
         continue
       }
       if(p.hot) {
-        tint.setRGB(2.1,Math.min(1.35,p.life*6),Math.min(1,p.life*5))
-        streaks.draw(p.point,v,v.length()*p.shutter,.005,tint)
+        const heat=Math.min(1,p.life*6)
+        tint.setRGB(2.1*heat,1.25*heat*heat,.82*heat*heat*heat)
+        streaks.draw(p.point,v,v.length()*p.shutter,.0045*heat,tint)
         if(p.split) {
           middle.set(v.x*.58,v.y*1.6,v.z)
           streaks.draw(p.point,middle,v.length()*.016,.004,tint)
@@ -606,6 +618,7 @@ function signal(smoke,fire,streaks,flare,t) {
 export function createEffects(scene,sun,flare,{clouds,flames}) {
   const spray=(level.id===3 || level.id===4) && splashes(scene,10)
   const engine=scene.getObjectByName('Wreck fire')?.position
+  const flashes=scene.getObjectsByProperty('name','Guard flash')
   const smoke=volume(scene,76,clouds,sun),fire=volume(scene,20,flames,sun,true)
   const streaks=streakPool(scene,228),bits=debris(scene,streaks),mark=decals(scene)
   const light=new T.PointLight(0xffa850,0,13,1.6)
@@ -736,10 +749,20 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
   function tracer(from,to,width=.02) {
     const p=shots[shot++%shots.length]
     p.from.copy(from)
-    p.delta.subVectors(to,from)
+    // Incoming streaks start at the muzzle on the posed arm. The game gives a point near it.
+    if(width>.02) {
+      let nearest=.5**2
+      for(const flash of flashes) if(flash.visible) {
+        const d=flash.getWorldPosition(point).distanceToSquared(from)
+        if(d>=nearest) continue
+        nearest=d
+        p.from.copy(point)
+      }
+    }
+    p.delta.subVectors(to,p.from)
     p.age=0
     p.width=width
-    p.span=Math.max(.045,Math.min(.13,p.delta.length()/420))
+    p.span=Math.max(.045,Math.min(.13,from.distanceTo(to)/420))
   }
   function breath(guards,player,t) {
     if(level.id>2 && level.id!==8) return
@@ -820,8 +843,14 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
       if(p.age>=p.span) continue
       const f=p.age/p.span,d=p.delta.length(),length=Math.min(8,d*.58)
       p.age+=dt
-      middle.copy(p.from).addScaledVector(p.delta,Math.min(1,f+length/Math.max(.001,d)))
-      streaks.draw(middle,p.delta,Math.min(length,d*(1-f)),p.width,white)
+      const head=Math.min(1,f+length/Math.max(.001,d))
+      middle.copy(p.from).addScaledVector(p.delta,head)
+      // Limit the apparent width at the nearer end as a tracer passes the camera.
+      normal.copy(front).applyQuaternion(camera.quaternion)
+      const depth=normal.dot(camera.position)-Math.max(normal.dot(p.from)+normal.dot(p.delta)*f,normal.dot(middle))
+      const width=Math.min(p.width,.017*Math.max(.56,depth)/camera.projectionMatrix.elements[5])
+      tint.setRGB(1,.86,.64).multiplyScalar(1-.5*f*f)
+      streaks.draw(middle,p.delta,Math.min(length,d*(1-f)),width,tint)
     }
     const since=t-(player.lastShot??-1),age=t-(blast?.time??-1)
     light.intensity=power[player.weapon]*Math.max(0,1-since/.06)

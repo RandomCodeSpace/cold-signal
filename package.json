@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.js",
+    "preview": "npm test && npm run build && firebase hosting:channel:deploy preview --project cold-signal-826d7 --expires 30d --no-authorized-domains",
     "test": "node --test"
   },
   "dependencies": {

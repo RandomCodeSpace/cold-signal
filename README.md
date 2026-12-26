@@ -67,6 +67,26 @@ Use Node.js 24 or later. Run `npm ci`, `npm test` and `npm run build`. Serve the
 
 GitHub Actions publishes the contents of `dist` to GitHub Pages on pushes to main. The build bundles Three.js and the Latin subset of Anton. Their licenses ship with the game.
 
+## Preview and release
+
+Install the [Firebase CLI](https://firebase.google.com/docs/cli) and sign in with an account that can deploy the game. This command tests and builds the game, then puts it on the preview address:
+
+```sh
+npm run preview
+```
+
+The output shows the address and the version. Players keep their current version, and the Firestore rules do not change. The address stays the same for 30 days after the last preview. After that, the command makes a new address.
+
+The preview address has no sign-in, so a test cannot change the saves or scores of a player. It keeps its own saves on the device. On phones and tablets, chapters also run in the browser. Test sign-in with the local emulators, as shown in the next section.
+
+After the owner approves the preview, send the same build to the players. Replace `VERSION` with the approved version from the output:
+
+```sh
+firebase hosting:clone cold-signal-826d7@VERSION cold-signal-826d7:live
+```
+
+This command does not deploy `firestore.rules`. If the rules changed, deploy them first with `firebase deploy --only firestore:rules --project cold-signal-826d7`.
+
 ## Family scores
 
 The game works without an account. At its Firebase address, players can sign in with Google to keep saves and best results on every device. `src/progress.js` stores them on the device first. `src/family.js` exchanges them with Firestore, and `src/cloud.js` contains all Firebase code. Other addresses hide the button. The old address, https://randomcodespace.github.io/cold-signal/, sends players and their saves to the Firebase address. Without a network, it still starts the game. On phones and tablets, the Firebase address runs chapters only in the installed app.

@@ -13,7 +13,7 @@ from weapon_mesh import (V, X, Y, Z, bake, block, drum, engrave, export, finish,
 
 ink, dark, gun, steel, flank, edge, bare, brass, groove, rim = phosphate("76532a c49a58")
 poly, mould, rib, orange, red, lime, lens = finish(
-    "Polymer", 0, .82, "171a1b 232626 292c2b fb6a2c 84261f d6f5ae 0b2a3a")
+    "Polymer", 0, .82, "171a1b 232626 292c2b fb6a2c 84261f d6f5ae 1c485d")
 black, grip, pad = finish("Elastomer", 0, .77, "0c0d0d 171918 252726")
 # The tone that shows through a worn edge of each finish.
 worn += [bare, "383b39", "363835"]
@@ -131,7 +131,8 @@ bake("Slide", slide, [frame, *pistol_hands], 4000)
 # ---- K9. A compact automatic with a milled upper, a polymer lower and an open reflex sight.
 pistol_grip(235)
 solid([(20,8),(168,8),(168,-26),(60,-40),(44,-92),(20,-96)], -15, 15, poly, 3)
-section = [(-25,-8),(-25,19),(-18,31),(-12,35),(12,35),(18,31),(25,19),(25,-8)]
+# A short, steep shoulder gives the top a crisp edge above the flat marked face.
+section = [(-25,-8),(-25,19),(-18,31),(-14.5,35),(14.5,35),(18,31),(25,19),(25,-8)]
 holes = [(window((0, 352, 10), Y, Z, 112, 7.5, 0, .4), L, 6, ink, .6)]
 holes += [(window((0, t, 7), Y, Z, 9, 18, .42, .25), L, 2.2, gun, .5) for t in (206, 222, 238, 254, 270)]
 holes += [(window((0, 352, -3), Y, Z, 108, 2, 0, .3), L, .8, ink, .25)]
@@ -140,8 +141,8 @@ rise = slant.cross(Y).normalized()
 rise = rise if rise.z > 0 else -rise
 facet = V((-21.5, 0, 25))
 holes += [(window(facet+Y*t, Y, rise, 26, 5.5, 0, .4), slant, 1.6, dark, .4) for t in (226, 262, 392)]
-solid(section, 184, 430, steel, 1.1, (X, Z, Y), wear=.75, holes=holes)
-rail(188, 428, 33, gun)
+solid(section, 184, 430, gun, .85, (X, Z, Y), wear=.6, holes=holes)
+rail(188, 428, 33, dark, root=8.2)
 paint(296, slant, *facet.xz)
 engrave('K9', facet+Y*376-rise*3.4+slant*.05, -Y, rise, 6.4, edge)
 engrave('AUTO 5.56', facet+Y*358-rise*2.6+slant*.05, -Y, rise, 4.4, edge)
@@ -149,7 +150,7 @@ engrave('AUTO 5.56', facet+Y*358-rise*2.6+slant*.05, -Y, rise, 4.4, edge)
 block((-21, 352, 10), (4, 104, 5), dark, .5)
 drum((-20, 392, 10), L, 9, 4.2, steel, 14, .7, .8)
 lathe((-28, 392, 10), L, [(0,4.4),(1,6),(13,6),(14.4,4.6)], gun, 18, .8)
-turn((-30, 392, 10), L, [(0,6.6),(9,6.6)], dark, 24, False, teeth=.8)
+turn((-30, 392, 10), L, [(0,5.8),(0,6.6),(9,6.6),(9,5.8)], dark, 24, False, teeth=.8)
 for t, z in ((196, 15), (290, 0), (420, 14), (420, -2)):
     screw((-25, t, z), L, 3)
 # Lower receiver and magazine well.
@@ -174,19 +175,21 @@ drum((-22, 356, -20), L, 4, 5, gun, 16, .7)
 hoop([(284,-34),(350,-34),(350,-62),(336,-72),(296,-72),(284,-60)],
      [(288,-39),(345,-39),(345,-59),(333,-67),(299,-67),(288,-57)], -6, 6, poly, (Y, Z, X))
 solid([(306,-36),(316,-36),(320,-48),(328,-60),(321,-62),(312,-50)], -4, 4, steel, .8)
-# Curved magazine. A window shows the cases.
+# The magazine has one continuous shell. Its windows and ribs follow the curve.
 spine = [(358, 423, -56), (362, 427, -92), (372, 436, -130), (388, 449, -166), (408, 465, -200)]
+shell = [(b,z) for a,b,z in spine] + [(a,z) for a,b,z in reversed(spine)]
+holes = []
 for (a, b, z), (c, d, w) in zip(spine, spine[1:]):
-    holes = [(window((0, (a+b+c+d)/4+4, (z+w)/2), Y, Z, 11, 24, -.2, .3), L, 1.6, brass, .5)]
-    solid([(a, z), (b, z), (d, w), (c, w)], -15, 15, mould, .8, wear=.4, holes=holes)
+    holes.append((window((0, (a+b+c+d)/4+4, (z+w)/2), Y, Z, 11, 24, -.2, .3), L, 1.6, brass, .5))
     for f in (.22, .72):
         y0, y1, h = a+(c-a)*f, b+(d-b)*f, z+(w-z)*f
         solid([(y0-1, h), (y0+22, h-1), (y0+22, h-5), (y0-1, h-4)], -17, -14, rib, .6, wear=.5)
         solid([(y1-14, h+2), (y1+1, h+1), (y1+1, h-3), (y1-14, h-2)], -17, -14, rib, .6, wear=.5)
+solid(shell, -15, 15, mould, .8, wear=.4, holes=holes)
 solid([(404,-198),(470,-190),(474,-202),(406,-212)], -19, 19, poly, 1.6)
 # Fore-end: thin walls with slanted slots, a barrel nut and a rail.
-lathe((0, 428, 6), Y, [(0,25),(2,27),(9,27),(11,25)], gun, 24, .8)
-turn((0, 431, 6), Y, [(0,28),(4.6,28)], gun, 40, False, teeth=1.2)
+lathe((0, 428, 6), Y, [(0,25),(2,27),(9,27),(11,25),(12.5,25)], gun, 24, .8)
+turn((0, 431, 6), Y, [(0,26.6),(0,28),(4.6,28),(4.6,26.6)], gun, 40, False, teeth=1.2)
 section = [(-27,-12),(-27,18),(-19,31),(-11,35),(11,35),(19,31),(27,18),(27,-12),(16,-29),(-16,-29)]
 slant = V((-13, 0, 8)).normalized()
 rise = Z-slant*slant.z
@@ -221,24 +224,28 @@ for side in sides:
     solid([(627,48),(642,48),(639,66),(632,66)], side*8.4-1.3, side*8.4+1.3, dark, .5, wear=.8)
 drum((0, 635, 48), Z, 17, 1.5, steel, 8, .3)
 block((0, 633.2, 62.4), (2.2, 1, 5), orange, .2, .05)
-# Reflex sight: clamp, sealed housing and a thin hood round the window.
-block((0, 346, 45.4), (29, 58, 5), dark, .8, .6)
-solid([(318,47),(376,47),(376,54),(364,58),(326,58),(318,54)], -16, 16, gun, 1.4, wear=.7,
+# Reflex sight. The foot rests on the rail teeth at z=42.6.
+solid([(-14.5,47.9),(-14.5,44.6),(-10,42.6),(10,42.6),(14.5,44.6),(14.5,47.9)],
+      317, 375, dark, .55, (X, Z, Y), wear=.2)
+solid([(318,47),(376,47),(376,54),(364,58),(326,58),(322,56.8),(318,54)], -16, 16, dark, .95, wear=.55,
       holes=[(window((0, 341, 52.4), Y, Z, 20, 4.5, 0, .3), L, 1, ink, .3)])
 for t in (330, 362):
     block((-17.4, t, 45.6), (5, 12, 8), gun, .9, .7)
     screw((-19.9, t, 45.6), L, 3)
 for t in (336, 346):
-    drum((-16, t, 52.4), L, 1.6, 2.6, pad, 10, .4, .3)
-lathe((16, 334, 52), X, [(0,8),(1,9),(9,9),(10,8)], gun, 20)
-block((0, 330, 58.2), (13, 10, 1.2), dark, .4)
+    lathe((-16, t, 52.4), L, [(0,2.2,grip),(.4,2.6,grip),(1.2,2.6,pad),(1.6,2.2,pad)], pad, 10, .2)
+lathe((16, 334, 52), X, [(0,8,dark),(1,9,gun),(9,9,steel),(10,8,dark)], gun, 20, .7)
+solid(rounded([(-6.5,325),(-6.5,335),(6.5,335),(6.5,325)], 2, 1), 57.3, 58.8, grip, .4, (X, Y, Z), wear=.2)
 block((0, 334, 59), (3, 2, .5), orange, .1, .05)
-frame_ = [(-17.5,56),(-17.5,83),(-12.5,89.5),(12.5,89.5),(17.5,83),(17.5,56)]
+# Clip the outside shoulders. Split the straight inner edges to match without changing the opening.
+frame_ = rounded([(-17.5,56),(-17.5,83),(-12.5,89.5),(12.5,89.5),(17.5,83),(17.5,56)],
+                 [0, 1.6, 1.4, 1.4, 1.6, 0], 1)
 glass = [(-14.8,59),(-14.8,82),(-11.4,86.9),(11.4,86.9),(14.8,82),(14.8,59)]
-hoop(frame_, glass, 352, 367, gun, wear=.85)
+opening = [glass[0],(-14.8,80.4),glass[1],glass[2],(-10,86.9),(10,86.9),glass[3],glass[4],(14.8,80.4),glass[5]]
+hoop(frame_, opening, 352, 367, steel, wear=.8)
 hoop([(x*.995, z) for x, z in glass], [(x*.95, 59.7 if z < 60 else z-.7) for x, z in glass], 360, 361.4, lens, bevel=.1, wear=.2)
 for side in sides:
-    solid([(326,56),(352,56),(352,72),(346,66)], side*16.2-1.3, side*16.2+1.3, gun, .5, wear=.8)
+    solid([(326,56),(352,56),(352,72),(347,66),(326,57.5)], side*16.2-1.3, side*16.2+1.3, gun, .65, wear=.8)
 scuff(30, 4, scars)
 trim()
 bake("K9", take(), [support], 7600)

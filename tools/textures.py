@@ -33,8 +33,9 @@ RELIEFS = {
     "concrete": (54, .16, (.3, .8, 1, 1.3, 1.2), 0),
     "bark": (46, .299, (.25, .9, 1, 1.1, 1.1), .2),
 }
-# These tiles are narrow, so 512 pixels of relief are enough. This saves 4 MB of phone memory for each map.
-SMALL = {"fabric", "steel", "planks", "treadplate", "bark", "snow", "concrete"}
+# 512 pixels of relief look the same on these tiles. This saves 4 MB of phone memory for each map.
+SMALL = {"fabric", "steel", "planks", "treadplate", "bark", "snow", "concrete", "asphalt", "rust", "plaster",
+         "masonry", "granite"}
 SKIES = ("airbase", "harbour", "village", "canyon", "freight", "fortress")
 
 
@@ -409,6 +410,8 @@ def main(source, only=()):
         bitmap(a).save(tex / (name + ".webp"), quality=quality, method=6)
         if name in SMALL:
             a = resize(a, (512, 512))
+            if np.ndim(extra):
+                extra = resize(extra[:, :, None], (512, 512))[:, :, 0]
         h = relief(name, a, weights, light)
         h = h + extra * 6 * h.std()
         normal(h, slope).save(tex / (name + "-n.webp"), quality=fine, method=6)

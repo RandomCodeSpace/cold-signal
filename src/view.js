@@ -34,6 +34,24 @@ function reflections(renderer) {
   }
 }
 
+// The curved glass reflects a strip of sky. Use the direction in view space so it slides past the seat as the gun moves.
+function coated(shader) {
+  shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+    vec3 ray=reflect(-geometryViewDir,geometryNormal);
+    float across=dot(ray.xy,vec2(.84,.54))-.22;
+    float height=dot(ray.xy,vec2(-.54,.84))+.373+pow2(across);
+    float width=max(.015,2.2*fwidth(height));
+    float coating=exp2(-50.*(pow2(height)+pow2(across)));
+    float sky=exp2(-400.*pow2(height-.016)-220.*pow2(across));
+    float glint=exp2(-5000.*pow2(height-.008)-700.*pow2(across+.04));
+    // The fill carries the chapter haze. Keep its colour separate from the strength of the muzzle flash.
+    vec3 haze=hemisphereLights[0].skyColor;
+    vec3 skyLight=irradiance*pow2(haze/max3(haze));
+    outgoingLight+=irradiance*coating*vec3(.0006,.004,.007);
+    outgoingLight+=skyLight*smoothstep(-width,width,height)*(sky*vec3(.018,.072,.082)+glint*vec3(.052,.145,.095));
+    #include <opaque_fragment>`)
+}
+
 const textures=material=>Object.values(material??{}).filter(value=>value?.isTexture)
 // The browser decodes these files outside the main thread and turns them for WebGL, which cannot turn an ImageBitmap.
 let turned=false
@@ -141,10 +159,10 @@ async function build(state,rest,renderer,scene,fore,signal) {
   fore.add(light,fill)
   const maps=loadEffects()
   const reflect=reflections(renderer)
-  const [world,model,cloth,guardModel,loadout]=await Promise.all([
+  const [world,model,cloth,guardModel,loadout,hands]=await Promise.all([
     scenery(scene,rest),new GLTFLoader().loadAsync('./assets/rifle.glb'),
     new T.TextureLoader().loadAsync('./assets/ripstop.webp'),new GLTFLoader().loadAsync('./assets/guard.glb'),
-    new GLTFLoader().loadAsync('./assets/loadout.glb')
+    new GLTFLoader().loadAsync('./assets/loadout.glb'),new GLTFLoader().loadAsync('./assets/hands.glb')
   ])
   await rest()
   await compiled(renderer,rest)
@@ -159,48 +177,42 @@ async function build(state,rest,renderer,scene,fore,signal) {
   await rest()
   cloth.colorSpace=T.SRGBColorSpace
   cloth.wrapS=cloth.wrapT=T.MirroredRepeatWrapping
-  // The gun exports have vertex colours only. Project the cloth along the forearm in model space.
-  const finished=new Set()
+  // The gun exports have vertex colours only.
   function dress(part) {
     const material=part.material
     if(!material) return
-    const first=!finished.has(material)
-    finished.add(material)
-    if(material.name==='Ripstop') {
-      const pos=part.geometry.attributes.position
-      const uv=new T.BufferAttribute(new Float32Array(pos.count*2),2)
-      for(let i=0;i<pos.count;i++) {
-        const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i)
-        uv.setXY(i,(x-y)*2.4,(x+y-z)*1.8)
-      }
-      part.geometry.setAttribute('uv',uv)
-      material.map=cloth
-      if(first) material.color.multiplyScalar(4)
-    } else if(material.name==='Parkerized') {
-      project(part.geometry,.35)
-      material.map=world.wear
+    if(material.name==='Parkerized') {
+      // The green channel averages .54 in linear light. The .7 factor gives about .38 roughness.
+      project(part.geometry,.23)
+      material.map=material.roughnessMap=world.wear
       material.color.setScalar(1.7)
     } else if(material.name==='Polymer') {
       // Moulded parts have a fine, shallow grain.
-      project(part.geometry,.12)
+      project(part.geometry,.16)
       material.map=material.bumpMap=world.wear
-      material.bumpScale=.8
+      material.bumpScale=2.2
       material.color.setScalar(1.7)
+    } else if(material.name==='Coated optic') {
+      material.onBeforeCompile=coated
     } else if(material.name==='Elastomer' && loadout.scene.getObjectById(part.id)) {
-      // Glove leather. A fine scale turns the concrete grain into creases.
-      project(part.geometry,.085)
+      // The rubber on the grips has a finer grain.
+      project(part.geometry,.095)
       material.map=material.bumpMap=world.wear
-      material.bumpScale=2.4
+      material.bumpScale=1.6
       material.color.setScalar(1.5)
     }
   }
   model.scene.traverse(dress)
   loadout.scene.traverse(dress)
+  // The loader bounds the box. Tighter spheres cull the hands when the gun dips out of view.
+  for(const hand of hands.scene.children) hand.geometry.computeBoundingSphere()
   await rest()
   const gun=group(fore)
-  gun.add(model.scene,loadout.scene)
-  const {K9,V9,M12,Support,Slide,Pump}=Object.fromEntries(loadout.scene.children.map(part=>[part.name,part]))
+  gun.add(model.scene,loadout.scene,hands.scene)
+  const {K9,V9,M12,Slide,Pump,Support,Right,Left}=Object.fromEntries([...loadout.scene.children,...hands.scene.children].map(part=>[part.name,part]))
   const weapons={SR4:model.scene,K9,V9,M12}
+  // The place of the support hand on each long gun.
+  const hold={K9:[0,0,0],SR4:[0,.0036,-.09],M12:[0,-.05,-.027]}
   const grenade=group(scene),shell=batch(grenade)
   shell.stone(0x475b33,0,0,0,.105,.13,.105)
   shell.box(0x1c2527,0,.12,0,.11,.065,.082)
@@ -300,12 +312,16 @@ async function build(state,rest,renderer,scene,fore,signal) {
       for(const id in weapons) weapons[id].visible=id===p.weapon
       const reload=Math.sin(p.reload/guns[p.weapon].reload*Math.PI)
       const age=t-(p.lastShot??-1)
-      Slide.visible=V9.visible
+      Slide.visible=Right.visible=Left.visible=V9.visible
       Slide.position.z=.038*Math.sin(Math.min(1,age/.12)*Math.PI)
       Pump.visible=M12.visible
       Pump.position.z=.105*Math.sin(clamp((age-.18)/.4,0,1)*Math.PI)
-      Support.visible=M12.visible || K9.visible
-      Support.position.set(0,M12.visible?-.04:0,M12.visible?Pump.position.z:0)
+      Support.visible=!V9.visible
+      if(Support.visible) {
+        const [x,y,z]=hold[p.weapon]
+        if(Support.morphTargetInfluences) Support.morphTargetInfluences[0]=M12.visible?1:0
+        Support.position.set(x,y,z+(M12.visible?Pump.position.z:0))
+      }
       const kick=age<.235 ? 32*age*Math.exp(1-32*age) : 0
       gun.position.set(Math.sin(walk)*.009*pace*sway,(Math.sin(t*1.74)*.002+Math.cos(2*walk)*.005*pace)*sway-.08*reload-.46*fall,kick*.05)
       if(p.weapon==='V9') {

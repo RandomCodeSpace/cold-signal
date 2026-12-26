@@ -84,12 +84,12 @@ firebase emulators:exec --project demo-cold-signal --only firestore "node --test
 The game loads the exported models in `assets`. Run these Blender commands at the repository root. The exports use Blender 4.5.
 
 ```sh
-for model in patrol field nature grove props loadout rifle clockmaker vehicles; do
+for model in patrol field nature grove props loadout rifle hands clockmaker vehicles; do
   blender -b --factory-startup -t 2 --python-exit-code 1 -P "tools/$model.py" || break
 done
 ```
 
-`tools/patrol.py` writes `assets/guard.glb`. `tools/weapon_mesh.py` holds the shared tools for the weapons and gloves. `tools/vehicles.py` writes the hauler, watchtower, hangar and interceptor models. The files in `tools/sculta` are no longer the source for these models.
+`tools/patrol.py` writes `assets/guard.glb`. `tools/weapon_mesh.py` holds the shared tools for the weapons. `tools/hands.py` writes `assets/hands.glb`, the gloved hands and sleeves for all weapons. It bends the rest hand in `tools/hand.json` into the grips at the top of the file, puts the cloth on it and bakes the details into one texture atlas. The rest hand comes from the [Human Base Meshes](https://www.blender.org/download/demo-files/) of Blender Studio (CC0). If you change a grip, run `hands`, `loadout` and `rifle` again, because the hands also shade the weapons. `tools/vehicles.py` writes the hauler, watchtower, hangar and interceptor models. The files in `tools/sculta` are no longer the source for these models.
 
 ## Rebuild the effects
 

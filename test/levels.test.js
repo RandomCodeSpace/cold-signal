@@ -15,7 +15,7 @@ async function loadModel(path) {
 test('field and weapon parts can be placed and animated independently',async()=>{
   for(const [file,names] of [
     ['field',['Kite','Rotor','Fan','Hauler','Crate','Supplies','medkit','ammo','grenade','K9','SR4','M12']],
-    ['loadout',['K9','V9','M12','Support','Slide','Pump']]
+    ['loadout',['K9','V9','M12','Slide','Pump']]
   ]) {
     const {scene}=await loadModel('assets/'+file+'.glb')
     for(const name of names) {
@@ -27,6 +27,20 @@ test('field and weapon parts can be placed and animated independently',async()=>
       for(const {geometry:{attributes:{color,position}}} of meshes) assert.equal(color?.count,position.count,name)
     }
   }
+})
+
+test('the hands share one small atlas and stay light',async()=>{
+  const data=await readFile(new URL('../assets/hands.glb',import.meta.url))
+  assert.ok(data.length<900e3)
+  const {meshes,accessors,materials,images}=JSON.parse(data.subarray(20,20+data.readUInt32LE(12)))
+  assert.deepEqual(meshes.map(mesh=>mesh.name),['Support','Right','Left'])
+  assert.equal(materials.length,1)
+  assert.deepEqual(images.map(image=>image.mimeType),Array(3).fill('image/webp'))
+  const triangles=meshes.map(({primitives:[{attributes,indices},...more]})=>{
+    assert.ok(!more.length && 'NORMAL' in attributes && 'TEXCOORD_0' in attributes)
+    return accessors[indices].count/3
+  })
+  assert.ok(triangles[0]<=5000 && triangles[1]+triangles[2]<=6000)
 })
 
 async function deploy(id) {

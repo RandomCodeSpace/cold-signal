@@ -7,21 +7,18 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-from weapon_mesh import (V, X, Y, Z, bake, block, drum, engrave, export, finish, hoop, lathe, left_pistol_hand, pin, rail, right_hand,
-                          rounded, screw, scuff, sides, solid, support_hand, take, trim, turn, window, worn)
+from hands import shadow
+from weapon_mesh import (V, X, Y, Z, bake, block, drum, engrave, export, finish, hoop, lathe, phosphate, pin, rail,
+                          rounded, screw, scuff, sides, solid, take, trim, turn, window, worn)
 
-ink, dark, gun, steel, flank, edge, bare, brass = finish(
-    "Parkerized", .66, .37, "0d1114 1d2328 2d343b 414a53 525d67 7f8e97 9fabb2 a87f3e")
+ink, dark, gun, steel, flank, edge, bare, brass, groove, rim = phosphate("76532a c49a58")
 poly, mould, rib, orange, red, lime, lens = finish(
-    "Polymer", 0, .6, "15191c 20262a 2d3439 fb6a2c 84261f d6f5ae 0b2a3a")
-black, grip, pad, leather, cloth, thread = finish("Elastomer", .03, .72, "0b0f12 1a2023 262e33 1f2529 3a434a 78838b")
-seam, weave, shell, fold = finish("Ripstop", 0, .87, "171f27 29333a 596c7b 384956")
+    "Polymer", 0, .82, "171a1b 232626 292c2b fb6a2c 84261f d6f5ae 0b2a3a")
+black, grip, pad = finish("Elastomer", 0, .77, "0c0d0d 171918 252726")
 # The tone that shows through a worn edge of each finish.
-worn += [bare, "525d64", "39434a", weave]
+worn += [bare, "383b39", "363835"]
 L = -X
-scars = {0: "8d999f", 1: "475057"}
-look = dict(leather=leather, cloth=cloth, dark="15191c", rubber=poly, light=rib, thread=thread, mark=orange,
-            shell=shell, fold=fold, seam=seam)
+scars = {0: "8d999f", 1: "45494a"}
 
 
 def paint(y, n, x, z):
@@ -35,21 +32,13 @@ def pistol_grip(t):
     solid([(t-37,-23),(t+37,-30),(t+15,-132),(t-43,-132),(t-50,-107),(t-36,-62)], -19, 19, poly, 4, wear=.3)
     for side in sides:
         solid([(t-27,-46),(t+24,-46),(t+8,-122),(t-34,-122),(t-39,-104),(t-28,-66)],
-              side*18, side*21, grip, 1.2, wear=.3)
+              side*19.5-1.5, side*19.5+1.5, grip, 1.2, wear=.3)
 
 
-# ---- Support. The left hand and winter sleeve hold the K9, and travel with the pump of the M12.
-poses = (0, 0, 0), (0, 0, -40), (0, -105, -40)
-support_hand(478, look, poses)
-trim(poses)
-support = take()
-# A plain fore-end shades the glove where it touches the gun.
-block((0, 570, 2), (58, 230, 62), ink)
-bake("Support", support, [take()], 3600)
+# The hands are in another file. They only shade the weapons here.
+support, pistol_hands = shadow('Support', 'K9'), [shadow('Right'), shadow('Left')]
 
 # ---- V9. A suppressed pistol with a polymer frame and a milled steel slide.
-right_hand(416, look)
-left_pistol_hand(416, look)
 pistol_grip(416)
 # Dust cover with an accessory rail, and a tang above the hand.
 cut = [(window((0, t, -24), Y, Z, 5, 9, 0, .2), L, 1.2, ink, .3) for t in (512, 526, 540, 554)]
@@ -136,8 +125,8 @@ block((0, 545, 45.5), (3.4, 2, 5), orange, .4, .05)
 scuff(26, 9, scars, (21, 0, 41))
 trim(((0, 0, 0), (0, -38, 0)))
 slide = take()
-bake("V9", frame, [slide], 7200)
-bake("Slide", slide, [frame], 4000)
+bake("V9", frame, [slide, *pistol_hands], 7200)
+bake("Slide", slide, [frame, *pistol_hands], 4000)
 
 # ---- K9. A compact automatic with a milled upper, a polymer lower and an open reflex sight.
 pistol_grip(235)
@@ -314,10 +303,10 @@ for i in range(4):
     t = 262+i*28
     p = V((-41.5, t, 0))
     lathe(p, Z, [(-36,8.4),(-33,10),(22,10)], red, 18, .3)
-    lathe(p, Z, [(21,10.3),(28,10.3),(29,9.8,brass),(30.4,10.2,brass),(31.2,11.4,brass),(32.8,11.4,brass),(33.6,10.6,brass)], brass, 26, .5)
+    lathe(p, Z, [(21,10.3),(28,10.3,rim),(29,9.8,groove),(30.4,10.2,brass),(31.2,11.4,brass),(32.8,11.4,rim),(33.6,10.6,brass)], brass, 26, .5)
     for text, y in (('12', 5.2), ('70', -8.4)):
         engrave(text, p+V((-2.9, y, 33.6)), X, Y, 3, "5d4420", .2)
-    lathe(p, Z, [(33.62,4.6,ink),(33.7,4.2),(33.7,3.8,steel),(33.9,3.2,steel)], ink, 14, .5)
+    lathe(p, Z, [(33.62,4.6,ink),(33.7,4.2),(33.7,3.8,edge),(33.9,3.2,steel)], ink, 14, .5)
     for z in (-23, -2):
         lathe(p, Z, [(z,11),(z+.8,12.4),(z+8.2,12.4),(z+9,11)], poly, 18, .6)
         block((-31.5, t, z+4.5), (9, 15, 9), poly, .8, .5)
@@ -342,5 +331,5 @@ block((-18.6, 434, -30), (3, 106, 9), steel, .7, .8)
 trim(((0, 0, 0), (0, -105, 0)))
 pump = take()
 bake("M12", m12, [pump], 7400)
-bake("Pump", pump, [m12], 1500)
+bake("Pump", pump, [m12, shadow('Support', 'M12')], 1500)
 export("loadout")

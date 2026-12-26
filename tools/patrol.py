@@ -321,23 +321,31 @@ def thigh(s):
         folds += 10*fold(z-731-65*out+pull, 18)*(.5+.5*front)
         folds += 14*fold(z-810-38*out+31*front-pull, 16)*(.6-.4*out)
         folds += 12*fold(z-875+39*out+pull, 13)*(.65-.35*front)
+        if detail:
+            # A stretched thigh has only one shallow crest across the front.
+            folds *= 1-(.57+.18*s)*np.maximum(front, 0)*bump(z, 785, 127)
         form -= (folds+3*drift(p, 46, s))*(1-.88*bump(z, 637, 31)-.88*bump(z, 556, 24))
         q = p
         if detail:
             # Two straps pinch the trouser leg. A long fold runs from the seat
             # toward the lower corner of the cargo pocket.
             x = s*p[:, 0]-108
-            draw = fold(x+.43*(z-713)-22+5*s, 16)*np.maximum(front, 0)
+            draw = fold(x+(.39+.16*s)*(z-713)-22+11*s, 16)*np.maximum(front, 0)
             grip = 5*bump(z, 637, 23)+4*bump(z, 556, 17)
             form += np.clip((z-504)/36, 0, 1)*(grip+(2.3-10*draw)*bump(z, 724, 96)-2.3)
+            # Let the fabric hang from the hip on the outside. The inside gathers above the knee.
+            line = z-(.7+.26*s)*x+.12*p[:, 1]+23*s
+            tension = fold(line-744, 17)*(.61+.39*front)+fold(line-814, 15)*(.61-.39*out)
+            form -= 6*tension*bump(z, 760, 96)*(.6-.4*s*front)
+            form += (3.5-8.4*fold(z+.37*x+pull-504, 13))*(.57-.43*front)*bump(z, 501, 40)
             # The flap rolls back at the stitched sides and dips in the middle.
             u = np.clip((p[:, 1]+8)/68, -1, 1)
             q = p.astype(float)
             q[:, 0] += 6*s*u*u
             q[:, 2] += 5*(1-u*u)+2*s*u
-        pocket = slab(q, (108*s + 84*s, -8, 690), (26, 62, 84), 11 if detail else 12)
-        lid = slab(q, (108*s + 88*s, -8, 748), (28, 68, 27), 7 if detail else 8)
-        return join(join(form, pocket, 12 if detail else 16), lid, 5)
+        pocket = slab(q, (108*s + 84*s, -8, 690), (26, 62, 84), 7 if detail else 12)
+        lid = slab(q, (108*s + 88*s, -8, 748), (28, 68, 27), 5 if detail else 8)
+        return join(join(form, pocket, 6 if detail else 16), lid, 3 if detail else 5)
     return field
 
 
@@ -365,7 +373,10 @@ def shin(s):
             calf = np.clip(np.minimum((z-240)/(65+24*out+13*s*front), (448-z)/48), 0, 1)
             line = s*p[:, 0]-108+.53*(z-324)-12+13*s
             draw = fold(line, 17)*np.maximum(front, 0)*(1-bump(z, 378, 23))
-            form += calf*(2+1.1*out*out+1.5*bump(z, 378, 25)-8*draw)-4*loose
+            form += calf*(3+1.5*out*out+2*bump(z, 378, 25)-11*draw)-4*loose
+            tuck = z-303+48*front-25*out-19*s+pull*.65
+            form -= 10*loose*fold(tuck, 14)*(.65+.35*out)
+            form -= 7*bump(z, 425, 52)*fold(z+.42*p[:, 1]-426+pull, 15)*(.5-.5*front)
         return form - 5*bump(z, 214, 29)*np.cos(a*6 + 2*s)
     return field
 
@@ -507,7 +518,10 @@ def jacket(p, detail=True):
         # the front pockets draws the two waist folds in toward the chest.
         pull = np.abs(p[:, 0])+.55*(z-1020)+.12*p[:, 1]-96
         form += 6*bump(z, 961, 15)-4*bump(z, 982, 21)
-        form += (1-12*fold(pull, 17))*bump(z, 1030, 57)
+        form += (1-16*fold(pull, 17))*bump(z, 1030, 57)
+        # Compression directly under the carrier. The sides carry most of the fabric.
+        under = z+.17*np.abs(p[:, 0])+.08*p[:, 1]-1098
+        form += (7*bump(z, 1085, 16)-12*fold(under, 14))*bump(z, 1068, 65)
     # The collar stands open at the front.
     neck = tube(p, [(1440,112,104,2), (1480,98,94,12), (1522,92,90,20), (1546,95,94,24)])
     neck = np.maximum(neck, -tube(p, [(1500,72,74,24), (1560,80,82,26)]))
@@ -527,8 +541,8 @@ def carrier(p, detail=True):
         front, back = p.astype(float), p.astype(float)
         front[:, 1] += 7*curve*(1-.94*bump(z, 1332, 92))
         back[:, 1] -= 8*curve
-    front = slab(front, (0, 150, 1248), (142, 32, 176), 19 if detail else 24)
-    back = slab(back, (0, -146, 1254), (146, 34, 182), 20 if detail else 24)
+    front = slab(front, (0, 150, 1248), (142, 32, 176), 11 if detail else 24)
+    back = slab(back, (0, -146, 1254), (146, 34, 182), 12 if detail else 24)
     # Cut the upper corners for the arms.
     bevel = (x*.74 + (p[:, 2] - 1430)*.67) - 72
     panels = np.maximum(np.minimum(front, back), bevel)
@@ -543,7 +557,7 @@ def carrier(p, detail=True):
             4*bump(across, 0, 8)+3*bump(np.abs(across), 23, 6)+4*bump(crease, -18, 22))
         # The broad belt pulls tight between its turned edges.
         side += 4*bump(z, 1170, 38)-2*bump(z, 1115, 12)-2*bump(z, 1231, 12)
-    return join(join(panels, side, 12 if detail else 14), straps, 16)
+    return join(join(panels, side, 6 if detail else 14), straps, 9 if detail else 16)
 
 
 def canvas(p, n):
@@ -566,7 +580,7 @@ for x in (-88, 0, 88):
 part("chest", surface="pouch")
 for x in (-88, 0, 88):
     first = len(verts)
-    chamfer([(-37,-19), (-27,-30), (0,-32), (27,-30), (37,-19), (41,32), (0,36), (-41,32)], 175, 234, flap, 10,
+    chamfer([(-37,-19), (-27,-30), (0,-32), (27,-30), (37,-19), (41,32), (0,36), (-41,32)], 175, 234, flap, 6,
             (X, Z, Y), (x, 0, 1213), .15, False, True)
     # The tab follows the slope from the padded flap to the front of the pouch.
     tab = (X, V((0,.12,.993)), V((0,.993,-.12)))
@@ -575,7 +589,7 @@ for x in (-88, 0, 88):
     drape(first, V((x, 200, 1168)), (78, 150, 52))
     # Two magazines stand proud of each pocket.
     for dx in (-16, 16):
-        tile((x+dx, 196, 1256), (26, 30, 34), rubber, 4, (X, Y, Z), .35)
+        tile((x+dx, 196, 1256), (26, 30, 34), rubber, 3, (X, Y, Z), .35)
 for z in (1300, 1332, 1364):
     w = 232 - max(0, z-1325)*1.4
     tile((0, 184, z), (w, 17, 7), web, 2, (X, Z, Y), .1)
@@ -673,9 +687,13 @@ def sleeve(points, seed):
         folds += 10*fold(t-upper*.68+37*side+lean, 16)*(.65-.35*side)
         folds += 15*fold(t-upper+66-34*side+lean, 13)*(.6+.4*inside)
         folds += 14*fold(t-upper-65+36*side+lean, 15)*(.6+.4*inside)
+        if detail:
+            folds *= 1-.53*bump(t, upper-76, 67)*(.6-.4*inside)
         wrist = t-upper-lower
         folds += 9*fold(wrist+135-34*inside-lean, 16)*(.55+.45*side)
         folds += 10*fold(wrist+82+21*side+lean, 12)*(.6-.4*inside)
+        if detail:
+            folds *= 1-.51*bump(wrist, -124, 75)*(.7+.3*side)
         form -= (folds+2.5*drift(p, 41, seed))*(1-.92*bump(t, 133, 48))*(1-.8*bump(wrist, -48, 19))
         if detail:
             # A wrinkle runs from the shoulder to the upper edge of the armband.
@@ -685,7 +703,14 @@ def sleeve(points, seed):
             # gathers it just inside the pad. Leave the armband and cuff fixed.
             free = np.clip(np.minimum((t-178)/42, (-wrist-62)/40), 0, 1)
             tuck = fold(np.abs(t-upper)-42+21*side+lean*.4, 14)
-            form += free*(2*under-10*tuck*np.maximum(inside, 0)-1.5)
+            form += free*(3*under-8*tuck*np.maximum(inside, 0)+1.5)
+            # The seam draws the loose fabric into a chevron at the elbow.
+            bend = t-upper+lean*.85+9*np.sin(phi*2+seed)
+            corner = fold(bend+52*side+78, 14)*(.5+.5*side)
+            corner += fold(bend-46*side-96+8*seed, 18)*(.65-.35*side)
+            hinge = .75*fold(bend+28*side-18, 11)+fold(bend-26*side+16, 13)
+            form += 4*free*bump(wrist, -158, 66)*(.5-.5*inside)
+            form -= free*(7*corner*(.55+.45*inside)+4*hinge*np.maximum(inside, 0))
         # Round the cuff back onto the glove instead of clipping through the last row of faces.
         return -join(-form, -np.sum((p-c)*forearm, axis=1)-12, 10)
     return field
@@ -703,7 +728,7 @@ sleeves = [sleeve(points, i*2.1) for i, points in enumerate(arms)]
 bounds = [((80,-120,1090), (430,430,1550)), ((-330,-120,1110), (120,600,1550))]
 for wide, count, detail in ((8, 92, False), (0, 682, True)):
     for field, (lo, hi), tone in zip(sleeves, bounds, ("e7e8e7", support_cloth)):
-        sculpt(lambda p: field(p, detail) + wide, lo, hi, 13 if wide else 9, count, tone, relief=.5 if wide else 1.2, soft=13 if wide else 4)
+        sculpt(lambda p: field(p, detail) + wide, lo, hi, 13 if wide else 8, count, tone, relief=.5 if wide else 1.18, soft=13 if wide else 3.5)
     part("arms", detail, "fabric")
 for points in arms:
     a, b, c = map(V, points)
@@ -807,11 +832,11 @@ side_plate([(112,1376), (112,1490), (140,1496), (300,1474), (300,1444), (196,143
 side_plate([(480,1430), (548,1430), (560,1338), (578,1252), (512,1240), (494,1330)], 16, vest, 5)
 side_plate([(366,1426), (412,1426), (392,1300), (346,1308)], 18, rubber, 6)
 turn((92,764,1460), Y, [(0,15), (150,15), (150,13), (232,13), (234,2)], rubber, 7, False)
-part("arms")
+part("arms", surface="steel")
 turn((92,976,1460), Y, [(0,14), (0,21), (26,21), (26,17), (34,17), (34,21), (56,21), (58,10), (40,2)], black, 10, False)
-part("arms", True, kit="patrol")
+part("arms", True, "steel", "patrol")
 turn((92,960,1460), Y, [(0,16), (0,25,strap), (74,25), (80,12,black), (50,2)], black, 10, False)
-part("arms", True, kit="heavy")
+part("arms", True, "steel", "heavy")
 # Receiver details: rail teeth, ejection port, charging handle, selector and trigger guard.
 tile((92, 431, 1505), (34, 262, 14), black, 3, (X, Y, Z), .35)
 for i in range(7):
@@ -831,7 +856,7 @@ for s in sides:
         mark((92+s*32.6, 584+i*31, 1452), 17, 9, black, Y*s)
 tile((92, 664, 1502), (30, 200, 10), black, 3, (X, Y, Z), .35)
 tile((92, 748, 1518), (20, 12, 26), rubber, 3, (X, Y, Z), .4)
-part("arms", True)
+part("arms", True, "steel")
 
 
 def reflex(kit, color):
@@ -850,7 +875,7 @@ reflex("heavy", blue)
 # The scout rifle has a long scope, a folded bipod and a wrapped suppressor.
 turn((92,900,1460), Y, [(0,22), (280,22), (281,2)], rubber, 7, False)
 turn((92,300,1572), Y, [(0,24), (70,18), (150,18), (240,34), (249,2)], rubber, 8, False)
-part("arms", kit="scout")
+part("arms", surface="steel", kit="scout")
 turn((92,900,1460), Y, [(0,13), (0,24), (4,28), (120,28), (120,30,"4a4b42"), (190,31), (190,28,strap), (278,28), (284,24), (284,12,black), (260,2)], strap, 12, False)
 turn((92,300,1572), Y, [(0,28,black), (0,34), (44,34), (62,21), (148,21), (178,38), (262,41), (262,35,black), (250,35)], rubber, 14, False)
 turn((92,550,1572), Y, [(0,35), (1,1)], blue, 14, False)

@@ -12,8 +12,8 @@ from weapon_mesh import (V, X, Y, Z, bake, block, drum, engrave, export, finish,
                           rounded, screw, scuff, sides, solid, take, trim, turn, window, worn)
 
 ink, dark, gun, steel, flank, edge, bare, brass, groove, rim = phosphate("76532a c49a58")
-poly, mould, rib, orange, red, lime, lens = finish(
-    "Polymer", 0, .82, "171a1b 232626 292c2b fb6a2c 84261f d6f5ae 1c485d")
+poly, mould, rib, orange, red, lime, lens, nylon = finish(
+    "Polymer", 0, .82, "171a1b 232626 292c2b fb6a2c 84261f d6f5ae 1c485d 352f28")
 black, grip, pad = finish("Elastomer", 0, .77, "0c0d0d 171918 252726")
 # The tone that shows through a worn edge of each finish.
 worn += [bare, "383b39", "363835"]
@@ -288,14 +288,14 @@ for i in range(7):
     out = X*cos(e)-Z*sin(e)
     across = Y.cross(out)
     wide = 2*21*tan(pi/12)+.2
-    holes = [(window(axis+Y*(464+k*36+(18 if i % 2 else 0))+out*21, Y, across, 23, 5.4, 0, .42), out, 1.2, None, .3)
+    holes = [(window(axis+Y*(464+k*36+(18 if i % 2 else 0))+out*21, Y, across, 23, 5.4, 0, .42), out, 1.3, None, .3)
              for k in range(9 if i % 2 else 10)]
-    solid([(434,-wide/2),(818,-wide/2),(818,wide/2),(434,wide/2)], 19.4, 21, gun, .25, (Y, across, out), axis, .7, holes)
+    solid([(434,-wide/2),(818,-wide/2),(818,wide/2),(434,wide/2)], 19.4, 21, steel, .25, (Y, across, out), axis, .65, holes)
 for t in (430, 812):
-    lathe(axis, Y, [(t,20.6),(t+.8,22.4),(t+8.2,22.4),(t+9,20.6)], steel, 24, .85)
+    lathe(axis, Y, [(t,20.6,gun),(t+.8,22.4),(t+8.2,22.4,flank),(t+9,20.6)], steel, 24, .85)
     block((-20, t+4.5, -10), (7, 9, 9), steel, .8, .8)
     screw((-23.5, t+4.5, -10), L, 2.8)
-lathe(tube, Y, [(384,14.6),(858,14.6),(859,16.6,gun),(861,17.6,gun),(884,17.6,gun),(888,14,gun),(890,8,gun)], dark, 24, .8)
+lathe(tube, Y, [(384,14.6),(858,14.6),(859,16.6,steel),(861,17.6,gun),(884,17.6,gun),(888,14,gun),(890,8,gun)], dark, 24, .8)
 turn(tube, Y, [(863,18.2),(880,18.2)], gun, 40, False, teeth=1)
 solid([(-9,-24),(-18,-30),(-18,-46),(-9,-52),(9,-52),(18,-46),(18,-30),(9,-24),(17,-4),(17,12),(9,21),(-9,21),(-17,12),(-17,-4)],
       836, 850, steel, 1, (X, Z, Y), wear=.8)
@@ -325,14 +325,17 @@ m12 = take()
 
 # The slide handle, with grip ribs and two action bars.
 profile = [(-15,-11),(-30,-15),(-37,-26),(-38,-52),(-30,-70),(-16,-79),(16,-79),(30,-70),(38,-52),(37,-26),(30,-15),(15,-11)]
-solid(profile, 484, 497, mould, 3, (X, Z, Y), wear=.6)
+solid(profile, 484, 497, nylon, 3, (X, Z, Y), wear=.6)
 solid([(x*.95, -42+(z+42)*.95) for x, z in profile], 494, 650, poly, 1, (X, Z, Y), wear=.5)
+# Soften the upper corners. The glove wears the edges most under the thumb.
+crest = rounded(profile, [0,3.2,0,0,0,0,0,0,0,0,3.2,0], 1)
 for i in range(11):
-    solid(profile, 500.5+i*12.6, 509+i*12.6, mould, 1.6, (X, Z, Y), wear=.55)
-solid(profile, 641, 656, mould, 3, (X, Z, Y), wear=.6)
+    pressure = max(0, 1-((i-4)/5.5)**2)
+    solid(crest, 500.5+i*12.6, 509+i*12.6, nylon, 1.7+.55*pressure, (X, Z, Y), wear=.5+.55*pressure)
+solid(profile, 641, 656, nylon, 3, (X, Z, Y), wear=.6)
 # The rear end has a steel plate, a bushing for the tube and two screws.
 solid([(x*.8, -43+(z+43)*.76) for x, z in profile], 482, 485, dark, .8, (X, Z, Y), wear=.7)
-lathe(tube, Y, [(479,17),(479.8,19.6),(482.4,20.4)], gun, 26, .8)
+lathe(tube, Y, [(479,17),(479.8,19.6,steel),(482.4,20.4)], gun, 26, .8)
 for x, z in ((-24, -56), (24, -56), (-24, -26), (24, -26)):
     screw((x, 482, z), -Y, 2.4)
 lathe(tube, Y, [(478,16.5),(479,18),(662,18),(663,16.5)], dark, 20)

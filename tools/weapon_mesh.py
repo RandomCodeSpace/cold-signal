@@ -135,7 +135,9 @@ def solid(path, lo, hi, color, bevel=.8, axes=(Y, Z, X), origin=(0, 0, 0), wear=
         n, points = f.normal.copy(), [p.co.copy() for p in f.verts]
         cuts = []
         for ring, d, depth, floor, *rim in holes:
-            if n.dot(d) > .99:
+            # A slot without a floor goes through the sheet. Only the outside has a rolled lip.
+            exit_face = floor is None and n.dot(d) < -.99
+            if n.dot(d) > .99 or exit_face:
                 ring = [p-n*(p-points[0]).dot(n) for p in map(V, ring)]
                 e, g = basis(n)
                 flat = [V((p.dot(e), p.dot(g))) for p in points]
@@ -146,7 +148,7 @@ def solid(path, lo, hi, color, bevel=.8, axes=(Y, Z, X), origin=(0, 0, 0), wear=
                     if (p.y > c.y) != (q.y > c.y) and c.x < (q.x-p.x)*(c.y-p.y)/(q.y-p.y)+p.x:
                         inside = not inside
                 if inside:
-                    cuts.append(recess(ring, n, depth, color, floor, rim[0] if rim else .5, wear))
+                    cuts.append(ring if exit_face else recess(ring, n, depth, color, floor, rim[0] if rim else .5, wear))
         if cuts:
             every = [p for ring in [points]+cuts for p in ring]
             for t in geometry.tessellate_polygon([points]+cuts):

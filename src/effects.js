@@ -132,18 +132,25 @@ const holeTexture=()=>painted(ctx=>{
   radial(ctx,64,64,19,[[0,'#050607'],[.62,'#0c0d0ef2'],[1,'#0c0d0e00']])
 })
 const scorchTexture=()=>painted(ctx=>{
-  ctx.translate(64,64)
-  ctx.fillStyle='#120d0840'
-  for(let i=0;i<87;i++) {
-    ctx.rotate(2.4)
-    ctx.beginPath()
-    ctx.moveTo(4,-5)
-    ctx.lineTo(36+Math.sin(i*17)*26,0)
-    ctx.lineTo(8,3+i%6)
-    ctx.fill()
+  // Vary the ash at three scales, from loose patches down to individual grains.
+  const image=ctx.createImageData(128,128),pixels=image.data
+  let seed=71
+  const grit=Float32Array.from({length:128*128},()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)-.5)
+  function patch(x,y) {
+    const i=Math.floor(x)+128*Math.floor(y),u=x%1,v=y%1
+    return (1-v)*((1-u)*grit[i]+u*grit[i+1])+v*((1-u)*grit[i+128]+u*grit[i+129])
   }
-  ctx.resetTransform()
-  radial(ctx,64,64,63,[[0,'#07080af0'],[.35,'#0b0c0ec0'],[.7,'#0b0c0e48'],[1,'#0b0c0e00']])
+  for(let i=0;i<grit.length;i++) {
+    const x=i%128,y=i>>7,r=Math.hypot(x-63.5,y-63.5)/62
+    const soot=patch(x/16,y/16),ash=patch(37+(x+.4*y)/5,49+(y-.4*x)/5)
+    const density=1.1-1.32*r+.96*soot+.64*ash+.38*grit[i]
+    const shade=37+31*r-28*soot+22*grit[i]
+    pixels[4*i]=shade+4
+    pixels[4*i+1]=shade
+    pixels[4*i+2]=shade-3
+    pixels[4*i+3]=198*Math.min(1,density)*Math.max(0,1-r*r)
+  }
+  ctx.putImageData(image,0,0)
 })
 
 // Every pool has a fixed size. The oldest entry is replaced first.
@@ -185,13 +192,35 @@ function volume(scene,size,map,sun,fire=false) {
         vec4 shape=instanceMatrix[0], plane=instanceMatrix[1];
         float c=cos(shape.z),s=sin(shape.z);
         mat2 turn=mat2(c,s,-s,c);
-        vec2 offset=turn*(position.xy*shape.xy);
-        vec3 delta=vec3(offset,0.)*mat3(viewMatrix);
         vec4 center=viewMatrix*vec4(instanceMatrix[3].xyz,1.);
+        vec2 offset=turn*(position.xy*shape.xy);
+        bool column=shape.y>shape.x;
+        #ifndef FLAME
+          // The four jets already follow their projected velocity.
+          column=shape.y!=shape.x && shape.y>.31*shape.x && shape.w<12.;
+        #endif
+        if(column){
+          // Project a round column. Viewed end-on, its height falls to its diameter.
+          vec3 axis=mat3(viewMatrix)*plane.xyz;
+          float along=dot(axis,center.xyz);
+          float endOn=clamp(along*along/max(.0001,dot(center.xyz,center.xyz)),0.,1.);
+          float height=sqrt(mix(shape.y*shape.y,shape.x*shape.x,endOn));
+          vec2 rise=axis.xy*(-center.z)+center.xy*axis.z;
+          #ifdef FLAME
+            rise=turn*rise;
+          #endif
+          // Smoke rolls inside the column. Its long axis stays with the flow.
+          vec2 p=turn*position.xy;
+          offset=shape.x*p+rise*((height-shape.x)*dot(p,rise)/max(.0001,dot(rise,rise)));
+        }
         softness=instanceMatrix[3].w;
         // Cull very close clouds before a single quad can fill the screen.
         float nearFade=smoothstep(.08,.52,-center.z/shape.y);
-        gl_Position=projectionMatrix*(center+vec4(offset*nearFade,0.,0.));
+        offset*=nearFade;
+        // Bow the middle of the cloud towards the eye so a nearby edge cuts into it.
+        float depth=.095*min(shape.x,shape.y)*max(0.,1.-4.*dot(position.xy,position.xy))*nearFade;
+        gl_Position=projectionMatrix*(center+vec4(offset,depth,0.));
+        vec3 delta=vec3(offset,depth)*mat3(viewMatrix);
         clearance=(dot(delta,plane.xyz)+plane.w)/shape.y;
         vec3 light=mat3(viewMatrix)*direction;
         light.xy=light.xy*turn;
@@ -210,8 +239,11 @@ function volume(scene,size,map,sun,fire=false) {
         return texture2D(sheet,(tile+vec2(mod(n,4.),3.-floor(n*.25)))*.25);
       }
       void main(){
-        float f=frameLight.w;
-        vec4 gas=mix(sampleTile(floor(f)),sampleTile(ceil(f)),fract(f));
+        float f=frameLight.w,t=fract(f);
+        vec4 a=sampleTile(floor(f)),b=sampleTile(ceil(f));
+        // Empty pixels in the next frame must not darken the edge of the plume.
+        float opacity=mix(a.a,b.a,t);
+        vec4 gas=vec4(mix(a.rgb,b.rgb,t*b.a/max(.001,opacity)),opacity);
         #ifdef FLAME
           vec3 rgb=gas.rgb*gas.rgb*1.37;
           if(colorFade.g>colorFade.r*3.) rgb=vec3(gas.g,gas.r,gas.r)*1.7;
@@ -228,6 +260,8 @@ function volume(scene,size,map,sun,fire=false) {
           float fold=.3*gas.g+.7*gas.b;
           vec3 rgb=vec3(.065,.079,.096)+sun*(.04+.88*direct*direct+.48*fold);
           rgb*=.48+.83*smoothstep(.16,.77,gas.g);
+          // Scattered light fills the shadow in fine powder.
+          if(softness>0.) rgb=mix(rgb,vec3(.15,.18,.2)+sun*(.27+.49*fold),.45);
         #endif
         gl_FragColor=vec4(rgb*colorFade.rgb,gas.a*colorFade.a*smoothstep(0.,softness>0.?.29:.14,clearance));
         #include <colorspace_fragment>
@@ -235,7 +269,7 @@ function volume(scene,size,map,sun,fire=false) {
   })
   // Keep the atlas in the same upload and disposal path as the scene textures.
   material.map=map
-  const mesh=pool(scene,size,new T.PlaneGeometry(),material)
+  const mesh=pool(scene,size,new T.PlaneGeometry(1,1,2,2),material)
   mesh.renderOrder=fire?2:1
   const matrix=new T.Matrix4()
   // A billboard needs no object rotation. Use the free matrix columns for its data.
@@ -297,15 +331,63 @@ const rimTexture=()=>painted(ctx=>{
     ctx.stroke()
   }
 })
+// A flat stamp cuts through the drift at a rock. Copy only the ground
+// triangles under each mark, including the snow above the collision surface.
+function burns(scene,land,material) {
+  const sizes=[0,0,0,0],limit=256*3,capacity=limit*sizes.length
+  const position=new T.BufferAttribute(new Float32Array(capacity*3),3)
+  const uv=new T.BufferAttribute(new Float32Array(capacity*2),2)
+  const geo=new T.BufferGeometry().setAttribute('position',position).setAttribute('uv',uv)
+  // Keep the original depth at a bank where two surfaces cross.
+  material.polygonOffsetFactor=0
+  material.polygonOffsetUnits=-2
+  const scorch=pool(scene,1,geo,material)
+  const surface=land.attributes.position,faces=land.index.array
+  const local=new T.Matrix4(),p=new T.Vector3(),bounds=new T.Box2()
+  const stamp=new T.Box2(new T.Vector2(-.5,-.5),new T.Vector2(.5,.5))
+  let count=0
+  function outside(i,axis,low,high) {
+    const a=surface.array[faces[i]*3+axis],b=surface.array[faces[i+1]*3+axis],c=surface.array[faces[i+2]*3+axis]
+    return Math.max(a,b,c)<low || Math.min(a,b,c)>high
+  }
+  return piece=>{
+    const {x,z}=piece.position,r=.5*Math.hypot(piece.scale.x,piece.scale.y)
+    const removed=sizes.shift()
+    if(removed) {
+      position.array.copyWithin(0,removed*3,count*3)
+      uv.array.copyWithin(0,removed*2,count*2)
+      count-=removed
+    }
+    const first=count
+    local.copy(piece.matrix).invert()
+    for(let i=0;i<faces.length && count<first+limit;i+=3) {
+      if(outside(i,0,x-r,x+r) || outside(i,2,z-r,z+r)) continue
+      bounds.makeEmpty()
+      for(let j=i;j<i+3;j++) {
+        p.fromBufferAttribute(surface,faces[j])
+        position.setXYZ(count,p.x,p.y+.0015,p.z)
+        p.applyMatrix4(local)
+        bounds.expandByPoint(p)
+        uv.setXY(count++,.5+p.x,.5+p.y)
+      }
+      if(!bounds.intersectsBox(stamp)) count-=3
+    }
+    sizes.push(count-first)
+    geo.setDrawRange(0,count)
+    position.needsUpdate=uv.needsUpdate=true
+    scorch.count=1
+  }
+}
+
 function decals(scene) {
   const flat=map=>new T.MeshBasicMaterial({toneMapped:false,map,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3})
   const holes=pool(scene,40,new T.PlaneGeometry(),flat(holeTexture()))
   const steel=pool(scene,24,new T.PlaneGeometry(),flat(rimTexture()))
-  const scorch=pool(scene,4,new T.PlaneGeometry(),flat(scorchTexture()))
+  const land=scene.children.find(o=>o.material?.aoMap)?.geometry
   const piece=new T.Object3D()
+  const scorch=land?burns(scene,land,flat(scorchTexture())):pool(scene,4,new T.PlaneGeometry(),flat(scorchTexture()))
   let hole=0,burn=0,rim=0
   return (hit,n,blast,metal)=>{
-    const target=blast?scorch:metal?steel:holes,index=blast?burn++:metal?rim++:hole++
     piece.position.copy(hit).addScaledVector(n,.012)
     if(blast) piece.position.y=ground(hit.x,hit.z)+.025
     facing.setFromUnitVectors(front,n)
@@ -313,6 +395,8 @@ function decals(scene) {
     const size=(blast?5:metal?.125:.21)*(.83+Math.random()*.34)
     piece.scale.set(size,size*(.8+.4*Math.random()),1)
     piece.updateMatrix()
+    if(blast && land) return scorch(piece)
+    const target=blast?scorch:metal?steel:holes,index=blast?burn++:metal?rim++:hole++
     target.setMatrixAt(index%target.instanceMatrix.count,piece.matrix)
     target.count=Math.min(index+1,target.instanceMatrix.count)
     target.instanceMatrix.needsUpdate=true
@@ -358,8 +442,9 @@ function debris(scene,streaks) {
         p.life=.83
         p.color.set(level.id===3?0x869da6:i%5?0xc5d4d7:0xffffff)
       } else if(p.grain) {
-        p.size*=snow?.68:.63
-        p.color.set(snow?0xc5dbed:0xb88557).multiplyScalar(.74+.35*Math.random())
+        p.size*=snow?.58:.9
+        const grain=Math.random()
+        p.color.set(snow?0xc5dbed:0xaa724b).multiplyScalar(snow?.74+.35*grain:.42+1.12*grain)
       } else if(kind==='stone') {
         p.size*=.17+.54*Math.random()
         p.color.set(0xa9a6a1).multiplyScalar(.6+.6*Math.random())
@@ -426,15 +511,17 @@ function debris(scene,streaks) {
 
 function wreck(smoke,fire,streaks,base,t) {
   for(let i=0;i<7;i++) {
-    const f=(t*.11+i/7)%1,w=2.8+f*10
-    point.set(base.x+f*f*10+Math.sin(i*3+t*.4)*f,base.y+f*17,base.z-f*4)
-    tint.set(0x27221e)
-    smoke.add(point,w,w*1.6,i*2.4+t*.14,f,tint,.82*(1-f)*Math.min(1,f*11))
+    const f=(t*.11+i/7)%1,w=3.15+f*10.6
+    point.set(base.x+f*(9+7*f)+Math.sin(i*3+t*.52)*(.23+f*1.5),base.y+f*17,base.z-f*(4+4*f))
+    // Follow the curve of the plume without the small eddies.
+    normal.set(9+14*f,17,-4-8*f).normalize()
+    tint.set(0x2c2927).multiplyScalar(.84+.4*f+.23*Math.sin(i*3+t*.48))
+    smoke.add(point,w,w*1.72,i*2.4+t*(i%2?.21:-.18),f,tint,.94*(1-f)*Math.min(1,f*11),normal)
   }
   for(let i=0;i<4;i++) {
     const f=(t*1.25+i*.25)%1
-    point.set(base.x+Math.sin(i*4)*.65+f*.55,base.y-.42+f*1.7,base.z+Math.cos(i*4)*.52)
-    fire.add(point,1.55-f*.7,2.4+f,-.24+Math.sin(i+t*5)*.2,f*.84,white,Math.sin(f*Math.PI))
+    point.set(base.x+Math.sin(i*4)*.68+f*.85,base.y-.37+f*1.83,base.z+Math.cos(i*4)*.52)
+    fire.add(point,1.84-f*.95,2.96+f+Math.sin(i*5+t*9)*.34,-.31+Math.sin(i+t*5)*.25,f*.93,white,Math.sin(f*Math.PI))
   }
   for(let i=0;i<15;i++) {
     const f=(t*.46+i*.127)%1
@@ -459,15 +546,16 @@ function signal(smoke,fire,streaks,flare,t) {
   const pulse=Math.sin(t*31)*Math.sin(t*17)
   flare.scale.setScalar(.88+.2*pulse)
   for(let i=0;i<13;i++) {
-    const f=(t*.17+i/13)%1,w=.18+f*5.8
-    point.set(base.x+f*f*4.4+Math.sin(i*2.1+t*1.2)*f*.64,base.y+f*6.1,base.z+Math.sin(i*1.7+t*.5)*f*.9)
-    tint.setRGB(.012+f*f*.47,.34+.25*f,.12+.34*f).multiplyScalar(.82+.36*Math.sin(i*5+t*.85))
-    smoke.add(point,w,w*1.29,i*2.4+t*(i%2?.21:-.18),f,tint,Math.min(1,f*33)*(1-f*f)*.88,up,point.y-base.y+.13)
+    const f=(t*.17+i/13)%1,w=.21+f*(5.5+.62*Math.sin(i*2.17+t*1.2))
+    point.set(base.x+f*f*4.4+Math.sin(i*2.1+t*1.2)*f*.91,base.y+f*6.1,base.z+Math.sin(i*1.7+t*.5)*f*.9)
+    tint.setRGB(.014+f*f*.54,.39+.21*f,.09+.41*f).multiplyScalar(.82+.36*Math.sin(i*5+t*.85))
+    normal.set(8.8*f,6.1,0).normalize()
+    smoke.add(point,w,w*1.29,i*2.4+t*(i%2?.21:-.18),f,tint,Math.min(1,f*33)*(1-f*f)*(.7+.25*f),normal,point.y-base.y+.13)
   }
   point.copy(base)
   point.y+=.23
   tint.setRGB(.034,.28,.1)
-  smoke.add(point,.34,.82,-.13*pulse,.35+.25*pulse,tint,.83)
+  smoke.add(point,.34,.82,-.13*pulse,.35+.25*pulse,tint,.58)
   tint.setRGB(.28,2.8,1.6)
   point.copy(base)
   point.y+=.11
@@ -537,9 +625,10 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
     }
     if(level.id<3 || level.id===8) bits.scatter(hit,up,'snow')
     for(let i=0;i<7;i++) {
-      const p=cloud(hit,up,i%2?0x77736f:0x373635,3.7+Math.random(),2.4+i*.22,.97,1.2+i*.73)
-      p.velocity.x=Math.sin(i*2.4)*3.3
-      p.velocity.z=Math.cos(i*2.4)*2.7
+      const p=cloud(hit,up,i%2?0x706b69:0x45403d,3.85+Math.random(),2.4+i*.22,.97,1.08+i*.72)
+      p.stretch=1.03+.21*(i%3)
+      p.velocity.x=Math.sin(i*2.4)*2.71
+      p.velocity.z=Math.cos(i*2.4)*2.5
     }
     cloud(hit,up,0x514e4b,2.55,2.15,.93,.46).stretch=1.17
     const {x,z}=hit
@@ -573,15 +662,17 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
     const metal=kind==='metal',gear=kind==='gear',snow=kind==='snow'
     const sand=kind==='sand',powder=snow||sand
     const shade=snow?0xcde2ff:shades[kind]
-    const size=gear?.46:metal?.38:powder?1.38:.77
-    const dust=cloud(hit,normal,shade,size,gear?.32:metal?.41:powder?.81:.49,metal?.33:powder?.62:.39,gear?.9:powder?.81:1.33)
+    const size=gear?.46:metal?.38:sand?1.62:snow?1.52:.77
+    const span=gear?.32:metal?.41:powder?.81:.49
+    const speed=gear?.9:sand?.5:snow?.76:1.33
+    const dust=cloud(hit,normal,shade,size,span,metal?.33:powder?.69:.39,speed)
     dust.flash=metal
     if(powder) dust.softness=1
     if(gear) dust.pos.addScaledVector(normal,.13)
     if(!gear && !metal) {
-      const jet=cloud(hit,normal,shade,size*(snow?.5:.83),powder?.41:.24,powder?.94:.51,snow?2.1:1.4)
-      jet.stretch=snow?1.9:sand?1.62:1.15
-      // Snow rises as a soft column. The jet pictures have straight lines of grit.
+      const jet=cloud(hit,normal,shade,size*(snow?.63:sand?.95:.83),powder?.41:.24,powder?.94:.51,snow?2.1:1.4)
+      jet.stretch=snow?1.89:sand?1.48:1.15
+      // Snow rises as a soft column. Sand and stone fan out instead.
       if(snow) {
         jet.angle=.5*Math.random()-.25
         jet.softness=1
@@ -641,12 +732,15 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
       if(p.jetTile) {
         along.copy(p.velocity).applyQuaternion(facing)
         const angle=Math.atan2(-along.x,along.y)+.16*Math.sin(p.angle)
-        const h=w*p.stretch
-        point.copy(p.pos).addScaledVector(p.n,h*.39)
-        smoke.add(point,w,h,angle,p.jetTile,p.color,p.alpha*(1-f),p.n,p.distance+h*.39)
+        const side=Math.hypot(along.x,along.y)/Math.max(.001,along.length())
+        const h=w*p.stretch,height=w+(h-w)*side
+        const rise=p.span>.5?p.distance:p.distance*Math.min(1,f*1.42)
+        point.copy(p.pos).addScaledVector(p.n,h*.39+rise-p.distance)
+        smoke.add(point,w,height,angle,p.jetTile,p.color,p.alpha*(1-f),p.n,rise+h*.39)
       } else {
         const fade=p.span>1?Math.exp(-3.8*f*f)*(1-f):1-f
-        smoke.add(p.pos,w,w*p.stretch,p.angle+f*(p.stretch<1?.06:.66),f,p.color,p.alpha*fade,p.n,p.distance,p.softness)
+        const angle=p.angle+f*(p.stretch<1?.06:.66)
+        smoke.add(p.pos,w,w*p.stretch,angle,p.span>1?Math.sqrt(f):f,p.color,p.alpha*fade,p.n,p.distance,p.softness)
       }
       if(p.flash) {
         fire.add(p.pos,.19,.19,p.angle,.03,white,1)
@@ -680,8 +774,8 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
       const f=age/.2,w=(1.65+2.7*Math.sqrt(f))*(1+.4*flash)
       point.copy(blast)
       point.y+=w*.31
-      tint.setScalar(1+.58*flash)
-      fire.add(point,w,w*.86,.3+f*.35,.09+.88*f,tint,1-f*f,up,w*.31)
+      tint.setScalar(1+.8*flash)
+      fire.add(point,w,w*.86,.3+f*.35,.08+.91*f,tint,1-f*f,up,w*.31)
     }
   }
   return {impact,tracer,animate,clouds,flames,sun}
@@ -745,17 +839,23 @@ export function createMuzzle(fore,gun,eyeCam,{clouds,flames,sun}) {
       }
     }
     facing.copy(camera.quaternion).invert()
+    // The foreground camera is fixed. Bring the sky direction into its frame.
+    smoke.material.uniforms.direction.value.copy(sun.position).sub(sun.target.position).normalize().applyQuaternion(facing)
+    normal.copy(up).applyQuaternion(facing)
     for(const puff of gas) {
       const f=(t-puff.born)/.54
       if(f>=1 || f<0) continue
       const w=.084+.26*Math.sqrt(f)
       offset.subVectors(puff.origin,camera.position)
-      point.copy(puff.pos).sub(eyeCam.position).applyQuaternion(puff.rotation).add(offset).applyQuaternion(facing).add(eyeCam.position)
+      // The jet follows the original shot. Wind and lift act in the world.
+      point.copy(puff.pos).sub(eyeCam.position)
+      point.z-=.32*Math.sqrt(f)
+      point.applyQuaternion(puff.rotation).add(offset)
       point.x+=f*(.11+.05*Math.cos(puff.angle))
       point.y+=f*.15
-      point.z-=.32*Math.sqrt(f)
+      point.applyQuaternion(facing).add(eyeCam.position)
       tint.setRGB(1+flash*1.6,1+flash*.44,1-flash*.28)
-      smoke.add(point,w,w*1.28,puff.angle+.86*f,f,tint,.46*(1-f)**2)
+      smoke.add(point,w,w*1.28,puff.angle+.86*f,f,tint,.46*(1-f)**2,normal)
     }
     const e=age-(p.weapon==='M12'?.28:0)
     shell.visible=e>=0 && e<.21

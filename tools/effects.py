@@ -33,15 +33,27 @@ def plume(fire):
             p[5] *= .93
 
     if not fire:
-        # Four fans of ejecta. Each ray starts at the same narrow point.
+        # Narrow tips break free as the middle parcels mix with air.
         for seed in range(4):
             rng = random.Random(271 + seed)
             for ray in range(8):
                 dx, dz = rng.uniform(-.51, .51), rng.uniform(-.32, .32)
                 height = rng.uniform(.68, 1.62)
+                phase = ray*2.4 + seed*1.7
                 for i in range(4):
                     t = height * (.07 + i * .27)
-                    yield dx*t, t-.81, dz*t, .054+.076*math.sin(i*.97)
+                    width = .054 + .076*math.sin(i*.97)
+                    x, y, z = dx*t, t-.81, dz*t
+                    if i in (1, 2):
+                        angle = phase + i*.93
+                        x += .055*height*math.cos(angle)
+                        y += .03*height*math.sin(phase*1.3 + i)
+                        z += .04*height*math.sin(angle)
+                        width += .008*(3-2*i)*math.sin(phase)
+                    if i == 3:
+                        x *= 1.37
+                        width *= .85
+                    yield x, y, z, width
 
 
 with tempfile.TemporaryDirectory() as folder:

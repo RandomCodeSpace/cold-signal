@@ -261,7 +261,12 @@ void main() {
     light+=mix(hemisphereLights[0].groundColor,hemisphereLights[0].skyColor,.5*dot(normal,hemisphereLights[0].direction)+.5);
   #endif
   #ifdef USE_AOMAP
-    float shade=(texture2D(aoMap,vAoMapUv).r-1.)*aoMapIntensity+1.;
+    vec2 occlusion=texture2D(aoMap,vAoMapUv).rg;
+    float shade=(occlusion.g-1.)*aoMapIntensity+1.;
+    #ifdef SAND
+      // Red over grey stores the contact shadow under a wheel or timber foot.
+      diffuseColor.rgb*=1.-.65*(occlusion.r-occlusion.g);
+    #endif
     light*=shade;
   #endif
   #if NUM_POINT_LIGHTS > 0

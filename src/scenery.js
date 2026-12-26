@@ -595,8 +595,9 @@ function terrain(scene,rng,map,branches,nature,bark,sprays) {
   const wide=level.east+111,deep=level.south+118,cx=(level.east-31)/2,cz=(level.south-38)/2
   // One metre between the points in the play area. The land outside needs fewer points.
   function lines(from,to,near,far) {
-    const list=[]
-    for(let at=from;at<to;at+=at<near-3?Math.min(4,near-at):at<far?1:4) list.push(at)
+    // The canyon hides most of the land beyond its walls.
+    const list=[],step=level.id===5?6:4
+    for(let at=from;at<to;at+=at<near-3?Math.min(step,near-at):at<far?1:step) list.push(at)
     return [...list,to]
   }
   const left=cx-wide/2,back=cz-deep/2

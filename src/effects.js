@@ -844,92 +844,147 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
 }
 
 function brass(fore) {
-  const profile=[[0,0],[5,0],[5,1.1],[4.1,1.3],[4.1,2.4],[5,3],[4.7,21],[3.4,24],[3.4,28],[2.9,28],[2.9,23]]
-  const shape=new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r*.001,(y-14)*.001)),12)
-  const shell=new T.Mesh(shape,new T.MeshStandardMaterial({color:0xfad080,roughness:.23,metalness:.78}))
+  // One lathe, with the same rings for the grooves, shoulder and open mouth of each case.
+  const sides=12,rows=17,shape=new T.BufferGeometry(),faces=[]
+  const position=new T.BufferAttribute(new Float32Array(sides*rows*3),3)
+  const color=new T.BufferAttribute(new Float32Array(sides*rows*3),3)
+  for(let j=1;j<rows;j++) for(let i=0;i<sides;i++) {
+    const a=j*sides+i,b=j*sides+(i+1)%sides
+    if(j>1) faces.push(a-sides,b-sides,a)
+    if(j<rows-1) faces.push(a,b-sides,b)
+  }
+  shape.setAttribute('position',position).setAttribute('color',color).setIndex(faces)
+  const shell=new T.Mesh(shape,new T.MeshStandardMaterial({vertexColors:true}))
   fore.add(shell)
-  return shell
+  let last
+  return weapon=>{
+    if(last===weapon) return shell
+    last=weapon
+    const hull=weapon==='M12',pistol=weapon==='V9'
+    const [r,len,mouth]=hull?[11.4,70,10]:pistol?[5,19,4.75]:weapon==='K9'?[4.9,42,3.2]:[6,50,4.25]
+    const body=hull?10.3:r-.08,lip=hull?2.35:1.14,neck=hull || pistol?mouth:body*.93
+    const brass=0xaa8045,worn=0xe7ad5d,wall=hull?0x84261f:brass
+    const profile=[
+      [0,0,0x76736a],[r*.32,0,0xa39982],[r*.39,.14,0x3e3226],[r*.45,0,brass],
+      [r-.36,0,brass],[r,.4,worn],[r,lip,brass],[body-.72,lip+.34,0x66421f],
+      [body-.72,lip+1,0x75512a],[body,lip+1.72,worn],[body,hull?12.5:5,brass],
+      [neck,hull?12.8:len-9,wall],[mouth,len-5,hull?wall:0xac7f40],
+      [mouth,len-.3,hull?0xb13a2e:worn],[mouth-.55,len,hull?0x66221b:brass],
+      [mouth-.65,len-7,0x251911],[0,len-8,0x110e0d]
+    ]
+    for(let j=0;j<rows;j++) {
+      const [radius,y,tone]=profile[j]
+      for(let i=0;i<sides;i++) {
+        const a=i*2*Math.PI/sides,k=j*sides+i
+        position.setXYZ(k,radius*.001*Math.sin(a),(y-len*.5)*.001,radius*.001*Math.cos(a))
+        tint.set(tone).multiplyScalar(1+.1*Math.sin(3*a+.7*j)+.065*Math.sin(5*a-j))
+        color.setXYZ(k,tint.r,tint.g,tint.b)
+      }
+    }
+    position.needsUpdate=color.needsUpdate=true
+    shape.computeVertexNormals()
+    shape.computeBoundingSphere()
+    shell.material.metalness=hull?.3:.76
+    shell.material.roughness=hull?.43:.29
+    return shell
+  }
 }
 
 export function createMuzzle(fore,gun,eyeCam,{clouds,flames,sun}) {
   const smoke=volume(fore,7,clouds,sun),fire=volume(fore,5,flames,sun,true)
   fire.material.blending=T.AdditiveBlending
-  const sparks=streakPool(fore,6),shell=brass(fore)
-  const gas=Array.from({length:6},()=>({pos:new T.Vector3(),born:-1,origin:new T.Vector3(),rotation:new T.Quaternion()}))
+  const sparks=streakPool(fore,6),casing=brass(fore)
+  const gas=Array.from({length:6},()=>({pos:new T.Vector3(),born:-1,rotation:new T.Quaternion()}))
   const barrel=new T.Vector3(),offset=new T.Vector3()
-  let lastShot,angle=0,width=0,index=0
+  let lastShot,ejected,angle=0,width=0,index=0
   return (p,age,t,camera)=>{
     smoke.clear()
     fire.clear()
     sparks.clear()
-    const loud=p.weapon==='K9'||p.weapon==='M12'
-    barrel.set(0,0,start[p.weapon]).applyQuaternion(gun.quaternion).add(gun.position)
+    const brake=p.weapon==='K9',hull=p.weapon==='M12',pistol=p.weapon==='V9',loud=brake||hull
+    barrel.set(0,brake?.012:hull?.004:pistol?.014:0,start[p.weapon]).applyQuaternion(gun.quaternion).add(gun.position)
     if(age<.12 && lastShot!==p.lastShot) {
       lastShot=p.lastShot
       angle=Math.random()*6.28
-      width=(p.weapon==='K9'?.25:p.weapon==='M12'?.37:p.weapon==='V9'?.038:.054)*(.83+.34*Math.random())
+      width=(brake?.25:hull?.337:pistol?.038:.054)*(.83+.34*Math.random())
       const puff=gas[index++%gas.length]
-      puff.pos.copy(barrel)
-      puff.origin.copy(camera.position)
-      puff.rotation.copy(camera.quaternion)
+      puff.pos.copy(barrel).sub(eyeCam.position).applyQuaternion(camera.quaternion).add(camera.position)
+      puff.rotation.copy(camera.quaternion).multiply(gun.quaternion)
+      puff.reach=brake?.42:hull?.47:pistol?.22:.29
       puff.angle=angle
       puff.born=t
     }
     const flash=Math.max(0,1-age/(loud?.045:.026))
     if(flash) {
-      const w=width*(1.15-.36*flash)
-      const brake=p.weapon==='K9'
-      fire.add(barrel,w*.85,w*(brake?.45:.78),angle*.04,.32*(1-flash),white,flash)
+      const f=1-flash,w=width*(1.15-.36*flash)
+      point.set(0,0,-.33*w*f).applyQuaternion(gun.quaternion).add(barrel)
+      fire.add(point,w*.85,w*(brake?.5:.78),angle*.04+.19*f,.32*f,white,flash*(hull?.66:.89))
       if(loud) {
         for(let i=0;i<3;i++) {
-          const a=(i===1?Math.PI:i===2?2.38:0)+.31*Math.sin(angle+i)
-          const r=w*(.21+.08*Math.cos(angle*4+i))
-          point.copy(barrel)
-          point.x+=Math.cos(a)*r
-          point.y+=Math.sin(a)*r
-          if(i===2) point.z-=.12
-          fire.add(point,r*2.15,w*(brake?.14:.25),a,.12+.37*(1-flash),white,flash*.62)
+          const phase=angle+i*2.4,vent=brake?(i===0?.54:i===1?3.28:2.5):phase
+          const a=vent+.18*Math.sin(phase+f),strength=.5+.5*Math.cos(phase*1.7)
+          const r=w*(.15+.14*strength+.1*f)
+          point.set(Math.cos(a)*r,Math.sin(a)*r,-w*((brake?.03:.26)+f*(.21+.37*strength)))
+            .applyQuaternion(gun.quaternion).add(barrel)
+          fire.add(point,r*2.05,w*(brake?.16:.26),a,.11+.39*f+i*.04,white,flash*(.36+.29*strength),up,w)
         }
       }
     }
+    facing.copy(camera.quaternion).invert()
     if(loud && age<.095) {
+      const shot=gas[(index+gas.length-1)%gas.length],f=age/.095
       for(let i=0;i<6;i++) {
-        const a=angle+2.4*i
-        along.set(Math.cos(a),Math.sin(a),-.5)
-        point.copy(barrel).addScaledVector(along,(.06+age*1.65)*(1+i*.12))
-        sparks.draw(point,along,.052,.003,white)
+        const a=angle+2.4*i+.24*Math.sin(3*angle+i),heat=.5+.5*Math.cos(1.74*i+angle)
+        const speed=1.6+1.85*heat
+        along.set(Math.cos(a),Math.sin(a),-.57-.82*heat).applyQuaternion(shot.rotation)
+        point.copy(shot.pos).sub(camera.position).addScaledVector(along,.044+age*speed*(1-.2*f))
+        point.y-=4.905*age*age
+        along.y-=9.81*age/(speed*(1-.4*f))
+        point.applyQuaternion(facing).add(eyeCam.position)
+        tint.setRGB(1.3,1-.37*f,.84-.52*f).multiplyScalar((.7+.65*heat)*(1-f*f))
+        sparks.draw(point,along.applyQuaternion(facing),(.032+.038*heat)*(1-.47*f),.0024+.0009*heat,tint)
       }
     }
-    facing.copy(camera.quaternion).invert()
     // The foreground camera is fixed. Bring the sky direction into its frame.
     smoke.material.uniforms.direction.value.copy(sun.position).sub(sun.target.position).normalize().applyQuaternion(facing)
-    normal.copy(up).applyQuaternion(facing)
     for(const puff of gas) {
       const f=(t-puff.born)/.54
       if(f>=1 || f<0) continue
-      const w=.084+.26*Math.sqrt(f)
-      offset.subVectors(puff.origin,camera.position)
-      // The jet follows the original shot. Wind and lift act in the world.
-      point.copy(puff.pos).sub(eyeCam.position)
-      point.z-=.32*Math.sqrt(f)
-      point.applyQuaternion(puff.rotation).add(offset)
+      // The jet slows along the original bore. Its edges curl back as warm gas rises.
+      const roll=1-Math.exp(-5*f),a=puff.angle+roll+1.9*f
+      const w=.071+.28*Math.sqrt(f)+.043*roll
+      normal.set(.24*Math.cos(a),.19*Math.sin(a),-1).applyQuaternion(puff.rotation)
+      point.copy(puff.pos).sub(camera.position).addScaledVector(normal,puff.reach*roll+.045*f)
       point.x+=f*(.11+.05*Math.cos(puff.angle))
-      point.y+=f*.15
+      point.y+=f*(.075+.12*f)
       point.applyQuaternion(facing).add(eyeCam.position)
-      tint.setRGB(1+flash*1.6,1+flash*.44,1-flash*.28)
-      smoke.add(point,w,w*1.28,puff.angle+.86*f,f,tint,.46*(1-f)**2,normal)
+      normal.y+=2.25*roll*roll
+      normal.normalize().applyQuaternion(facing)
+      tint.setRGB(.81+flash*1.72,.84+flash*.64,.9-flash*.19)
+      smoke.add(point,w,w*(1.93-.66*roll),puff.angle+.85*roll+.4*f,f,tint,.59*(1-f)**1.55,normal)
     }
-    const e=age-(p.weapon==='M12'?.28:0)
+    const shell=casing(p.weapon),e=age-(hull?.28:0)
     shell.visible=e>=0 && e<.21
     if(shell.visible) {
-      shell.position.set(.04+1.85*e,.026+1.14*e-4.905*e*e,-.4+.35*e)
-      shell.rotation.set(e*26+angle,e*31,e*18)
-      point.copy(shell.position)
-      point.x-=e*.28
-      smoke.add(point,.03+e*.45,.022+e*.26,angle,e*4,white,.14*(1-e/.21))
-      shell.scale.setScalar(p.weapon==='V9'?.7:p.weapon==='M12'?1.46:1)
+      if(ejected!==p.lastShot) {
+        ejected=p.lastShot
+        if(pistol) offset.set(.01,.039,-.48)
+        else if(hull) offset.set(.035,.004,-.338)
+        else if(brake) offset.set(.029,.01,-.353)
+        else offset.set(.029,.004,-.392)
+        offset.applyQuaternion(gun.quaternion).add(gun.position)
+      }
+      // A short kick clears the port before the case tumbles freely to the right.
+      const kick=1-Math.max(0,1-e/.038)**2,drift=Math.sin(angle)
+      const speed=(pistol?2.27:hull?1.56:brake?1.31:1.69)+.09*drift
+      shell.position.set((pistol?.029:.017)*kick+e*speed,e*(1.38+.19*drift-4.905*e),e*(.13+.11*Math.cos(angle))).add(offset)
+      shell.rotation.set(-1.48+e*((hull?21:29)+4*drift),angle+e*(53+12*drift),-.93+.25*Math.cos(angle)+e*1.4,'ZXY')
+      point.set(0,(hull?.032:pistol?.008:.02)*(1-e/.21),0).applyQuaternion(shell.quaternion).add(shell.position)
+      point.x-=e*.38
+      point.y+=e*.08
+      smoke.add(point,.03+e*.45,.022+e*.26,angle+e*2.6,e*4,white,.14*(1-e/.21))
     }
-    return flash*power[p.weapon]*.22
+    return flash*power[p.weapon]*.31
   }
 }
 

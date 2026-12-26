@@ -13,7 +13,7 @@ from weapon_mesh import (V, X, Y, Z, bake, block, drum, engrave, export, finish,
 
 ink, dark, gun, steel, flank, edge, bare, brass, groove, rim = phosphate("76532a c49a58")
 poly, mould, rib, orange, red, lime, lens, nylon = finish(
-    "Polymer", 0, .82, "171a1b 232626 292c2b fb6a2c 84261f d6f5ae 1c485d 352f28")
+    "Polymer", 0, .82, "171a1b 232626 292c2b fb6a2c 771e1b d6f5ae 1c485d 352f28")
 black, grip, pad = finish("Elastomer", 0, .77, "0c0d0d 171918 252726")
 # The tone that shows through a worn edge of each finish.
 worn += [bare, "383b39", "363835"]
@@ -296,7 +296,7 @@ for t in (430, 812):
     block((-20, t+4.5, -10), (7, 9, 9), steel, .8, .8)
     screw((-23.5, t+4.5, -10), L, 2.8)
 lathe(tube, Y, [(384,14.6),(858,14.6),(859,16.6,steel),(861,17.6,gun),(884,17.6,gun),(888,14,gun),(890,8,gun)], dark, 24, .8)
-turn(tube, Y, [(863,18.2),(880,18.2)], gun, 40, False, teeth=1)
+turn(tube, Y, [(862.4,17.4),(863,18.2),(880,18.2),(880.6,17.4)], gun, 40, False, teeth=1)
 solid([(-9,-24),(-18,-30),(-18,-46),(-9,-52),(9,-52),(18,-46),(18,-30),(9,-24),(17,-4),(17,12),(9,21),(-9,21),(-17,12),(-17,-4)],
       836, 850, steel, 1, (X, Z, Y), wear=.8)
 screw((-18, 843, -38), L, 3)
@@ -308,16 +308,21 @@ block((0, 924.6, 31), (2.8, 3.4, 4.6), orange, .4, .05)
 solid([(238,-32),(372,-32),(372,8),(366,14),(244,14),(238,8)], -29, -23, poly, 1.1, wear=.55)
 for t in (243, 367):
     screw((-29, t, 6), L, 2.6)
-for i in range(4):
+for i, angle in enumerate((.32, -1.65, 2.39, -.61)):
     t = 262+i*28
     p = V((-41.5, t, 0))
-    lathe(p, Z, [(-36,8.4),(-33,10),(22,10)], red, 18, .3)
-    lathe(p, Z, [(21,10.3),(28,10.3,rim),(29,9.8,groove),(30.4,10.2,brass),(31.2,11.4,brass),(32.8,11.4,rim),(33.6,10.6,brass)], brass, 26, .5)
+    # Sample the plastic at the loops for the shadow bake.
+    lathe(p, Z, [(-36,8.4),(-33,10),(-13.7,10),(-2,10),(7.2,10),(22,10)], red, 18, .12)
+    # The brass turns in around the primer. The narrow seat catches light just below the stamped face.
+    lathe(p, Z, [(21,10.3),(28,10.3,rim),(29,9.8,groove),(30.4,10.2),(31.2,11.4),
+                 (32.8,11.4,rim),(33.6,10.6),(33.6,4.6,ink),(33.31,4.14,ink),
+                 (33.31,3.83,edge),(33.48,3.24,steel)], brass, 26, .4)
+    u = X*cos(angle)+Y*sin(angle)
+    v = Z.cross(u)
     for text, y in (('12', 5.2), ('70', -8.4)):
-        engrave(text, p+V((-2.9, y, 33.6)), X, Y, 3, "5d4420", .2)
-    lathe(p, Z, [(33.62,4.6,ink),(33.7,4.2),(33.7,3.8,edge),(33.9,3.2,steel)], ink, 14, .5)
+        engrave(text, p-u*2.9+v*y+Z*33.6, u, v, 3, "5d4420", .2)
     for z in (-23, -2):
-        lathe(p, Z, [(z,11),(z+.8,12.4),(z+8.2,12.4),(z+9,11)], poly, 18, .6)
+        lathe(p, Z, [(z,10.3),(z+.6,11.8),(z+1.9,12.4),(z+7.1,12.4),(z+8.4,11.8),(z+9,10.3)], poly, 18, .25)
         block((-31.5, t, z+4.5), (9, 15, 9), poly, .8, .5)
 scuff(30, 5, scars)
 trim()

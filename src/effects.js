@@ -12,14 +12,6 @@ function painted(draw) {
   map.colorSpace=T.SRGBColorSpace
   return map
 }
-function radial(ctx,x,y,r,stops) {
-  const fill=ctx.createRadialGradient(x,y,0,x,y,r)
-  for(const [at,color] of stops) fill.addColorStop(at,color)
-  ctx.fillStyle=fill
-  ctx.fillRect(0,0,128,128)
-}
-const ringTexture=()=>painted(ctx=>radial(ctx,64,64,62,[[0,'#fff6'],[.16,'#fff0'],[.6,'#fff0'],[.8,'#fffc'],[1,'#fff0']]))
-
 function mottling(seed) {
   const grit=Float32Array.from({length:128*128},()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)-.5)
   function patch(x,y) {
@@ -28,6 +20,20 @@ function mottling(seed) {
   }
   return {grit,patch}
 }
+
+const ringTexture=()=>painted(ctx=>{
+  const image=ctx.createImageData(128,128),pixels=image.data
+  const {grit,patch}=mottling(281)
+  for(let i=0;i<grit.length;i++) {
+    const u=i%128,v=i>>7,x=u-63.5,y=v-63.5
+    const roll=patch(u/22,v/22),chop=patch(19+u/6,25+v/6)
+    const crest=(Math.hypot(x,y)+7*roll+2.8*chop-48)/6.9
+    // Only parts of the moving edge reflect the sky.
+    pixels[4*i]=pixels[4*i+1]=pixels[4*i+2]=255
+    pixels[4*i+3]=193*Math.max(0,1-crest*crest)*(.59+.008*y+1.29*roll+.75*chop)
+  }
+  ctx.putImageData(image,0,0)
+})
 
 function ripple() {
   const map=painted(ctx=>{
@@ -79,16 +85,19 @@ function ripple() {
 function dropCrowns(scene,capacity) {
   const crown=new T.BufferGeometry(),vertices=[]
   for(let i=0;i<13;i++) {
-    const a=i*6.28/13,x=Math.cos(a),z=Math.sin(a),h=.42+.29*Math.sin(i*9)
-    const u=Math.cos(a+.49),v=Math.sin(a+.49)
-    vertices.push(x*.17,0,z*.17,x*.44,h,z*.44,u*.17,0,v*.17,
-      x*.17,0,z*.17,x*.32,.16,z*.32,u*.32,.16,v*.32,
-      x*.17,0,z*.17,u*.32,.16,v*.32,u*.17,0,v*.17,
-      x*.55,h+.14,z*.55,x*.56,h+.26,z*.56,x*.55+z*.058,h+.19,z*.55-x*.058)
+    const a=i*Math.PI*2/13,b=(i+1)*Math.PI*2/13
+    const x=Math.cos(a),z=Math.sin(a),u=Math.cos(b),v=Math.sin(b)
+    const left=.13+.052*Math.cos(5*a),right=.13+.052*Math.cos(5*b)
+    const h=.21+.36*(.5+.5*Math.sin(i*8))**2,r=.47+.07*Math.cos(i*5)
+    // A thin sheet carries the pointed tips. A bead breaks off each one.
+    vertices.push(x*.3,left,z*.3,x*.37-z*.09,h,z*.37+x*.09,u*.3,right,v*.3,
+      x*.19,0,z*.19,x*.3,left,z*.3,u*.3,right,v*.3,
+      x*.19,0,z*.19,u*.3,right,v*.3,u*.19,0,v*.19,
+      x*r,h+.04,z*r,x*r-z*.039,h*1.25+.06,z*r+x*.039,x*r+z*.038,h+.08,z*r-x*.038)
   }
   crown.setAttribute('position',new T.Float32BufferAttribute(vertices,3))
-  const crowns=pool(scene,capacity,crown,new T.MeshBasicMaterial({color:0xcdeaff,side:T.DoubleSide,
-    transparent:true,opacity:.26,blending:T.AdditiveBlending,depthWrite:false}))
+  const crowns=pool(scene,capacity,crown,new T.MeshBasicMaterial({color:0xc1ddf1,side:T.DoubleSide,
+    transparent:true,opacity:.36,blending:T.AdditiveBlending,depthWrite:false}))
   crowns.material.forceSinglePass=true
   return crowns
 }
@@ -104,12 +113,18 @@ function splashes(scene,capacity,rain=false) {
   if(!rain) rings.renderOrder=.5 // Above the transparent stream and under the spray.
   const crowns=rain && dropCrowns(scene,capacity)
   const matrix=new T.Matrix4(),fade=new T.Color()
+  function rainPose(p,w,h) {
+    // Turn the reflections with each drop, follow the slope and lean downwind.
+    const x=p.cos*w,z=p.sin*w
+    return matrix.set(x,.16*h,z,p.x, x*p.slope,h,z*p.slope,p.y, -z,0,x,p.z, 0,0,0,1)
+  }
   function draw(pos,f,size,ring,angle=0) {
     const w=size*(.24+.76*(rain?f:Math.sqrt(f)))
     if(ring && rings.count<capacity) {
       if(rain) {
-        matrix.makeScale(w,1,w)
-        fade.setScalar(.32*(1-f))
+        rainPose(pos,w,1)
+        const glint=(.2+size)*(1-f*f),lamp=pos.light
+        fade.setRGB(glint*(.65+.95*lamp),glint*(.82+.3*lamp),glint*(1-.43*lamp))
       } else {
         const height=f<.56?.24*Math.sin(f*Math.PI/.56)*(1-.55*f):0
         matrix.makeRotationY(angle).scale(along.set(w,height,w*(1-.12*f)))
@@ -120,7 +135,8 @@ function splashes(scene,capacity,rain=false) {
       rings.instanceMatrix.needsUpdate=rings.instanceColor.needsUpdate=true
     }
     if(rain && f<.54 && crowns.count<capacity) {
-      crowns.setMatrixAt(crowns.count++,matrix.makeScale(w,Math.sin(f*5.81)*size*.76,w).setPosition(pos.x,pos.y,pos.z))
+      const t=f/.54,height=size*4*t*(1-t)*(.67-.35*t)
+      crowns.setMatrixAt(crowns.count++,rainPose(pos,size*(.2+.36*t),height))
       crowns.instanceMatrix.needsUpdate=true
     }
   }
@@ -131,6 +147,28 @@ function splashes(scene,capacity,rain=false) {
 function createSplashes(scene,covered) {
   const size=216,spray=splashes(scene,size,true)
   const drops=Array.from({length:size},()=>({x:0,y:-99,z:0,age:0,span:0}))
+  function land(drop,ring) {
+    const {x,z}=drop
+    if(covered(x,z)) {drop.y=-99;return}
+    // The walkable ground stops at the quay. The dock continues past the slip.
+    let y=ground(x,z)
+    drop.slope=0
+    if(x>=44 && x<50 && Math.abs(z-45)<5.8) y=.01
+    else if(x<47 && Math.abs(z-61)<4) y=.02
+    else if(x>44 || z<(x<-12?-40:-38)) y=waterHeight(x,z)
+    else if(y>0 && y<3.2) {
+      drop.slope=x<20?3.2/8.5:-3.2/9
+      y+=.075 // Gangway planks sit above the walking line.
+    } else if(y<0 && y>-2.4) {
+      drop.slope=-.4
+      y+=.012
+    }
+    drop.y=y+.006
+    if(ring) {
+      drop.light=0
+      for(const [u,v] of level.lamps) drop.light=Math.max(drop.light,1-((x-u)**2+(z-v)**2)*.042)
+    }
+  }
   return (p,dt)=>{
     spray.clear()
     for(let i=0;i<size;i++) {
@@ -139,16 +177,20 @@ function createSplashes(scene,covered) {
       if(drop.age>=drop.span) {
         // Place more drops close to the player, where the crown is visible.
         const a=Math.random()*6.28,r=1.6+8*Math.random()
-        drop.x=p.x+Math.sin(a)*r
-        drop.z=p.z+Math.cos(a)*r
-        drop.y=covered(drop.x,drop.z)?-99:ground(drop.x,drop.z)+.032
+        drop.sin=Math.sin(a)
+        drop.cos=Math.cos(a)
+        drop.x=p.x+drop.sin*r
+        drop.z=p.z+drop.cos*r
+        land(drop,i%6===0)
         drop.age=drop.span?0:Math.random()*.22
         drop.span=.22+Math.random()*.2
+        drop.size=(.122+.9*(drop.span-.22))*(drop.y<-2.7?1.25:1)
       }
-      if(drop.y>-90) spray.draw(drop,drop.age/drop.span,.19+.055*(i%4),i%6===0)
+      if(drop.y>-90) spray.draw(drop,drop.age/drop.span,drop.size,i%6===0)
     }
   }
 }
+
 const saturate=t=>Math.max(0,Math.min(1,t))
 const holeTexture=()=>painted(ctx=>{
   const image=ctx.createImageData(128,128),pixels=image.data
@@ -578,12 +620,25 @@ function wreck(smoke,fire,streaks,base,t) {
 }
 
 function spindrift(smoke,player,t) {
-  const gust=.5+.5*Math.sin(t*1.6)
+  // Integrate the storm wind. The player only selects the nearest copy of each sheet.
+  const gust=.5+(Math.sin(t*1.6)+.5*Math.sin(t*3.1))/3
+  const wind=8*t-3/1.6*Math.cos(t*1.6)-1.5/3.1*Math.cos(t*3.1)
+  const cross=-1.18/.74*Math.cos(t*.74)
   tint.set(0xe6f3ff)
   for(let i=0;i<9;i++) {
-    const f=(t*.34+i*.391)%1,x=player.x+32*f-16,z=player.z+Math.sin(i*9)*13
-    point.set(x,ground(x,z)+.24+.25*Math.sin(i+t*3),z)
-    smoke.add(point,8+gust*4,.7+gust*.58,.018,f,tint,(.15+gust*.21)*Math.sin(f*Math.PI),up,.42,2)
+    const eddy=Math.sin(t*1.6+i*2.4)
+    const u=wind+i*12.51-.325*Math.cos(t*2+i*2.4),v=cross+i*28/9+.36*eddy
+    const x=u+32*Math.round((player.x-u)/32),z=v+28*Math.round((player.z-v)/28)
+    // Fade at both wrap edges and near the eye, regardless of view direction.
+    const dx=x-player.x,dz=z-player.z
+    const edge=Math.min(1,(16-Math.abs(dx))*.5,(14-Math.abs(dz))*.55,(dx*dx+dz*dz)/12)
+    const fade=Math.cos(dx*Math.PI/32)*edge*edge*(3-2*edge)
+    // A crest gathers powder on the way up and spreads out as it settles.
+    const y=ground(x,z),wave=.28*x+.17*z+.36*y+2.4*i,lift=.5+.5*Math.sin(wave)
+    const rise=.09+.07*gust+(.15+.08*gust)*lift
+    const w=9.1+2.15*gust-1.5*lift+.73*eddy,h=.92+.23*gust+.36*lift
+    point.set(x,y+rise,z)
+    smoke.add(point,w,h,.067*Math.cos(wave)+.024*eddy,.5+.45*eddy,tint,(.15+gust*.21)*fade,up,rise+.20*h,2)
   }
 }
 
@@ -1039,6 +1094,7 @@ function raindrops(points) {
     vertexShader:`
       uniform vec3 lamps[${level.lamps.length}];
       varying vec4 drop;
+      varying float tail;
       void main(){
         vec4 p=modelViewMatrix*vec4(position,1.);
         gl_Position=projectionMatrix*p;
@@ -1047,33 +1103,49 @@ function raindrops(points) {
           vec3 delta=lamps[i]-position;
           light=max(light,1.-dot(delta,delta)*.023);
         }
-        float seed=fract(float(gl_VertexID)*.618);
+        float seed=fract(float(gl_VertexID/2)*.618034);
+        // A line is one pixel wide. Reduce its coverage as the drop recedes.
+        float coverage=1.-.22*smoothstep(3.,14.,-p.z);
+        tail=float(gl_VertexID%2);
         drop=vec4(mix(vec3(.61,.77,.92),vec3(1.,.91,.72),light),
-          (1.-smoothstep(10.,21.,-p.z))*(.29+.39*seed+.31*light)*(1.-float(gl_VertexID%2)));
+          (1.-smoothstep(10.,21.,-p.z))*(.45+.46*seed+.32*light)*coverage);
       }`,
     fragmentShader:`
       varying vec4 drop;
-      void main(){gl_FragColor=drop;}`
+      varying float tail;
+      void main(){
+        float fade=smoothstep(0.,.14,tail)*(1.-smoothstep(.39,1.,tail));
+        gl_FragColor=vec4(drop.rgb,drop.a*fade);
+      }`
   }))
 }
 function snowflakes(points,storm) {
   return new T.Points(points,new T.ShaderMaterial({
     transparent:true,depthWrite:false,
-    uniforms:{width:{value:1},wind:{value:new T.Vector3()}},
+    uniforms:{height:{value:1},wind:{value:new T.Vector3()}},
     vertexShader:`
-      uniform float width;
+      uniform float height;
       uniform vec3 wind;
       varying vec2 direction;
       varying vec3 flake;
       void main(){
         vec4 p=modelViewMatrix*vec4(position,1.);
+        float depth=max(1.,-p.z);
         float seed=fract(float(gl_VertexID)*.618034);
-        vec3 drift=mat3(viewMatrix)*wind;
-        direction=normalize(drift.xy+vec2(.001));
-        float blur=1.-smoothstep(1.,5.,-p.z);
-        gl_PointSize=clamp(width*(.31+seed+blur)/max(1.,-p.z),1.,72.);
+        // Project the same velocity used to move the flake, including motion towards the camera.
+        float i=3.*float(gl_VertexID),t=wind.y;
+        float fall=-1.1-mod(i,5.)*.29;
+        ${storm?'if(gl_VertexID%5==0) fall=.84*cos(t*3.+i);':''}
+        vec3 drift=mat3(viewMatrix)*vec3(wind.x+.65*sin(t*2.+i),fall,wind.z+.58*cos(i+t*1.6));
+        vec2 velocity=drift.xy+p.xy*(drift.z/depth);
+        float speed=length(velocity);
+        direction=speed>.001?velocity/speed:vec2(1.,0.);
+        float blur=1.-smoothstep(1.,5.,depth);
+        float diameter=${storm?'.019+.033*seed+.07*blur':'.024+.056*seed+.077*blur'};
+        float size=diameter+speed*(.011+.009*seed);
+        gl_PointSize=clamp(height*size/depth,1.,72.);
         gl_Position=projectionMatrix*p;
-        flake=vec3(blur,seed,(1.-smoothstep(10.,16.,-p.z))*(.47+.49*seed)*clamp(.78+wind.x*.025,.78,1.15));
+        flake=vec3(blur,size/diameter,(1.-smoothstep(10.,16.,depth))*(.49+.53*seed)*clamp(.78+wind.x*.025,.78,1.15));
       }`,
     fragmentShader:`
       varying vec3 flake;
@@ -1081,9 +1153,10 @@ function snowflakes(points,storm) {
       void main(){
         vec2 q=gl_PointCoord*2.-1.;
         q.y=-q.y;
-        float r=length(vec2(dot(q,direction),dot(q,vec2(-direction.y,direction.x))*${storm?'(4.8-2.3*flake.x)':'1.37'}));
-        float a=1.-smoothstep(.42-.4*flake.x,1.,r);
-        gl_FragColor=vec4(.87,.94,1.,a*flake.z*(1.-.78*flake.x));
+        float u=dot(q,direction),v=dot(q,vec2(-direction.y,direction.x))*flake.y;
+        float r=length(vec2(u,v));
+        float a=1.-smoothstep(${storm?'.27':'.42'}*(1.-flake.x),1.,r);
+        gl_FragColor=vec4(.87,.94,1.,a*flake.z*(1.-.7*flake.x)*(.93+.07*u));
       }`
   }))
 }
@@ -1103,30 +1176,38 @@ export function createWeather(scene,player,covered) {
   const weather=rain?raindrops(points):snowflakes(points,storm)
   weather.frustumCulled=false
   // The resolution can change during play. The flakes keep their size on the screen.
-  if(!rain) weather.onBeforeRender=renderer=>{weather.material.uniforms.width.value=(storm?.158:.084)*renderer.domElement.height}
+  if(!rain) weather.onBeforeRender=renderer=>{weather.material.uniforms.height.value=renderer.domElement.height}
   scene.add(weather)
   return (p,t,dt)=>{
-    const y=eye(p),gust=Math.sin(t*1.4)+.5*Math.sin(t*3.1)
-    const wind=storm?8+gust*3:rain?3+gust:1.45+gust*.56
-    if(!rain) weather.material.uniforms.wind.value.set(wind,-1.8,0)
+    const y=eye(p),gust=Math.sin(t*1.6)+.5*Math.sin(t*3.1)
+    const wind=storm?8+gust*3:rain?1.15+gust*.36:1.45+gust*.56
+    const cross=rain?3.65+gust*.81:(storm?1.18:.44)*Math.sin(t*.74)
+    // Pack the time between the two horizontal wind components.
+    if(!rain) weather.material.uniforms.wind.value.set(wind,t,cross)
     for(let i=0;i<flakes.length;i+=stride) {
-      const speed=rain?16+i%11:1.1+i%5*.29
-      flakes[i]+=dt*(wind+Math.sin(t*2+i)*.65)
+      const speed=rain?8.6+i%11*.36:1.1+i%5*.29
+      const vx=wind+Math.sin(t*2+i)*(rain?.25:.65)
+      const vz=rain?cross:cross+Math.cos(i+t*1.6)*.58
+      flakes[i]+=dt*vx
       flakes[i+1]-=dt*speed
-      if(!rain) flakes[i+2]+=dt*Math.cos(i+t*1.6)*.58
+      flakes[i+2]+=dt*vz
       for(let j=0;j<3;j++) {
         const diff=flakes[i+j]-(j===0?p.x:j===1?y:p.z)
-        if(Math.abs(diff)>span*.5) flakes[i+j]-=Math.round(diff/span)*span
+        if(Math.abs(diff)>span*.5) {
+          flakes[i+j]-=Math.round(diff/span)*span
+          // Break up repeated sheets when the wind carries flakes around the box.
+          if(j<2) flakes[i+2]+=span*((i*67%251)/251-.5)
+        }
       }
       const x=flakes[i],z=flakes[i+2]
       if(storm && i%15===0) flakes[i+1]=ground(x,z)+.3+.28*Math.sin(t*3+i)
       if((x-p.x)**2+(z-p.z)**2<1 || (level.id===2 && x>=72 && x<80 && Math.abs(z-7)<1.7) || covered(x,z)) {
-        flakes[i+1]=y+span*.48
+        flakes[i+1]=y+span*(.46+(i%23)*.0018)
       }
       if(rain) {
-        flakes[i+3]=x-wind*.023
-        flakes[i+4]=flakes[i+1]+speed*.023
-        flakes[i+5]=z
+        flakes[i+3]=x-vx*.029
+        flakes[i+4]=flakes[i+1]+speed*.029
+        flakes[i+5]=z-vz*.029
       }
     }
     points.attributes.position.needsUpdate=true

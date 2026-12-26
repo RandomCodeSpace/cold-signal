@@ -1,11 +1,12 @@
-"""Blender scenery and equipment. +Y maps to north in game."""
-from math import cos, sin, tau
+"""Blender scenery and equipment. +Y maps to north in game. Requires cwebp on PATH."""
+from math import atan2, cos, sin, tau
 from pathlib import Path
 from random import Random
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
 import blender_mesh as kit
+import coachwork
 from blender_mesh import (X, Y, Z, V, assemble, blend, block, chips, cord, cylinder, emit, export, face, finish, loft,
                           oval, rod, rounded, split, stencil, tile, turn, weather)
 
@@ -321,67 +322,173 @@ for name in ("K9","M12","SR4"):
     prop(name,.12,170)
 
 
-def glazing(make, *args):
-    """The upper part of the pane reflects the sky. The lower part reflects the ground."""
+def canopy():
+    """Carry the wraparound panes down to the sill. Each rail follows a glass edge."""
+    # Centre, half width, tilt of the crown, sweep, shoulder and sill.
+    sections = [
+        (1443,231,1148,224,741,90,(1169,1380,-12),(1128,1355,-241)),
+        (1870,102,1118,175,907,90,(1107,1840,-61),(1064,1810,-238)),
+        (2495,28,1026,171,884,90,(1008,2465,-133),(945,2437,-293)),
+        (3038,-124,778,190,591,90,(773,3005,-224),(762,2972,-310)),
+        (3210,-202,633,206,451,84,(657,3195,-246),(659,3170,-306)),
+        (3412,-290,485,167,317,76,(491,3412,-259),(491,3382,-306))]
+    panes = []
+    for y,z,w,dy,dz,arc,shoulder,sill in sections:
+        row = []
+        for i in range(10):
+            a = tau*arc*i/(360*9)
+            row.append(V((w*sin(a),y+dy*cos(a),z+dz*cos(a))))
+        panes.append(row+[V(shoulder),V(sill)])
+    # Turn the rear edge back onto the cabin skin.
+    for p,x in zip(panes[0][5:10],(892,962,1037,1107,1139)):
+        p.x = x
+    # The last row wraps along the front of the sill, below both wipers.
+    nose = [V(p) for p in ((0,3610,-211),(120,3598,-224),(240,3565,-247),
+                           (310,3541,-273),(380,3505,-293))]
+    panes.append([a.lerp(b,i/n) for a,b,n in zip(nose,nose[1:],(3,3,3,2)) for i in range(n)]+[nose[-1]])
+    rows = [[V((-x,y,z)) for x,y,z in row[:0:-1]]+row for row in panes]
+    normals = []
+    for j,row in enumerate(rows):
+        back, front = rows[max(0,j-1)], rows[min(len(rows)-1,j+1)]
+        normals.append([(row[min(i+1,len(row)-1)]-row[max(0,i-1)]).cross(front[i]-back[i]).normalized()
+                        for i in range(len(row))])
+    # Keep the reflection smooth as the glass turns into the faceted sill.
+    for j in (-4,-3,-2,-1):
+        for k,p in enumerate(rows[j]):
+            x,y,z = p*.001
+            slope = .38+1.19*z-.365*x*x/(.12+x*x)
+            normals[j][k] = V((1.24*x,.96+.43*(y-3.57)-.49*x*x,slope)).normalized()
+    for j,(a,b) in enumerate(zip(rows,rows[1:])):
+        n,m = normals[j:j+2]
+        for i in range(1,len(a)):
+            face([a[i-1],a[i],b[i],b[i-1]],glass,[n[i-1],n[i],m[i],m[i-1]],["102c46"]*4)
+    # Close the glazing inside the hull so hidden-face removal sees a solid.
+    rim = rows[0]+[r[-1] for r in rows[1:-1]]+rows[-1][::-1]+[r[0] for r in rows[-2:0:-1]]
+    for i,p in enumerate(rim):
+        face([p,rim[i-1],V((0,2040,-350))],rubber)
+    return panes, nose+[row[-1] for row in panes[-2::-1]]
+
+
+def cabin_door(x, y):
+    """Cut a well for the grip in the outer face of the door."""
+    side = 1 if x > 0 else -1
+    out, along = X*side, Y*side
+    enamel = "485746"
+    box((x,y,76),(104,803,1634),iron,41)
+    panel = len(kit.faces)
+    box((x*1.042,y,120),(58,735,1510),enamel,19)
+    block((x*1.072,y,427),(99,640,606),"283332",48,wear=.13)
+    cap = next(i for i in range(panel,len(kit.faces)) if kit.slots[i] == kit.shades[enamel]
+               and all(kit.normals[v].dot(out) > .999 for v in kit.faces[i]))
+    corners = [kit.verts[v]*1000 for v in kit.faces.pop(cap)]
+    kit.slots.pop(cap)
+    corners.sort(key=lambda p: atan2(p.z-120,side*(p.y-y)))
+    centre = V((corners[0].x,y-171,-125))
+
+    def rim(w,h,r,depth):
+        path = [(-w+r,-h),(w-r,-h),(w,-h+r),(w,h-r),
+                (w-r,h),(-w+r,h),(-w,h-r),(-w,-h+r)]
+        return [centre + along*u + Z*v - out*depth for u,v in path]
+
+    edge, well = rim(101,44,18,0), rim(85,28,10,16)
+    for i in range(4):
+        face([corners[i],corners[(i+1)%4],edge[2*i+1],edge[2*i]],enamel)
+        face([corners[i],edge[2*i],edge[2*i-1]],enamel)
+    shade = blend(enamel,ink,.29)
+    for i in range(8):
+        face([edge[i-1],edge[i],well[i],well[i-1]],enamel,tint=[enamel,enamel,shade,shade])
+    face(well,enamel,tint=[shade]*8)
+    # Both ends of the silver grip turn back into the floor of the recess.
+    pull = [(-21,-73),(15,-70),(30,-53),(30,53),(15,70),(-21,73)]
+    cord([centre + out*d + along*u for d,u in pull],14,silver,6)
+    decal((centre.x,y,0),694,120,orange,along,Z)
+
     first = len(kit.verts)
-    make(*args)
-    points = kit.verts[first:]
-    low, high = min(p.z for p in points), max(p.z for p in points)
-    for i, p in enumerate(points, first):
+    box((x*1.089,y,427),(94,557,518),glass,44)
+    for i,p in enumerate(kit.verts[first:],first):
         n = kit.normals[i]
-        height = (p.z-low)/(high-low)
-        # The horizon curves around the canopy. On flat glass it slopes a little.
-        if make is loft:
-            rise = .57*n.z + .43*height - .52 - .06*n.y + .025*n.x
-        else:
-            rise = height - .49 + .06*n.z + .048*p.y
-        sky = blend("557786","37586a",max(0,min(1,1.55*(rise-.18))))
-        color = blend("192b38",sky,max(0,min(1,.5+(3.5 if make is loft else 1.16)*rise)))
-        kit.colors[i] = tuple(v/255 for v in bytes.fromhex(color)) + (1,)
+        u, v = (1000*p.y-y)/279, (1000*p.z-427)/259
+        color = ink
+        if n.x*x > 0:
+            kit.normals[i] = (n + Y*(.11*u) + Z*(.09*v)).normalized()
+            color = "102c46"
+        kit.colors[i] = tuple(c/255 for c in bytes.fromhex(color))+(1,)
 
 
+def frame(path, center, color, depth=48, blade=False):
+    """Bend a flat strip across the glazing. The dark sides seat in the rubber."""
+    line = [V(p) for p in path]
+    rim = [(-52,-depth),(52,-depth),(38,13),(-38,13)]
+    if blade:
+        rim = [(-21,-13),(21,-13),(16,20),(-16,20)]
+    rows = []
+    for i,p in enumerate(line):
+        along = line[min(i+1,len(line)-1)]-line[max(0,i-1)]
+        across = (p-V(center)).cross(along).normalized()
+        out = along.cross(across).normalized()
+        rows.append(([p+across*u+out*v for u,v in rim],across,out))
+    face(rows[0][0][::-1],rubber)
+    face(rows[-1][0],rubber)
+    for (a,u,v),(b,s,t) in zip(rows,rows[1:]):
+        for i,(x,y) in enumerate(rim):
+            points = [a[i-1],a[i],b[i],b[i-1]]
+            if i == 3:
+                # Roll the edge normals over the gasket.
+                face(points,color,[(v+.28*u).normalized(),(v-.28*u).normalized(),
+                                   (t-.28*s).normalized(),(t+.28*s).normalized()])
+            else:
+                dx,dy = x-rim[i-1][0],y-rim[i-1][1]
+                m,n = (u*dy-v*dx).normalized(),(s*dy-t*dx).normalized()
+                face(points,rubber,[m,m,n,n])
+
+
+def hoop(path, center):
+    frame([(-x,y,z) for x,y,z in path[:0:-1]]+path,center,green)
+
+
+# Separate finishes during the bake. The exported helicopter uses a single material.
+finish("Canopy",.03,.22,glass)
+finish("Fuselage",.18,.53,olive)
+finish("Door",.18,.54,"485746")
 # The tail, glass and engine fairings follow the shape of the fuselage.
 loft([((0,-7220,893),89,133),((0,-6800,859),161,202),((0,-3510,427),391,370),
       ((0,-2360,222),591,540),((0,-1780,93),933,857),((0,-950,0),1157,1108),
-      ((0,1385,0),1163,1167),((0,2359,-63),998,1015),((0,3070,-284),734,673),
+      ((0,1385,0),1163,1167),((0,2359,-63),998,1015),((0,3070,-284),713,673),
       ((0,3460,-399),400,362),((0,3561,-450),98,125)],X,olive,18)
+# The wreck treats the first 392 triangles as fixed. Put the end caps after the
+# skin so the cabin triangles behind the doors stay with the hull.
+for stream in (kit.faces,kit.slots):
+    stream[:] = stream[2:]+stream[:2]
 plate([(-7066,533),(-7550,2450),(-7140,2440),(-6370,986),(-6390,539)],-91,91,olive,45)
 plate([(-7510,2240),(-7550,2452),(-7140,2444),(-7019,2242)],-99,99,orange)
 box((0,-6010,824),(2920,582,94),green,32)
 turn((0,0,991),Z,[(0,435),(220,363),(249,125),(636,125)],iron)
 cylinder((0,0,1450),Z,88,426,rubber)
-glazing(loft,[((0,1443,231),1148,774),((0,1870,102),1142,924),((0,2495,28),1026,900),
-              ((0,3038,-124),763,621),((0,3402,-290),489,356),((0,3501,-350),368,202)],X,glass,18)
-# The centre post follows the glass all the way down to the nose.
-cord([(0,1570,1020),(0,2050,1024),(0,2680,916),(0,3260,467),(0,3570,31),(0,3610,-203)],54,green,8)
+panes, sill = canopy()
+frame([row[0] for row in panes],(0,2200,0),green)
+hoop(panes[2],(0,2180,25))
+hoop(sill,(0,2250,145))
 turn((0,3210,-608),Y,[(0,211),(194,226),(255,186,iron),(273,144,silver),(291,133)],rubber,14)
+doors = (-900,-15,882)
 for s in sides:
-    # Rounded cabin windows, runners and engine exhausts.
-    x=1140*s
-    for t in (-900,-15,882):
-        box((x,t,76),(104,803,1634),iron,41)
-        box((x*1.042,t,120),(58,735,1510),"485746",19)
-        block((x*1.072,t,427),(99,640,606),"283332",48,wear=.13)
-        glazing(box,(x*1.089,t,427),(94,557,518),glass,44)
-        box((x*1.08,t,0),(67,725,120),orange)
-        box((x*1.088,t-171,-125),(41,161,42),silver,9)
-    # Windscreen pillars, lower seal and wipers.
-    cord([(0,2686,926),(s*356,2672,876),(s*599,2651,768),(s*795,2617,601),(s*979,2558,332),(s*1039,2493,27),
-          (s*968,2429,-297)],53,green,8)
-    cord([(s*939,1619,763),(s*1102,1530,491),(s*1156,1443,231),(s*1088,1366,-26),
-          (s*1042,1355,-241)],52,olive,8)
-    cord([(s*1035,1355,-241),(s*1094,1810,-238),(s*970,2437,-293),(s*754,2972,-327),
-          (s*498,3382,-306),(s*351,3554,-283),(0,3620,-212)],49,green,8)
-    loft([((s*155,3599,-219),19,19),((s*204,3582,-89),19,19),((s*304,3524,-14),19,19),
-          ((s*513,3311,145),19,19)],Z,rubber,6)
-    rod((s*340,3450,51),(s*640,3133,227),23,iron,7)
+    for t in doors:
+        cabin_door(1140*s,t)
+    # The rear edge of the glazing turns into the fuselage.
+    frame([(s*x,y,z) for x,y,z in panes[0][5:]],(0,1420,150),olive,78)
+    # The arm rises from the sill and meets the blade at its centre.
+    loft([((s*155,3598,-225),18,18),((s*204,3584,-89),18,18),((s*292,3557,-25),18,18),
+          ((s*407,3443,48),18,18),((s*490,3335,139),18,18)],Z,rubber,6)
+    frame([(s*346,3456,56),(s*490,3310,139),(s*575,3212,189),(s*649,3111,232)],
+          (0,2750,-330),iron,blade=True)
     box((s*579,2890,-621),(182,316,87),orange,18)
-    for t in (-900,-15,882):
+    for t in doors:
         box((s*1217,t,-677),(34,653,48),green)
     for t in (-2180,1951):
         box((s*1166,t,-1418),(178,157,125),orange,14)
+    # A dark exhaust wraps inside the rolled lip of the fairing.
     turn((s*531,1122,954),-Y,[(0,169),(400,401),(2077,401),(2551,326),
-         (2740,286,steel),(3045,286),(3065,222,ink),(2779,222)],olive,16)
+         (2740,286,"555a54"),(2950,283,"484843"),(3044,278,"898981"),
+         (3060,269,"5e625f"),(3061,251,"272829"),(3017,239,ink),(2779,229)],olive,18)
     for i in range(7):
         box((s*924,334-i*112,1009),(16,52,177),ink)
     for t in (-1250,1445):
@@ -392,7 +499,7 @@ for s in sides:
     box((s*269,-4463,631),(97,436,273),chalk,9)
     box((s*217,-4935,675),(122,321,312),orange,6)
 oval((0,2408,-1052),(312,322,271),ink)
-prop("Kite",.54,700)
+kite = prop("Kite",.54,700)
 for s in sides:
     for u,v in ((X,Y),(Y,X)):
         rod((0,0,0),u*s*843,77,steel)
@@ -408,13 +515,16 @@ emit("Fan")
 
 
 def fabric(rows):
-    """Carry the shading across the folds of a single sheet."""
+    """Give both sides of a narrow fold equal weight in the surface normal."""
+    def tangent(a, b, c):
+        return (b-a).normalized() + (c-b).normalized()
+
     normals = []
     for j, row in enumerate(rows):
         line = []
-        for i in range(len(row)):
-            across = row[min(i+1,len(row)-1)][0] - row[max(i-1,0)][0]
-            up = rows[min(j+1,len(rows)-1)][i][0] - rows[max(j-1,0)][i][0]
+        for i, (p, _) in enumerate(row):
+            across = tangent(row[max(i-1,0)][0], p, row[min(i+1,len(row)-1)][0])
+            up = tangent(rows[max(j-1,0)][i][0], p, rows[min(j+1,len(rows)-1)][i][0])
             line.append(across.cross(up).normalized())
         normals.append(line)
     for j in range(1,len(rows)):
@@ -434,45 +544,121 @@ def curtains(side):
     for i in range(4):
         face([back[i-1],back[i],front[i],front[i-1]],green)
 
+    def point(x, depth, z, shade):
+        return V((-side*x,side*(1588+depth),z)), shade
+
     edges = (-2505,-1245,0,1245,2505)
     for bay,(left,right) in enumerate(zip(edges,edges[1:])):
         phase = 2.37*bay + side
+        lean, bend = .08*cos(phase), sin(phase)
+        # The end posts sit 65 mm in from the ends. Turn the hem at the steel.
+        lo = left + (131 if bay == 0 else 66) + 8
+        hi = right - (131 if bay == 3 else 66) - 8
         cloth = []
-        for z in (939,1190,1370,1730,2170,2610,2870,3040,3657):
-            v = max(0,min(1,(z-1190)/1850))
-            slack = min(1,4*v,4*(1-v))
-            row = []
-            for u in (0,.1,.3,.5,.71,.89,1):
-                sag = sin(tau*u/2)*slack
-                # Loose cloth hangs in broad folds. Narrow creases pull towards the corners.
-                fold = sin(9*u+4*v+phase+1.4*sin(3*v+phase)) + .55*cos(18*u-6*v-.7*phase)
-                pull = fold*min(1,2*sag)
-                x = left + (right-left)*u + 92*sag*sin(5*v+phase)
-                depth = 10*sag + 12*pull
-                shade = blend(green,"88866c" if pull>0 else "303b30",.52*abs(pull))
-                shade = blend(shade,"333a32",.4*(1-slack))
-                row.append((V((-side*x,side*(1588+depth),z-22*sag)),shade))
+        for z in (939,1236,1450,1890,2470,2920,3130,3657):
+            v = max(0,min(1,(z-1236)/1894))
+            slack = min(1,6*v,6*(1-v))
+            # Each pull starts at a corner, widens and loses height across the sheet.
+            t, pull = (v,slack) if bend > 0 else (1-v,-slack)
+            arc = sin(tau*t/2)
+            a = .075 + (.36+lean)*t + (.09+.056*bend)*arc
+            b = .925 - (.35-lean)*(1-t) - (.12-.068*bend)*arc
+            wa, wb = .026+.068*t, .026+.068*(1-t)
+            pa, pb = pull*(1.1-t)*(.83+.21*bend), pull*(.1+t)*(.8-.22*bend)
+
+            edge = blend(green,"333a32",.4-.35*slack)
+            hem = 5 if 1236 <= z <= 3130 else 0
+            row = [point(left,0,z,edge), point(lo,-hem,z,"394333"), point(lo+28,hem,z,edge)]
+            for u, ridge in ((a-wa,pa), (a+wa,-pa), (b-wb,pb), (b+wb,-pb)):
+                sag = 4*u*(1-u)*slack
+                depth = (14+6*bend)*sag + 20*ridge
+                shade = blend(edge,"949274" if ridge>0 else "303931",.42*abs(ridge))
+                row.append(point(lo+(hi-lo)*u,depth,z-(29+12*bend)*sag,shade))
+            row.extend((point(hi-28,hem,z,edge), point(hi,-hem,z,"394333"), point(right,0,z,edge)))
             cloth.append(row)
         fabric(cloth)
 
 
 def roll(x, side):
-    """The top edge rolls tightly at the posts. Slack cloth hangs lower in the middle."""
+    """The overlap casts a narrow shadow under the lip of the rolled canvas."""
     phase = x*.004+side
     rows = []
-    for z,depth,shade in ((-82,-6,"454936"),(-58,26,"5a5d46"),(-19,45,"77765b"),
-                          (39,32,"99926f"),(73,-6,"65674e")):
+    for z,depth,shade in ((-82,-6,"424632"),(-54,30,"65644b"),(-29,34,"434733"),
+                          (-17,48,"8b8767"),(33,38,"96916e"),(73,-6,"65674e")):
         row = []
-        for u in (0,.05,.19,.37,.56,.77,.95,1):
+        for u in (0,.065,.33,.67,.935,1):
             sag = sin(tau*u/2)
-            fold = sin(13*u+phase+.009*z)+.45*sin(22*u-phase)
-            drop = sag*(23+11*cos(phase)+10*fold)+9*(2*u-1)*sin(phase)
-            y = -6 if u in (0,1) or depth < 0 else depth+6*fold
-            h = 3260+z*(.77+.23*sag+.07*fold)-drop
+            fold = sin(7*u+phase+.006*z)
+            drop = sag*(36+17*cos(phase)+10*fold)+7*(2*u-1)*sin(phase)
+            y = -6 if u in (0,1) or depth < 0 else depth+5*fold
+            h = 3260+z*(.86+.22*sag+.075*fold)-drop
             p = V((x-side*994*(u-.5),side*(1588+y),h))
-            row.append((p,blend(shade,"454c38",.15*(1.45-fold))))
+            row.append((p,blend(shade,"454c38",.12*(1-fold))))
         rows.append(row)
     fabric(rows)
+
+
+def road_film(obj):
+    """A fan of road dirt fades above the sills. Keep the shadows in the wheel wells."""
+    paint = obj.data.color_attributes["Enamel"].data
+    for v in obj.data.vertices:
+        x,y,z = v.co
+        if z > 2.1:
+            continue
+        t = min(1,max(0,(2.01-z)/1.43))
+        grain = .62+.16*sin(x*17-y*28+z*3)+.15*sin(x*31+y*36)+.07*sin(x*71+z*18)
+        spray = max(0,1-min(abs(x-c+.38*z) for c in (-1.42,.041,4.375))/1.1)
+        dust = min(.54,t*grain*(.38+.7*spray))*min(1,z*4)
+        if z < 1.14 and 1.22 <= abs(y) < 1.75:
+            dust *= .28
+        pixel = paint[v.index]
+        rgb = pixel.color_srgb[:3]
+        light = min(1,6*max(rgb))
+        pixel.color_srgb = [a*(1-dust)+b*light*dust for a,b in zip(rgb,(.51,.45,.37))]+[1]
+
+
+# Keep the original hub centres. An odd number of facets puts a flat section on the road.
+axle = 554*cos(tau/38)
+tread = {}
+
+
+def wheel(x, side):
+    """Round the shoulder into a loaded sidewall and roll the rim back into the dish."""
+    first = len(kit.verts)
+    profile = [(0,435,"15191b"),(76,554,"202426"),(358,554,"2a2e2e"),
+               (414,528,"272c2e"),(447,467,"24282a"),(455,404,"1c2223"),
+               (438,350,"151a1d"),(452,335,"70766f"),(453,313,"4f5c50"),
+               (425,291,"3e4b3e"),(448,154)]
+    turn((x,side*1220,axle),side*Y,profile,"323d34",27)
+    for i in range(first,len(kit.verts)):
+        p = kit.verts[i]
+        radial = X*(1000*p.x-x)+Z*(1000*p.z-axle)
+        r = radial.length
+        width = 1000*side*p.y-1220
+        load = max(0,1-p.z/.22)
+        if r > 350:
+            # Keep a short, flat contact patch. The tread carries dust higher than the sidewall.
+            if p.z < .01:
+                p.x = x*.001+(.128 if radial.x > 0 else -.128)
+                p.z = 0
+            else:
+                p.z -= .018*load
+            if side*p.y > 1.57:
+                if r < 550:
+                    p.y += side*.023*load
+                a = min(1.31,.0068*(r-441)+.000031*max(0,r-441)**2-.17*load)
+                kit.normals[i] = Y*(side*cos(a))+radial.normalized()*sin(a)
+                base = blend("191e20","343739",max(0,1-abs(r-458)/95))
+                dust = max(0,(r-460)/100)*(.155+.056*sin(p.x*31+p.z*19))
+                shade = blend(base,"897762",dust)
+                kit.colors[i] = tuple(c/255 for c in bytes.fromhex(shade))+(1,)
+        if r > 338:
+            v = 10+min(width,358)*.15
+            if width > 358:
+                v += min(56,width-358)*.13 + (554-r)*.17
+            tread[tuple(p)] = (atan2(side*radial.x,radial.z)/tau, v)
+        light = min(1,.46+2.5*p.z)
+        kit.colors[i] = tuple(c*light for c in kit.colors[i][:3])+(1,)
 
 
 def headlamp(side):
@@ -492,11 +678,45 @@ def headlamp(side):
 
 
 def mudguard(x, side, half):
-    """The steel wing crowns above the tyres and turns down at both ends."""
-    a, b = half-38, half-174
-    profile = [(-half,1105),(-b,1128),(0,1136),(b,1128),(half,1105),
-               (half,1166),(a,1200),(b,1226),(0,1240),(-b,1226),(-a,1200),(-half,1166)]
-    kit.chamfer(profile,1427.5,1762.5,iron,15,(X,Z,side*Y),(x,0,0),worn(iron),soft=True)
+    """Press one rolled section around the tread. Bridge the tandem axles."""
+    step, crown = tau/32, 707
+    if half > crown:
+        span = half - crown*sin(4*step)
+        path = [(-span,i*step) for i in range(-4,1)] + [(0,0)] + [(span,i*step) for i in range(5)]
+    else:
+        path = [(0,i*step) for i in range(-7,8)]
+
+    # Distance from centre, radius from axle, normal angle and finish.
+    # The lower return catches dust. The inner side seats inside the body.
+    section = [(1720,631,-1.86,"333b3c"), (1741,614,-1.55,"444741"),
+               (1760,622,-.48,"646964"), (1762.5,674,.34,iron),
+               (1741,697,1.19,"626c68"), (1480,crown,tau/4,iron), (1480,631,-tau/4,"333b3c")]
+    angle = path[-1][1]-.28*step
+    path.insert(1,(path[0][0],-angle))
+    path.insert(-1,(path[-1][0],angle))
+    rows = []
+    out = Y*side
+    for end, (offset, angle) in enumerate(path):
+        radial = X*sin(angle) + Z*cos(angle)
+        centre = X*(x+offset) + Z*axle
+        row = []
+        for y, r, tilt, color in section[::side]:
+            # The rolled lip turns under at the two free ends.
+            if end == 0 or end == len(path)-1:
+                y -= max(0,y-1694)*.55
+                r = 650+.54*(r-650)
+            p = centre + out*y + radial*r
+            n = out*cos(tilt) + radial*sin(tilt)
+            dust = (.14+.14*abs(sin(angle))) if r < 628 else 0
+            row.append((p,n,blend(kit.scuff(p,color,.22),tan,dust)))
+        rows.append(row)
+
+    for a, b in zip(rows,rows[1:]):
+        for i in range(len(section)):
+            points, normals, shades = zip(a[i-1],a[i],b[i],b[i-1])
+            face(points,iron,normals,shades)
+    for rim in (rows[0][::-1],rows[-1]):
+        face([p for p,_,_ in rim],iron)
 
 
 def chassis():
@@ -509,29 +729,83 @@ def chassis():
         kit.colors[i] = tuple(c*light for c in kit.colors[i][:3])+(1,)
 
 
-def cab_panel(p, size, color, bevel, taper):
-    """The two skins taper away from their shared shoulder."""
+def cab_panel(x, half, depth, radius, color, profile):
+    """Rounded corners carry each fold of the steel around the cab."""
+    arc = ((1,0),(.7071,.7071),(0,1))
+    rows = []
+    for z,inset,tilt,light,*press in profile:
+        row = []
+        for a,b in ((1,1),(-1,1),(-1,-1),(1,-1)):
+            for u,v in arc if a == b else reversed(arc):
+                p = V((x+a*(half-radius+u*(radius-inset)), b*(depth-radius+v*(radius-inset)), z))
+                if press and u == 0:
+                    p.x -= a*press[0]
+                n = V((a*(u+.08*v), b*(v+.07*u), tilt)).normalized()
+                dust = max(0,1-z/1550)*(.57+.18*sin(p.x*.013+p.y*.017+z*.006))
+                shade = blend(color,"a4967f",dust)
+                if u and v:
+                    shade = kit.scuff(p,shade,.17)
+                row.append((p,n,blend("000000",shade,light)))
+        rows.append(row)
+    face([p for p,n,c in reversed(rows[0])],color)
+    face([p for p,n,c in rows[-1]],color)
+    for low,high in zip(rows,rows[1:]):
+        for i in range(len(low)):
+            points,normals,tints = zip(low[i-1],low[i],high[i],high[i-1])
+            # Sample the shade close to the handle, where it falls off quickly.
+            if abs(points[1].x-points[0].x)>2000 and 1940 < points[0].z < 2370:
+                def edge(row, t):
+                    (a,n,c),(b,m,d) = row[i-1],row[i]
+                    return a.lerp(b,t), n.lerp(m,t).normalized(), blend(c,d,t)
+
+                left = 0
+                for right in (.24,.34,.41,.5,.59,.66,.76,1):
+                    p,n,c = zip(edge(low,left), edge(low,right), edge(high,right), edge(high,left))
+                    face(p,color,n,c)
+                    left = right
+            else:
+                face(points,color,normals,tints)
+
+
+def cab_window(path, lo, hi, axes):
+    """A rubber lip turns back onto the glass at each horizontal edge."""
     first = len(kit.verts)
-    box(p,size,color,bevel)
-    for i, v in enumerate(kit.verts[first:],first):
-        n = kit.normals[i]
-        if abs(n.y) < .99:
-            continue
-        u = 2*(1000*v.x-p[0])/size[0]
-        h = 2*(1000*v.z-p[2])/size[2]
-        v.y -= n.y*max(0,taper*h)
-        kit.normals[i] = (n+X*(.12*u)+Z*(.22*h)).normalized()
-        kit.colors[i] = tuple(c*(1+.075*h) for c in kit.colors[i][:3])+(1,)
+    plate(path,lo,hi,glass,0,axes)
+    bottom,top = min(z for a,z in path),max(z for a,z in path)
+    for i,p in enumerate(kit.verts[first:],first):
+        if min(1000*p.z-bottom,top-1000*p.z) < 30:
+            color = blend(ink,"445055",.41+.37*kit.normals[i].z)
+            kit.colors[i] = tuple(c/255 for c in bytes.fromhex(color))+(1,)
+
+
+def door_edge(x, side):
+    """Narrow shadow between the folded edges, level with the window seal."""
+    first = len(kit.verts)
+    rim = [(-27,-45),(27,-45),(27,-4),(16,0),(8,-6),(-8,-6),(-16,0),(-27,-4)]
+    plate(rim,2038,3416,rubber,axes=(X,side*Y,Z),origin=(x,side*1540,0))
+    for i,p in enumerate(kit.verts[first:],first):
+        p.y -= side*.015*(3.416-p.z)
+        edge = abs(1000*p.x-x)
+        color = ink if edge < 9 else blend(olive,rubber,.55 if edge < 18 else .14)
+        kit.colors[i] = tuple(c/255 for c in bytes.fromhex(color))+(1,)
 
 
 # Truck bed faces west. Its origin is below the center of the cargo floor.
 chassis()
 box((0,0,3730),(5100,3240,163),olive,47)
-cab_panel((3941,0,1300),(2890,3016,1391),olive,65,-.010)
-cab_panel((3860,0,2290),(2585,3000,2309),green,45,.011)
+# Height, inset, tilt, tint and optional end of the pressing. The sill turns
+# inward at the bottom. The cowl rolls out below the windscreen.
+cab_panel(3941,1445,1508,112,olive,[
+    (605,65,-2,.69),(671,9,-.39,.86),(763,1,.22,1.09),(825,8,.12,.91,95),
+    (1158,9,-.03,.95,95),(1350,10,.03,.97,95),(1785,8,-.12,.97,95),(1871,-7,-.16,1.03),(1931,0,.32,1.1),(1995,65,2,.93)])
+# The upper skin starts inside the shoulder of the lower one.
+cab_panel(3860,1292.5,1500,96,green,[
+    (1945,18,-.28,.84),(2012,1,-.17,.94),(2109,-3,-.04,.98),(2252,-6,.04,1),(2375,-7,.08,1.04),
+    (2476,-4,.2,1.08),(3394,9,.06,.9),(3465,45,2,.8)])
 # A slight bow in the windows catches the sky above the belt line.
-pane = [(1494,2594),(1516,2617),(1523,2928),(1524,3000),(1523,3072),(1515,3427),(1494,3450)]
-glazing(plate,pane+[(-y,z) for y,z in reversed(pane)],2641,5079,glass)
+pane = [(1494,2594),(1526,2598),(1528,2617),(1516,2625),(1523,2928),(1524,3000),
+        (1523,3072),(1515,3420),(1527,3434),(1525,3447),(1494,3463)]
+cab_window(pane+[(-y,z) for y,z in reversed(pane)],2641,5079,(Y,Z,X))
 box((3820,0,3524),(2727,3165,129),iron,41)
 for t in range(17):
     box((-2350+t*293,0,974),(282,2962,46),steel if t%3 else iron)
@@ -571,56 +845,34 @@ for side in sides:
     for x in (-1850,-620,620,1850):
         pad((x,side*1596,1210),(990,111,44),olive,12,(-side*X,Z,side*Y))
         roll(x,side)
-    # An odd number of facets puts a flat section of tread on the road.
-    facets = 25
-    axle = 554*cos(tau/38)  # Keep the original hub centres.
     for x in (-1420,41,4375):
-        first = len(kit.verts)
-        turn((x,side*1220,axle),Y*side,[(0,436),(77,554,"171d20"),(376,554),(425,488),
-             (451,420,"272d30"),(447,354,steel),(466,333,"465544"),(451,154)],rubber,facets)
-        for i in range(first,len(kit.verts)):
-            p = kit.verts[i]
-            radial = X*(1000*p.x-x)+Z*(1000*p.z-axle)
-            r = radial.length
-            # The static tread spreads on the road. The lower sidewall bows out.
-            load = max(0,1-p.z/.22)
-            if r > 400:
-                if p.z < .01:
-                    p.x = x*.001+(.129 if radial.x > 0 else -.129)
-                    p.z = 0
-                else:
-                    p.z -= .014*load
-                if side*p.y > 1.59:
-                    if r < 550:
-                        p.y += side*.023*load
-                    a = .0075*(r-404)-.15*load
-                    kit.normals[i] = Y*(side*cos(a))+radial.normalized()*sin(a)
-                    shade = blend("1a2023","2b3133",max(0,1-abs(r-470)/90))
-                    kit.colors[i] = tuple(c/255 for c in bytes.fromhex(shade))+(1,)
-            light = min(1,.46+2.5*p.z)
-            kit.colors[i] = tuple(c*light for c in kit.colors[i][:3]) + (1,)
-        cylinder((x,side*1666,axle),side*Y,71,131,iron,12)
+        wheel(x,side)
+        turn((x,side*1666,axle),side*Y,[(0,131),(56,131,"59635f"),(69,113)],iron,16)
         for j in range(8):
             a=j*tau/8
-            cylinder((x+251*cos(a),side*1673,axle+251*sin(a)),Y*side,51,34,steel,6)
+            turn((x+251*cos(a),side*1646,axle+251*sin(a)),Y*side,
+                 [(0,34,"515955"),(45,34,"81867d"),(52,27)],steel,6,smooth=False)
     mudguard(-684,side,1352)
     mudguard(4375,side,685)
     # Mirror brackets, door seams and service panels.
     for x in (2711,5040):
-        box((x,side*1501,2728),(54,67,1327),rubber)
+        door_edge(x,side)
     box((3860,side*1513,2531),(2274,50,94),olive)
     for i in range(6):
         plate([(-24,-24),(24,-24),(24,-8),(-12,24)],-427,427,rubber,
-              axes=(side*Y,Z,X),origin=(4690,side*1512,1417+89*i))
+              axes=(side*Y,Z,X),origin=(4690,side*1524,1417+89*i))
     for z in (2574,3203):
         rod((4970,side*1480,z),(4880,side*1840,z),30,iron)
     box((4880,side*1840,2880),(163,282,735),iron,45)
-    glazing(box,(4792,side*1840,2880),(31,212,625),steel,14)
+    box((4792,side*1840,2880),(31,212,625),glass,14)
     for t in (-1035,1057):
         box((t,y*.735,1034),(142,222,40),iron,8)
     box((4185,y,3032),(102,99,896),iron)
-    pad((3950,side*1511,2105),(968,243,48),rubber,7,(-side*X,Z,side*Y))
-    box((3900,y*1.012,2134),(408,47,58),steel,8)
+    # The ends of the handle turn into the rubber surround.
+    kit.chamfer([(-311,-45),(-274,-89),(188,-89),(250,-55),(262,41),(215,91),(-264,91),(-311,56)],
+                1496,1525,rubber,10,(X,Z,side*Y),(3950,0,2115),.2)
+    kit.chamfer([(-164,0),(-123,0),(-101,26),(99,26),(124,0),(165,0),(155,44),
+                 (118,59),(-128,59),(-159,44)],2113,2154,"808781",6,(X,side*Y,Z),(3900,side*1518,0))
     for x in (-2401,2401):
         for z in (1778,1918,2058,2198):
             box((x,y*.856,z),(103,36,55),amber)
@@ -635,8 +887,9 @@ box((5390,0,1431),(97,1894,993),ink,35)
 for i in range(8):
     plate([(-26,-21),(14,-21),(26,-11),(26,8),(11,21),(-26,21)],-913,913,steel,
           axes=(X,Z,Y),origin=(5443,0,1048+i*107))
-glazing(plate,[(5128,2570),(5178,2570),(5195,2587),(5197,2888),(5196,2960),
-               (5192,3032),(5180,3378),(5160,3399),(5128,3399)],-1440,1440,glass,0,(X,Z,Y))
+cab_window([(5128,2570),(5190,2570),(5203,2583),(5202,2598),(5195,2606),(5197,2888),
+            (5196,2960),(5192,3032),(5180,3364),(5189,3373),(5187,3388),(5160,3399),(5128,3399)],
+           -1440,1440,(X,Z,Y))
 box((5202,0,2983),(49,108,850),iron)
 # Pressed channel in the face of the bumper.
 plate([(5297,586),(5521,586),(5541,606),(5541,638),(5525,654),(5525,771),
@@ -649,5 +902,7 @@ for side in sides:
     box((-2522,side*1510,1414),(87,174,442),rubber,18)
     for z,colour in ((1314,red),(1514,amber)):
         box((-2576,side*1510,z),(46,137,159),colour,12)
-prop("Hauler",.6,700)
+truck = prop("Hauler",.6,700)
+road_film(truck)
+coachwork.finish(truck,tread,kite,doors)
 export("field")

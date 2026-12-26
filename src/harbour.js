@@ -170,7 +170,7 @@ export const harbour={
     c.fillRect(28,39.3,16,11.4)
     c.fillRect(-45,57,110,8)
   },
-  build({scene,T,shaft,surface,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,lights}) {
+  build({scene,T,shaft,surface,b,metal,glass,cement,glow,group,mesh,sign,batch,texture,lights,omitFaces}) {
     let seed=7331
     const rng=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
     const tile=(size,draw)=>{
@@ -186,7 +186,7 @@ export const harbour={
       return g
     }
     const gable=flat(new T.CylinderGeometry(1,1,1,3).rotateZ(Math.PI/2).rotateX(-Math.PI/2).translate(0,.5,0).scale(1,1/1.5,1/1.732))
-    const drum=new T.CylinderGeometry(.5,.5,1,14), ball=new T.SphereGeometry(.5,8,6)
+    const drum=new T.CylinderGeometry(.5,.5,1,14)
     const bow=flat(new T.CylinderGeometry(1,1,1,3))
     const spire=flat(new T.ConeGeometry(Math.SQRT1_2,1,4).rotateY(Math.PI/4).translate(0,.5,0))
 
@@ -206,7 +206,7 @@ export const harbour={
       ['tower',128,256,paint.door({base:[58,84,88],brass:[160,160,150]})],
       ['door',128,256,paint.door({base:[96,66,46],glass:true})],
       ['fuses',192,256,paint.fuses({label:'CCTV  FEED'})],
-      ['net',256,256,paint.net()],
+      ['net',320,448,paint.net({mesh:17})],
       ['locker',128,224,paint.locker({base:[112,126,122]})],
       ['window',128,192,paint.window({frame:[199,183,156]})],
       ['lit',128,192,paint.window({frame:[199,183,156],lit:true})],
@@ -217,27 +217,34 @@ export const harbour={
       ['manifest',96,128,paint.sheet({head:'MANIFEST',stamp:'CLEARED'})],
       ['log',96,128,paint.sheet({ruled:true,rows:14})],
       ['port',128,96,paint.window({frame:[190,196,194],cols:1,rows:1,sky:['#0c1418','#2b3d47','#16242b','#070b0e']})],
-      ['crate',128,96,paint.stencil({base:[46,104,146],lines:['ANSEL','FISH'],boards:4})],
+      ['crate',256,160,paint.stencil({base:[46,104,146],lines:['ANSEL','FISH'],boards:4})],
       ['grille',128,96,paint.grille()],
       ['pool',128,128,paint.soft({colour:[255,186,112],alpha:.55})],
       ['shadow',64,64,paint.soft({alpha:.62})],
       ['fascia',256,96,paint.panel({dials:5,face:[57,66,74]})],
       ['books',256,64,paint.spines()],
-      ['tiles',256,128,(ctx,w,h)=>{
+      ['tiles',320,192,(ctx,w,h)=>{
         ctx.fillStyle='#3a2824'
         ctx.fillRect(0,0,w,h)
-        for(let row=0;row<11;row++) for(let i=0;i<22;i++) {
-          const v=88+(i*37+row*61)%46
-          ctx.fillStyle='rgb('+v+','+(v*.68|0)+','+(v*.58|0)+')'
+        const pitch=w/23,step=h/13
+        for(let row=12;row>=0;row--) for(let i=-1;i<24;i++) {
+          const x=(i+(row%2)*.5)*pitch,y=row*step
+          const v=117+14*Math.sin(i*7.1+row*5.3)+8*Math.cos(i*2.7+row*8.3)
+          ctx.fillStyle='rgb('+v+','+(v*.65|0)+','+(v*.51|0)+')'
           ctx.beginPath()
-          ctx.ellipse(i*12+(row%2)*6,row*12+4,5.6,7.4,0,0,Math.PI*2)
+          ctx.moveTo(x,y)
+          ctx.lineTo(x+pitch-1,y)
+          ctx.lineTo(x+pitch-1,y+step)
+          ctx.quadraticCurveTo(x+pitch/2,y+step+6,x,y+step)
           ctx.fill()
+          ctx.fillStyle='#251d1659'
+          ctx.fillRect(x,y,pitch-1,5)
         }
       }],
       ['vignette',128,128,paint.soft({shape:'frame',alpha:.42})]
     ]))
     const brick=batch(scene), wood=batch(scene), plate=batch(scene), wet=batch(scene), lime=batch(scene)
-    const cone=new T.ConeGeometry(.5,1,10,1,true), hoop=new T.TorusGeometry(1,.2,6,16)
+    const cone=new T.ConeGeometry(.5,1,10,1,true)
     const {box,beam}=b
     // Hanging lamp below a beam at height y.
     function pendant(x,y,z,drop) {
@@ -271,7 +278,16 @@ export const harbour={
     wet.box(quay,-36,-.15,56.5,128,.3,167)
     wet.box(quay,-26,-.15,-33.5,28,.3,13)
     wet.box(quay,36,-.15,6.15,16,.3,66.3)
-    wet.box(quay,36,-.15,95.35,16,.3,89.3)
+    // The quay turns out under the end of the road and the two eastern houses.
+    const coast=[[50.7,44],[56.6,44],[56.75,47.25],[65.25,47.25],[67.8,53],[140,53]]
+    const shore=new T.BoxGeometry(1,1,1,1,1,coast.length-1)
+    tint(shore,quay,(u,v,w,i)=>{
+      const [z,right]=coast[Math.round((w+.5)*(coast.length-1))]
+      shore.attributes.position.setXYZ(i,u<0?28:right,v<0?SEA-.4:0,z)
+      return v<0?.26:1
+    })
+    shore.computeVertexNormals()
+    wet.shape(shore,null,0,0,0,1,1,1)
     // Use the same wet aggregate under the paint, with the gain for a pale surface.
     const edge=new T.Color(0xb7a23a).multiplyScalar(10)
     for(const [x,z,w,d] of [[44.2,6.15,.4,66.3],[44.2,95.35,.4,89.3],[-26,-40.2,28,.4],[-40.2,-33.5,.4,13]]) {
@@ -464,32 +480,81 @@ export const harbour={
     }
 
     // Net shed with Mara's radio.
-    for(const [x,z,w,d] of [[22,43.9,8,.3],[22,48.1,8,.3],[18.15,46,.3,4.5]]) wood.box(0x8a7a62,x,1.5,z,w,3,d)
+    // Each frame meets the underside of the sloping roof.
+    function framing(color,x,z,w,d,base) {
+      const frame=new T.BoxGeometry(w,1,d,1,2,1),p=frame.attributes.position
+      for(let i=0;i<p.count;i++) {
+        const top=3.064+(z+p.getZ(i)-46)*.06
+        p.setY(i,base+(p.getY(i)+.5)*(top-base))
+      }
+      frame.computeVertexNormals()
+      tint(frame,color,(u,y)=>y<.1?.48:y>2.9?.65:1.25)
+      wood.shape(frame,null,x,0,z,1,1,1)
+    }
+    for(const [x,z,w,d] of [[22,43.9,8,.3],[22,48.1,8,.3],[18.15,46,.3,4.5]]) framing(0x8a7a62,x,z,w,d,0)
     wood.box(0x5a4b3b,22,3.15,46,8.8,.18,5.4,turn(1,0,0,-.06))
-    for(const z of [44.1,47.9]) wood.box(0x4a3d30,25.85,1.5,z,.18,3,.18)
-    for(let i=0;i<5;i++) art.quad('net',19+i*1.5,1.6,44.075,1.48,2.3)
+    for(const z of [44.1,47.9]) framing(0x4a3d30,25.85,z,.18,.18,0)
+    for(let i=0;i<5;i++) art.quad('net',19+i*1.5,1.6,44.075,Math.hypot(1.5,.03),2.35,(i%2?1:-1)*Math.atan(.02))
     wood.box(0x8f7a60,22.1,.015,46,7.6,.03,3.9)
-    for(const x of [19,20.75,22.5,24.25,25.9]) wood.box(0x4a3d30,x,2.84,46,.1,.14,4.2)
-    // Oars, an oilskin and coiled line along the walls.
+    for(const x of [19,20.75,22.5,24.25,25.9]) framing(0x574632,x,46,.1,4.2,2.77)
+
+    // Draw the oilskin in at the neck. The outer folds hang short of the hem.
+    function oilskin(x,y,z,width,color,side) {
+      const coat=new T.PlaneGeometry(1,1,10,5),p=coat.attributes.position
+      const rows=[[.527,.33],[.435,.89],[.294,1],[.04,.97],[-.205,.95],[-.46,.99]]
+      const depth=[0,.088,.012,.095,.072,.047,.086,.098,.018,.082,0]
+      tint(coat,color,(u,v,d,i)=>{
+        const col=i%11,row=Math.floor(i/11),[h,w]=rows[row],edge=Math.abs(u)
+        const wave=Math.sin(z*3+row*1.8+col*2.5)
+        const hem=row===5&&edge>=.3?.148+wave*.027:0
+        const drop=row===1?edge*.16:0
+        const fold=row?depth[col]*(.84+.23*Math.sin(z*5+col))+.015*wave:.021
+        p.setXYZ(i,side*(fold-.04),h+hem-drop+.02*wave,-side*u*width*w*(1+.06*wave))
+        return (row?.48+6*fold:.66)+.06*wave
+      })
+      coat.computeVertexNormals()
+      b.shape(coat,null,x,y,z,1,1,1)
+    }
+    const blade=casing(0xb79a6d,[[-.30,.04,.046,.64],[-.11,.032,.15,1.12],[.255,.028,.16,1],[.30,.024,.123,.71]])
+    const paddle=blade.attributes.position
+    for(let i=0;i<paddle.count;i++) paddle.setX(i,paddle.getX(i)-.21*Math.max(0,paddle.getY(i)))
+    blade.computeVertexNormals()
     for(const z of [44.5,44.75]) {
-      beam(0x9a7f55,18.42,.02,z+.5,18.36,2.6,z,.03)
-      box(0x9a7f55,18.37,2.3,z+.06,.03,.6,.16)
+      beam(0x9a7f55,18.42,.02,z+.5,18.37,2.03,z+.11,.03)
+      b.shape(blade,null,18.37,2.3,z+.06,1,1,1,turn(1,0,0,-.19))
     }
     box(0x3a2e24,18.33,2.05,46.6,.06,.06,.9)
-    box(0xc9a02a,18.36,1.5,46.6,.07,.95,.5)
+    oilskin(18.36,1.5,46.6,.5,0xc9a02a,1)
+    const coil=new T.TorusGeometry(1,.2,6,16)
+    tint(coil,0xb39a66,(x,y,z,i)=>{
+      const angle=Math.atan2(y,x),twist=Math.cos(5*angle+3*Math.atan2(z,Math.hypot(x,y)-1))
+      coil.attributes.position.setXYZ(i,x*(.76-.17*y),y*(1.04+.02*twist),z*(1+.1*twist))
+      return .82+twist*.26-z*.9+y*.09
+    })
+    coil.computeVertexNormals()
     for(const x of [24.5,25.25]) {
-      b.shape(hoop,0xb39a66,x,1.7,47.9,.22,.22,.24)
+      b.shape(coil,null,x,1.7,47.9,.22,.22,.24)
       box(0x3a2e24,x,1.94,47.9,.05,.05,.12)
     }
-    for(const [i,x] of [18.8,19.5,20.2,20.9,23.3,24,24.7,25.4].entries()) b.shape(ball,[0xe5622b,0xf2c64a,0xe5622b][i%3],x,2.45-(i%2)*.4,44.35,.35,.35,.35)
+    // The back of each float seats in the net.
+    const floats=[0xe5622b,0xf2c64a].map(color=>{
+      const buoy=new T.SphereGeometry(.5,10,5,Math.PI/10)
+      tint(buoy,color,(x,y,z,i)=>{
+        buoy.attributes.position.setZ(i,z-.405*Math.max(0,-2*z)**3)
+        return .79+.78*y+.41*z
+      })
+      buoy.computeVertexNormals()
+      return buoy
+    })
+    for(const [i,x] of [18.8,19.5,20.2,20.9,23.3,24,24.7,25.4].entries()) b.shape(floats[i%3===1?1:0],null,x,2.45-(i%2)*.4,44.35,.35,.35,.35)
     for(let i=0;i<4;i++) {
-      // Two stacks of two crates.
-      const x=19+(i>>1)*1.3+(i%2)*.08, z=47.2
-      wood.box(0x6a5a46,x,.3+(i%2)*.6,z,1,.6,.8)
-      for(const s of [-.3,0,.3]) beam(0x2d2a24,x+s,.6+(i%2)*.6,z-.4,x+s,.6+(i%2)*.6,z+.4,.02)
-      art.quad('crate',x,.3+(i%2)*.6,z-.405,.94,.56,Math.PI)
+      const x=19+(i>>1)*1.3+(i%2)*.08,z=47.2,y=(i%2)*.6
+      const crate=casing(0x816c55,[[i%2?0:.03,.98,.79,.54],[.56,1,.8,1.15],[.6,.98,.79,.79]])
+      wood.shape(crate,null,x,y,z,1,1,1)
+      for(const s of [-.3,0,.3]) box(0x2d2a24,x+s,.6+y,z,.039,.012,.8)
+      art.quad('crate',x,.3+y,z-.405,.94,.56,Math.PI)
     }
-    box(0x2b3238,25.6,2.62,46,.06,.44,.06)
+    b.shape(new T.CylinderGeometry(.023,.035,.67,8),0x2b3238,25.6,2.73,46,1,1,1)
     glow(scene,25.6,2.35,46,0xffb05a,2.6)
     sign(scene,'NETS  /  KEEP OUT',22,2.6,48.26,2.4,.45,'#3a2e24','#efe4c8')
 
@@ -624,11 +689,22 @@ export const harbour={
     // Lockers, the watch board, oilskins and a life ring line the other bulkheads.
     art.slab(b,0x8d9a96,'locker',-9.6,D+.98,-29.62,.9,1.9,Math.PI,.14)
     art.slab(b,0x5a422e,'board',-4.6,D+1.75,-29.58,1.5,.94,Math.PI)
-    b.shape(drum,0xb5321c,-3.6,D+.75,-29.66,.16,.5,.16)
-    b.shape(drum,0x2a2f33,-3.6,D+1.04,-29.66,.06,.1,.06)
+    // The bottle narrows to the valve and rests against the bulkhead.
+    const bottle=new T.CylinderGeometry(1,1,1,10,4)
+    const shoulders=[[.067,-.25],[.08,-.234],[.08,.17],[.067,.214],[.03,.25]]
+    tint(bottle,0xc0321e,(u,v,w,i)=>{
+      const [r,y]=shoulders[Math.round((v+.5)*4)]
+      bottle.attributes.position.setXYZ(i,u*r,y,w*r*(w>0?1.4:1))
+      return y<-.24?.53:y>.2?1.19:.89-.22*u
+    })
+    bottle.computeVertexNormals()
+    b.shape(bottle,null,-3.6,D+.75,-29.66,1,1,1)
+    const valve=casing(0x343d44,[[-.05,.056,.062,.5],[.019,.043,.05,.92],[.045,.105,.045,1.34]])
+    b.shape(valve,null,-3.6,D+1.04,-29.66,1,1,1)
     box(0x5a422e,-3.33,D+1.75,-35.1,.04,.08,1.3)
-    for(const [z,c] of [[-35.5,0xc9a02a],[-35,0xd9b23a]]) box(c,-3.37,D+1.25,z,.08,.95,.44)
-    b.shape(hoop,0xe56a2a,-3.36,D+1.45,-34.35,.26,.26,.26,turn(0,1,0,Math.PI/2))
+    for(const [z,c] of [[-35.5,0xc9a02a],[-35,0xd9b23a]]) oilskin(-3.37,D+1.25,z,.44,c,-1)
+    const ring=tint(new T.TorusGeometry(.25,.062,6,22),0xe56a2a,(x,y,z)=>.89+.43*y+1.9*z)
+    b.shape(ring,null,-3.36,D+1.45,-34.35,1,1,1,turn(0,1,0,-Math.PI/2))
     // Weather doors hooked back against the house, with coamings round both openings.
     art.slab(b,0xb9c0c2,'hatch',-2.97,D+1.2,-34.55,1,2.3,Math.PI/2,.06)
     art.slab(b,0xb9c0c2,'hatch',-8.55,D+1.2,-29.22,1,2.3,0,.06)
@@ -675,24 +751,40 @@ export const harbour={
     }
 
     // Ship-to-shore crane. The trolley animates; the frame bakes.
-    const yellow=0xd99a2a
-    for(const x of [17.5,22.5]) {
-      for(const z of [-24,-14.5]) plate.box(yellow,x,7,z,.9,14,.9)
-      plate.box(yellow,x,14.5,-19.25,.9,1,10.5)
-      for(const z of [-24,-14.5]) beam(yellow,x,1.5,z,x,12,z===-24?-14.5:-24,.13)
+    const yellow=0xe1a63b
+    // The feet and the two cross braces are square steel sections.
+    const foot=casing(yellow,[
+      [-7,1,1,.24],[-6.82,1,1,.56],[-6.76,.9,.9,1.18],[-6.47,.88,.88,.63],[-6.38,.95,.95,.94],[7,.95,.95,1.13]
+    ])
+    const brace=new T.BoxGeometry(1,1,1)
+    brace.setIndex(Array.from(brace.index.array.subarray(0,12)).concat(Array.from(brace.index.array.subarray(24))))
+    function strut(x,y,z,top,end,girth) {
+      const length=Math.hypot(top-y,end-z)
+      plate.shape(brace,yellow,x,(y+top)/2,(z+end)/2,girth,length,girth,turn(1,0,0,Math.atan2(end-z,top-y)))
     }
+    for(const x of [17.5,22.5]) {
+      for(const z of [-24,-14.5]) plate.shape(foot,null,x,7,z,1,1,1)
+      plate.box(yellow,x,14.5,-19.25,.95,1,10.5)
+      for(const z of [-24,-14.5]) strut(x,1.5,z,12,z===-24?-14.5:-24,.25)
+    }
+    // A broad flange bears on the pavement and a narrower head catches the wet highlight.
+    const railSection=new T.Shape([[-.15,0],[.15,0],[.14,.023],[.04,.032],[.06,.057],[.06,.066],[-.06,.066],[-.06,.057],[-.04,.032],[-.14,.023]].map(([x,y])=>new T.Vector2(x,y)))
+    const track=new T.ExtrudeGeometry(railSection,{depth:58,bevelEnabled:false}).rotateY(Math.PI/2)
     for(const z of [-24,-14.5]) {
       plate.box(yellow,20,14.5,z,5.9,1,.9)
-      box(0x2a3136,15,.03,z,58,.06,.3)
+      plate.shape(track,0x68727c,-14,0,z,1,1,1)
     }
+    // Open the outside of the channel so the existing diagonal members sit between the flanges.
+    const section=new T.Shape([[-.3,-.6],[.3,-.6],[.3,-.42],[-.16,-.42],[-.16,.42],[.3,.42],[.3,.6],[-.3,.6]].map(([x,y])=>new T.Vector2(x,y)))
+    const girder=new T.ExtrudeGeometry(section,{depth:44,bevelEnabled:false}).translate(0,0,-22)
     for(const x of [18.6,21.4]) {
-      plate.box(yellow,x,17.5,-28,.6,1.2,44)
-      for(let z=-49;z<-7;z+=3) beam(yellow,x,16.9,z,x,18.1,z+3,.07)
+      plate.shape(girder,yellow,x,17.5,-28,1,1,1,turn(0,1,0,x<20?Math.PI:0))
+      for(let z=-49;z<-7;z+=3) strut(x,17,z,18,z+3,.13)
     }
     for(let z=-49;z<-7;z+=6) box(yellow,20,16.95,z,3.4,.2,.25)
     for(const x of [18.6,21.4]) {
-      beam(yellow,x,15,-14.5,x,26,-19,.22)
-      beam(yellow,x,15,-24,x,26,-19,.22)
+      strut(x,14.9,-14.5,26,-19,.42)
+      strut(x,14.9,-24,26,-19,.42)
       beam(0x2a2f33,x,26,-19,x,18,-48,.05)
       beam(0x2a2f33,x,26,-19,x,18,-8,.05)
     }
@@ -705,16 +797,47 @@ export const harbour={
     const trolley=group(scene,20,16.6,-32)
     const carriage=batch(trolley)
     carriage.box(0x9aa2a8,0,0,0,3.2,.7,2.2)
-    carriage.box(0x2b3238,0,-1.2,-.6,1.6,1.4,1.6)
+    carriage.shape(casing(0x455560,[[-1.9,1.19,1.33,.39],[-1.7,1.414,1.59,.84],[-.32,1.414,1.59,1]]),null,0,0,-.6,1,1,1)
     carriage.finish()
     const cab=batch(trolley)
-    cab.box(0xffd59a,0,-1.2,-.6,1.64,.5,1.64)
+    // The corners of the glazed band return into the solid cab.
+    const cabRim=[[.5,.41],[.5,.46],[.46,.5],[.41,.5],[-.41,.5],[-.46,.5],[-.5,.46],[-.5,.41]]
+    const windscreen=plating(cabRim,[[-.29,1.43,1.61,0xffd59a,.22],[-.21,1.47,1.63,0xffd59a,.85],
+      [.09,1.46,1.62,0xffd59a,1.06],[.27,1.436,1.6,0xffd59a,.33]])
+    const corners=windscreen.attributes.position
+    for(let i=0;i<corners.count;i++) {
+      const x=Math.abs(corners.getX(i)),z=Math.abs(corners.getZ(i))
+      if(x>.633 && z>.7) windscreen.attributes.color.setXYZ(i,.065,.09,.106)
+    }
+    cab.shape(windscreen,null,0,-1.2,-.6,1,1,1)
     cab.finish().material=new T.MeshBasicMaterial({vertexColors:true})
     const hoist=group(trolley,0,-1,0)
     const load=batch(hoist)
-    for(const s of [-1,1]) for(const t of [-1,1]) load.beam(0x1c2226,s*.8,0,t*.6,s*2.6,-1,t*.9,.03)
+    for(const s of [-1,1]) for(const t of [-1,1]) load.beam(0x697375,s*.8,0,0,s*2.87,-1.03,t*1.08,.044)
     load.box(0xe2b43a,0,-1.1,0,6,.3,2.4)
-    load.box(0x3f7c5a,0,-2.55,0,6.06,2.58,2.44)
+    // At the lowest point of the lift the bottom meets the ribs on the hatch.
+    const liftHeight=2.54,centre=-1.25-liftHeight/2
+    function freightPanel(w,h,n,under=false) {
+      const sheet=new T.PlaneGeometry(w,h,n,3)
+      tint(sheet,under?0x37534d:0x468c72,(x,y,z,i)=>{
+        const rim=Math.abs(y)>h/3,end=Math.abs(x)>w/2-.01
+        const column=i%(n+1),fold=!rim && !end && (under?column%2===1:column%4<2)
+        const offset=end || under?0:column%2?.04:-.04
+        sheet.attributes.position.setXYZ(i,x+offset,rim?y:Math.sign(y)*(h/2-.124),fold?-.05:0)
+        return (fold?.65:rim?1.38:1.1)*(y<0 && !under?.73:1.09)
+      })
+      // Flat faces keep the short, angled sides of the pressings sharp.
+      const folded=sheet.toNonIndexed()
+      folded.computeVertexNormals()
+      return folded
+    }
+    const sidewall=freightPanel(6.06,liftHeight,42),endwall=freightPanel(2.44,liftHeight,18)
+    for(const s of [-1,1]) {
+      load.shape(sidewall,null,0,centre,s*1.22,1,1,1,turn(0,1,0,s<0?Math.PI:0))
+      load.shape(endwall,null,s*3.03,centre,0,1,1,1,turn(0,1,0,s*Math.PI/2))
+    }
+    load.shape(freightPanel(6.06,2.44,24,true),null,0,-1.25-liftHeight,0,1,1,1,turn(1,0,0,Math.PI/2))
+    load.shape(new T.PlaneGeometry(6.06,2.44),0x2f604f,0,-1.25,0,1,1,1,turn(1,0,0,-Math.PI/2))
     load.finish()
     const cable=batch(trolley)
     for(const s of [-1,1]) cable.box(0x1c2226,s*.8,-.5,0,.04,1,.04)
@@ -886,46 +1009,93 @@ export const harbour={
     sign(scene,'CCTV  /  FUSES',-21.02,2.45,-3.5,1.4,.34,'#16424b','#70ffdd').rotation.y=Math.PI/2
     pendant(-13.05,3.72,0,.75)
 
-    // Fish hall: steel frame, raised roof light and swinging lamps.
-    for(const [x,z] of extra.filter(e=>e[0]==='column').map(e=>e.slice(1,3))) box(0x50626e,x,2.15,z,.45,4.3,.45)
+    // Fish hall: the columns and glazing meet the roof sheets.
+    const column=tint(new T.BoxGeometry(.45,4.35,.45,1,2,1),0x50626e,(x,y)=>y>2?.57:y<-2?.45:1.15)
+    for(const [kind,x,z] of extra) if(kind==='column') b.shape(column,null,x,2.175,z,1,1,1)
     metal.box(0x7a8a92,13,4.45,10,21,.2,15)
     metal.box(0x8a989e,13,5.65,10,21,.2,5)
-    glass.box(0xffe2a8,13,5.05,7.48,20.6,.9,.05)
-    glass.box(0xffe2a8,13,5.05,12.52,20.6,.9,.05)
+    for(const z of [7.48,12.52]) glass.shape(panes(0xffe2a8),null,13,5.05,z,20.6,1,.05)
     for(const x of [3,23]) box(0x50626e,x,5,10,.2,1.2,5)
     sign(scene,'FISH HALL  02',13,3.7,17.25,4.2,.7,'#18323f','#f0e6c8')
-    for(const [x,z] of extra.filter(e=>e[0]==='stall').map(e=>e.slice(1,3))) {
-      wood.box(0xb4c0c6,x,.45,z,4,.9,1.4)
+    // The ice hides the undersides. Skip the bins enclosed by the solid counters.
+    const fish=new T.PlaneGeometry(1,1,6,2)
+    const fishProfile=[[-.21,.012,.002],[-.159,.05,.022],[-.082,.065,.034],[.021,.057,.025],[.095,.033,.006],[.14,.014,-.014],[.21,.048,-.01]]
+    tint(fish,0x98b6bd,(u,v,w,i)=>{
+      const [x,span,y]=fishProfile[i%7]
+      fish.attributes.position.setXYZ(i,x-(i%7===6&&!v?.028:0),v?-.049:y+(x>.1?.012:0),-2*v*span)
+      return x>.12?.18:v>0?.095:v<0?1.13:x<-.15?.35:.84
+    })
+    fish.computeVertexNormals()
+    // Fold the upper edge of the counter in over the ice.
+    const counter=new T.BoxGeometry(4,.9,1.4,1,2,1)
+    tint(counter,0xb4c0c6,(u,v,w,i)=>{
+      const inset=v>0?.115:0
+      counter.attributes.position.setXYZ(i,u-Math.sign(u)*inset,v<0?v:v>0?.474:.529,w-Math.sign(w)*inset)
+      return v<0?.42:v>0?.52:1.26
+    })
+    counter.computeVertexNormals()
+    for(const [kind,x,z] of extra) if(kind==='stall') {
+      wood.shape(counter,null,x,.45,z,1,1,1)
       for(const s of [-1,1]) for(const t of [-1,1]) art.quad('crate',x+s*1.1,.42,z+t*.704,1,.6,t>0?0:Math.PI)
-      box(0xe8eef0,x,.93,z,3.8,.08,1.2)
-      for(let i=0;i<7;i++) box(0xa9b6bb,x-1.5+i*.5,1.0,z-.3+(i%2)*.5,.42,.07,.13)
-      for(const s of [-1,1]) b.box(0x2e6e9a,x+s*1.2,.3,z,.9,.6,.6)
+      const ice=new T.PlaneGeometry(3.8,1.2,5,4).rotateX(-Math.PI/2)
+      tint(ice,0xe8eef0,(u,v,w,i)=>{
+        const edge=Math.abs(u)>1.85||Math.abs(w)>.59,grain=Math.sin(i*41+x*7+z)
+        const a=Math.abs(u)>1&&Math.abs(u)<1.85?Math.sign(u)*1.84:u
+        ice.attributes.position.setXYZ(i,a,edge?-.003:.029+.006*grain,Math.abs(w)<.5?w*1.8:w)
+        return (edge?.47:1.05)+grain*.29
+      })
+      ice.computeVertexNormals()
+      b.shape(ice,null,x,.93,z,1,1,1)
+      for(let i=0;i<7;i++) {
+        const angle=.37*Math.sin(i*4.2+x+z),length=.97+.08*Math.cos(i*1.73-z)
+        b.shape(fish,null,x-1.5+i*.5,1,z-.3+(i%2)*.5,length,1,1,turn(0,1,0,angle))
+      }
     }
     const lamps=[]
+    const hood=new T.LatheGeometry([[.45,-.175],[.446,-.154],[.153,.126],[.019,.17]].map(([r,y])=>new T.Vector2(r,y)),12)
+    tint(hood,0x395862,(x,y)=>y<-.16?.43:y>.14?.59:1.28)
+    const wire=new T.CylinderGeometry(.02,.02,1.45,6,1,true)
     for(const x of [7,13,19]) {
       const pivot=group(scene,x,4.3,10.25)
       const shade=batch(pivot)
-      shade.beam(0x1c2226,0,0,0,0,-1.4,0,.02)
-      shade.shape(new T.ConeGeometry(.45,.35,12,1,true),0x2f4a55,0,-1.55,0,1,1,1)
+      shade.shape(wire,0x1c2226,0,-.675,0,1,1,1)
+      shade.shape(hood,null,0,-1.55,0,1,1,1)
       shade.finish()
       glow(pivot,0,-1.75,0,0xffd9a0,2.4)
       lamps.push(pivot)
     }
 
     // Cold store, reefers and the container yard.
-    metal.box(0xd8dde0,35,3.75,0,14,7.5,12)
+    const store=tint(new T.BoxGeometry(14,7.5,12,1,2,1),0xd8dde0,(x,y)=>y<0?.5:y>0?.78:1.15)
+    metal.shape(store,null,35,3.75,0,1,1,1)
     box(0xb8352a,35,6.8,6.02,14,.4,.04)
+    // The interlocking lip of each slat catches a narrow highlight over a dark joint.
+    const slats=[[3.2,0,.58]]
+    for(let k=9;k>=0;k--) {
+      const y=.34+k*.3
+      slats.push([y+.057,.008,1.15],[y+.006,-.009,.34],[y-.022,.018,1.74])
+    }
+    slats.push([.17,.002,.48])
+    const door=new T.PlaneGeometry(3,1,2,slats.length-1)
+    tint(door,0x34404a,(u,v,w,i)=>{
+      const [y,z,light]=slats[Math.floor(i/3)]
+      door.attributes.position.setXYZ(i,u,y,z)
+      return light*(u?.57:1)
+    })
+    door.computeVertexNormals()
+    const guide=tint(new T.BoxGeometry(.25,3.4,.2),0x46515c,(u,v,w)=>w>0?1:.32)
+    const lock=casing(0xc9a43a,[[-.10,.115,.04,.52],[.10,.12,.04,1.26]])
+    const lens=panes(0xffc46a).scale(1,1,2.5).translate(0,0,-.75)
     for(const x of [30,35,40]) {
-      box(0x1b2227,x,1.6,6.05,3,3.2,.1)
-      // Roller door: ribbed slats, a bottom rail and a lock.
-      for(let k=0;k<10;k++) box(0x2c383f,x,.34+k*.3,6.105,2.94,.06,.02)
+      b.shape(door,null,x,0,6.1,1,1,1)
       box(0x3a464c,x,.09,6.11,2.94,.18,.04)
-      box(0xc9a43a,x+1.2,1.3,6.12,.12,.2,.04)
-      for(const s of [-1,1]) box(0x2a2f33,x+s*1.6,1.6,6.1,.25,3.4,.2)
-      glass.box(0xffc46a,x,3.45,6.1,.6,.15,.05)
+      b.shape(lock,null,x+1.2,1.3,6.12,1,1,1)
+      for(const s of [-1,1]) b.shape(guide,null,x+s*1.6,1.6,6.1,1,1,1)
+      glass.shape(lens,null,x,3.45,6.1,.6,.15,.05)
     }
     sign(scene,'COLD STORE  /  ANSEL FISH',35,5.4,6.06,6.4,.8,'#d8dde0','#1f2d36')
-    for(const x of [30,34,38]) box(0x6d777c,x,7.8,-2,2.4,.6,2)
+    const unit=tint(new T.BoxGeometry(2.4,.6,2),0x6d777c,(x,y)=>y>0?1.14:.53)
+    for(const x of [30,34,38]) b.shape(unit,null,x,7.8,-2,1,1,1)
     const containers=[[0xb24a2c,0],[0x3d6f8e,1],[0xd9a441,2],[0x4e7a52,3]]
     for(const [i,[,x,z,w,d,h]] of extra.filter(e=>e[0]==='cargo' && e[2]>-27).entries()) {
       for(let y=1.3;y<h;y+=2.6) {
@@ -959,9 +1129,22 @@ export const harbour={
     art.light('pool',-25,.03,20.66,7,7,0,-Math.PI/2)
 
     // Coast road, gatehouse and the town climbing the hill behind it.
-    wet.box(0x9aa0a6,-28,.01,61,150,.02,8)
-    for(const z of [56.9,65.1]) wet.box(0xf4f6f8,-28,.02,z,150,.08,.25)
-    for(let x=-100;x<44;x+=5) box(0xd8d4c4,x,.03,61,2.2,.02,.15)
+    const road=new T.BoxGeometry(150,.02,8,1,1,3)
+    tint(road,0xaab0b6,(u,v,w,i)=>{
+      if(Math.abs(w)>3) return .65
+      road.attributes.position.setZ(i,Math.sign(w)*3.76)
+      return 1
+    })
+    wet.shape(road,null,-28,.01,61,1,1,1)
+    const kerb=new T.BoxGeometry(150,.05,.25,1,2,1)
+    tint(kerb,0xf4f6f8,(u,v,w,i)=>{
+      if(v>0) kerb.attributes.position.setZ(i,w*.82)
+      return v>0?1.36:v<0?.44:.85
+    })
+    kerb.computeVertexNormals()
+    for(const z of [56.9,65.1]) wet.shape(kerb,null,-28,.02,z,1,1,1)
+    const stripe=new T.Color(0xd8d4c4).multiplyScalar(10)
+    for(let x=-100;x<44;x+=5) wet.shape(dash,stripe,x,.024,61,2.2,1,.15)
     plate.box(0x3c4a52,6.6,1.3,-9.6,1.6,2.6,1.8)
     box(0x1b2227,6.6,2.66,-9.6,1.9,.12,2.1)
     for(const [x,z,yaw] of [[6.6,-8.694,0],[6.6,-10.506,Math.PI],[7.406,-9.6,Math.PI/2]]) {
@@ -972,22 +1155,70 @@ export const harbour={
     for(const x of [.1,4.9]) box(0x2a3136,x,1.65,-12.1,.14,3.3,.14)
     box(0x2a3136,2.5,3.3,-12.1,5,.14,.14)
     sign(scene,'CUSTOMS GATE',2.5,2.9,-12,2.6,.45,'#b8352a','#fff2dc')
+    // Blend each slope into the flat ground. The road cuts into the lowest bank.
+    function hillside(west,k) {
+      const h=west?2.6:3,depth=west?100:142
+      const far=west?33.5+9*k-150:67+10*k-160
+      const land=omitFaces(new T.BoxGeometry(1,1,depth,4,1,k===1?8:3),0,1,3)
+      tint(land,0x92947c,(x,y,z,i)=>{
+        const row=Math.round((x+.5)*4)
+        const offset=.28*Math.sin(z*.67+k*5)
+        const cut=west&&z>36?Math.min(3,(z-36)*.4):0
+        const across=[far,0,1.1+offset,2.6+offset,3.55+offset][row]-cut
+        const grade=[0,0,.21,.8,1.02][row]
+        land.attributes.position.setXYZ(i,across,y<0?-1:(k-grade)*h,z)
+        return y<0?.32:1.3+.19*Math.sin(z*.82+k+row)+1.9*grade*(1-grade)
+      })
+      land.computeVertexNormals()
+      wet.shape(land,null,west?-33.5-9*k:-18,0,west?20:67+10*k,1,1,1,west?null:turn(0,1,0,Math.PI/2))
+    }
     for(let k=1;k<4;k++) {
-      wet.box(0x74876f,(-150-33.5-9*k)/2,k*1.3-.5,20,150-33.5-9*k,k*2.6+1,100)
-      wet.box(0x74876f,-18,k*1.5-.5,(67+10*k+160)/2,124,k*3+1,160-67-10*k)
-      // A bank slopes down from each terrace to the one below.
-      wet.box(0x809676,-31.9-9*k,k*2.6-1.45,20,4.3,.3,100,turn(0,0,1,-Math.atan2(2.6,3.4)))
-      wet.box(0x809676,-18,k*3-1.65,65.3+10*k,124,.3,4.7,turn(1,0,0,-Math.atan2(3,3.6)))
+      hillside(true,k)
+      hillside(false,k)
+    }
+
+    // Close the gables and the underside of the tile overhang.
+    function roofEnds(color,long,span,rise) {
+      const points=[],colors=[],drop=.25*rise/span,peak=rise-drop
+      function face(tone,a,b,c,d) {
+        const rgb=new T.Color(tone)
+        for(const v of d?[a,b,c,a,c,d]:[a,b,c]) {
+          points.push(...v)
+          colors.push(rgb.r,rgb.g,rgb.b)
+        }
+      }
+      for(const s of [-1,1]) {
+        const wall=s*long/2,edge=s*(span-.25),x=s*(long+.5)/2,z=s*span
+        face(color,[wall,0,-edge],[wall,peak,0],[wall,0,edge])
+        face(0x503731,[-x,-drop,z],[x,-drop,z],[x,0,z],[-x,0,z])
+        face(0x332c28,[-x,peak,0],[x,peak,0],[x,-drop,z],[-x,-drop,z])
+        face(0x634439,[x,0,-z],[x,rise,0],[x,peak,0],[x,-drop,-z])
+        face(0x634439,[x,rise,0],[x,0,z],[x,-drop,z],[x,peak,0])
+      }
+      const roof=new T.BufferGeometry()
+      roof.setAttribute('position',new T.Float32BufferAttribute(points,3))
+      roof.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+      roof.computeVertexNormals()
+      return roof
     }
     for(let i=0;i<46;i++) {
       const west=i<22, j=west?i:i-22
       const x=west?-38-(j%4)*9-rng()*3:-26+(j%9)*9+rng()*2
       const z=west?-18+(j>>2)*14+rng()*4:72+(j/9|0)*10
       const lift=west?(j%4)*2.6:(j/9|0)*3, w=5+rng()*3, h=5+rng()*4, d=6+rng()*2
-      plate.box([0xd8cdb8,0xb9c2c2,0xc9a88e,0x9fb0b6][i%4],x,lift+h/2-.5,z,w,h+1,d)
-      // Plaster gables below two tiled slopes. One slope faces the harbour.
       const rise=1.6+rng(), long=west?d:w, deep=west?w:d, span=deep/2+.25
-      plate.shape(gable,[0xd8cdb8,0xb9c2c2,0xc9a88e,0x9fb0b6][i%4],x,lift+h,z,long,rise-.06,deep,west?turn(0,1,0,Math.PI/2):null)
+      const rot=west?turn(0,1,0,Math.PI/2):null
+      const colour=new T.Color([0xd8cdb8,0xb9c2c2,0xc9a88e,0x9fb0b6][i%4]).multiplyScalar(.96+.12*Math.sin(x*.79+z*.44))
+      // The foot of the plaster stays damp. Only the eave walls have a deep shadow at the top.
+      const walls=omitFaces(new T.BoxGeometry(long,1,deep,1,lift?2:3,1),2,3)
+      const {position,normal}=walls.attributes
+      tint(walls,colour,(u,v,w,index)=>{
+        const y=v<-.3?-1:v<0?.62:v<.3?h-.43:h
+        position.setY(index,y)
+        return y<0?.21:y<1?.76:y<h?1.08:normal.getX(index)?.82:.35
+      })
+      plate.shape(walls,null,x,lift,z,1,1,1,rot)
+      plate.shape(roofEnds(colour.multiplyScalar(.82),long,span,rise),null,x,lift+h,z,1,1,1,rot)
       for(const side of [-1,1]) {
         const yaw=west?side*Math.PI/2:side>0?0:Math.PI
         art.quad('tiles',x+(west?side*span/2:0),lift+h+rise/2,z+(west?0:side*span/2),long+.5,Math.hypot(rise,span),yaw,Math.atan2(rise,span)-Math.PI/2)
@@ -999,8 +1230,10 @@ export const harbour={
       }
       art.quad('door',west?x+w/2+.014:x,lift+1.07,west?z:z-d/2-.014,1,2.14,west?Math.PI/2:Math.PI)
     }
-    plate.box(0xd5d0c4,-58,10,40,4,20,4)
-    plate.shape(spire,0x4b5a62,-58,20,40,4.4,7,4.4)
+    const steeple=tint(new T.BoxGeometry(4,20,4,1,3,1),0xd5d0c4,(x,y)=>y>9?.54:y<0?.61:1.04)
+    plate.shape(steeple,null,-58,10,40,1,1,1)
+    const slate=tint(spire.clone(),0x4b5a62,(x,y)=>.68+.58*y)
+    plate.shape(slate,null,-58,20,40,4.4,7,4.4)
     lights.push(glow(scene,-58,27.4,40,0xff3a1f,2))
     for(const [x,z,c] of [[78,-70,0xff3a22],[104,-52,0x2bff7c]]) {
       cement.box(0x4b5355,x,SEA+1.5,z,3,3,3)

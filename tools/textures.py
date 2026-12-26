@@ -256,6 +256,30 @@ def packed_snow(h):
     return h + roll * (1.9 * h.std())
 
 
+def sandstone(shape):
+    """Give the bedding a small dip and interrupt it where the cliff has broken."""
+    noise = np.random.default_rng(105).standard_normal(shape)
+    def layer(h, w):
+        v = blur(noise, (h, w), "wrap")
+        return v / v.std()
+
+    y = np.arange(shape[0])[:, None]
+    row = y + 4 * layer(67, 116) + 1.1 * layer(20, 38)
+    # Interpolate across curved rows. The fine seams taper within each bed.
+    j = np.arange(shape[1])
+    i = np.floor(row).astype(int)
+    k = row - i
+    def drape(v):
+        return (1 - k) * v[i % len(v), j] + k * v[(i + 1) % len(v), j]
+
+    hard = drape(layer(2.8, 96))
+    split = np.maximum(0, -.55 - hard)
+    bank = drape(layer(16, 180))
+    lamina = drape(layer(.93, 46))
+    exposed = np.clip(.68 + .45 * layer(64, 113) - .18 * layer(12, 22), .08, 1)
+    return .41 * bank + exposed * (.25 * hard + .19 * lamina - .8 * split)
+
+
 def sand_ripples(h):
     """Loose sand forms broken ridges. Each has a longer slope upwind."""
     noise = np.random.default_rng(77).standard_normal(h.shape)
@@ -367,6 +391,10 @@ def main(source, only=()):
         quality, fine, slope, weights, light = SURFACES[name]
         a = surface(name, Image.open(source / (name + ".png")))
         extra = 0
+        if name == "canyon":
+            extra = sandstone(a.shape[:2])
+            a *= np.clip(1 + .112 * extra[:, :, None], .72, 1.24)
+            extra *= .27
         if name == "rust":
             seam = welds(a)
             # Suppress the directional light across each weld in the albedo.

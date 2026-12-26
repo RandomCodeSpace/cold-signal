@@ -147,7 +147,7 @@ function sandstone(T,rock,rng) {
     // A low wall also needs some thickness.
     const step=Math.max(clamp((height-2)/9,0,1),low?Math.min(.2,height*.12):0)
     const joint=rng()<.16,crack=joint?.25+rng()*.32:0
-    const shade=(.93+rng()*.18+.13*wave)*(joint?.69:1)
+    const shade=(.99+rng()*.13+.074*wave)*(joint?.84:1)
     const ledge=.32+.055*Math.sin(x*.23-z*.16)+rng()*.012
     const cap=.7+.043*Math.sin(x*.16+z*.22)+rng()*.012
     const lip=clamp(.6+wave*.62,0,1),shelf=clamp(.6-wave*.65,0,1)
@@ -223,9 +223,12 @@ function sandstone(T,rock,rng) {
   // A continuous rock bridge over the road. The underside clears the roof box.
   let last
   for(let i=0;i<=25;i++) {
-    const x=i+1,lip=2.35+rng()*.5,y=8.6+rng()*.42,top=13.6+rng()*.6
-    const row=[[y,.8,.44],[y+.35,1,.73],[y+1.9,.88,.94],[y+2.2,1,.72],
-      [top-.5,1.09,1.2],[top,.8,1.25],[top,-.85,1.2],[y+2.3,-1,1],[y,-.86,.63],[y,.8,.44]]
+    const x=i+1,lip=2.32+rng()*.55,y=8.603+rng()*.022,top=14.172+rng()*.024
+    const brow=.15*Math.sin(x*1.2)+.18*Math.cos(x*.46),shelf=10.56+brow
+    const rise=.21+.36*Math.max(0,Math.cos((x-13)*.198))
+    const row=[[y,.55,.46],[y+rise*.76+brow*.36,.86,.58],[y+rise+.41+brow*.62,1,.84],[shelf,.91,.92],[shelf+.26,1,.65],
+      [top-.48+brow,1.04,1.19],[top-.29+brow*.63,.8,1.25],[top,-.23,1.2],
+      [top-.29-brow*.65,-.85,1.15],[shelf+.3,-1,1],[y+rise-brow*.49,-.94,.7],[y,-.69,.54],[y,.55,.46]]
       .map(([v,s,c])=>[x,v,121+s*lip,c])
     if(last) join(last,row)
     last=row
@@ -656,6 +659,17 @@ function fuelTank(T) {
   return body
 }
 
+function gateBar(T,w,h,d) {
+  const bar=new T.BoxGeometry(w,h,d,1,1,2),p=bar.attributes.position
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
+    if(!z) p.setZ(i,d/2-.012)
+    if(z>0) p.setXYZ(i,x-Math.sign(x)*.012,y-Math.sign(y)*.012,z)
+  }
+  bar.computeVertexNormals()
+  return bar
+}
+
 function drumShell(T,c,hot) {
   const iron=0x5b5f61
   return rolled(T,[
@@ -668,7 +682,39 @@ function drumShell(T,c,hot) {
   ],hot?20:18)
 }
 
-function build({scene,T,bevel,faceLamp,mounted,shaded,shaft,splitWindow,panelGlow,b,stone:rock,metal,glass,cement,field,glow,group,mesh,sign,batch,tower,texture,rng,lights,granite,sun,ambient}) {
+// The rope follows the common tangent from the drum to the groove at the
+// head of the shaft. Keep a ring at each end of the straight run.
+function hoistRope(T,r,R) {
+  const steps=12
+  const start=Math.atan2(9.4,17.9)-Math.asin((R-r)/Math.hypot(17.9,9.4))
+  const rope=new T.CylinderGeometry(.03,.03,steps+1,6,steps+1,true)
+  const {position:p,normal:n}=rope.attributes
+  for(let i=0;i<p.count;i++) {
+    const ring=p.getY(i)+(steps+1)/2,a=start+(Math.PI-start)*Math.max(0,ring-1)/steps
+    const y=Math.sin(a),z=Math.cos(a),radius=p.getZ(i)+(ring?R:r)
+    p.setXYZ(i,p.getX(i),(ring?18.9:1)+radius*y,(ring?-16:-6.6)+radius*z)
+    n.setXYZ(i,n.getX(i),n.getZ(i)*y,n.getZ(i)*z)
+  }
+  return rope
+}
+
+// The ends land on the four columns. The web of the back girder reaches
+// the beacon between the sheaves, behind the moving axle.
+function headGirder(T,side) {
+  const cuts=[1.4,1.9,2.14]
+  if(side<0) cuts.unshift(.068,.12)
+  const xs=[...cuts.slice().reverse().map(x=>-x),...cuts],n=xs.length-1
+  const girder=new T.BoxGeometry(n,.3,.25,n).toNonIndexed(),p=girder.attributes.position
+  for(let i=0;i<p.count;i++) {
+    const x=xs[p.getX(i)+n/2],y=p.getY(i),end=Math.abs(x)>1.8
+    const tip=Math.abs(x)<.1 && y>0
+    p.setXYZ(i,x,y+(tip?3:end?-.12:0),p.getZ(i)+(tip?.75:end?side*1.25:0))
+  }
+  girder.computeVertexNormals()
+  return girder
+}
+
+function build({scene,T,bevel,faceLamp,omitFaces,mounted,shaded,shaft,splitWindow,panelGlow,b,stone:rock,metal,glass,cement,field,glow,group,mesh,sign,batch,tower,texture,rng,lights,granite,sun,ambient}) {
   const {box,beam}=b
   const steel=0x39424a,black=0x15191c,rust=0x8f4d2c,olive=0x55603d,ochre=0xc49a4a,ore=0x5b4436
   const turn=(y,x=0,z=0)=>new T.Quaternion().setFromEuler(new T.Euler(x,y,z,'YXZ'))
@@ -686,6 +732,7 @@ function build({scene,T,bevel,faceLamp,mounted,shaded,shaft,splitWindow,panelGlo
   const loader=new T.TextureLoader()
   function finish(name,objects,metres,brightness=1,look=finishes[name]) {
     const model=objects.finish(granite,metres,look)
+    if(name==='canyon') model.material.defines.SANDSTONE=''
     dress(name,[model.material],brightness)
     return model
   }
@@ -772,7 +819,7 @@ function build({scene,T,bevel,faceLamp,mounted,shaded,shaft,splitWindow,panelGlo
     }
   }
   // The boulders and their gravel are already in this batch. Sand rests on the ledges.
-  finish('canyon',rock,3,1.54,{rock:true,beds:[.006,.21],stain:[.34,.24,.4,0],polish:[.012,.3,0],cover:[0xc98f62,.8]})
+  finish('canyon',rock,3,1.54,{rock:true,beds:[.016,.036],stain:[.29,.19,.305,0],polish:[.012,.3,0],cover:[0xc98f62,.8]})
 
   // Keep the same 128 random samples so that the rest of the valley stays in place.
   const pressure=Array.from({length:128},rng)
@@ -1169,135 +1216,277 @@ function build({scene,T,bevel,faceLamp,mounted,shaded,shaft,splitWindow,panelGlo
   box(steel,4,6.1,4,8.8,.5,.3)
   for(let x=0;x<8;x+=1.6) beam(steel,x,5.3,4,x+.8,5.9,4,.04)
   box(steel,4,5.3,4,8.4,.1,.1)
-  sign(scene,'IRON VALLEY MINE   No. 3',4,6.1,4.17,7.6,.46,'#3a2418','#e9c38f')
+  mounted(sign(scene,'IRON VALLEY MINE   No. 3',4,6.1,4.17,7.6,.46,'#3a2418','#e9c38f'),.024)
 
   // Hoist house, headframe and the ore belt.
-  wood.box(0xffdbb5,-8,1.9,-3,6,3.8,5)
-  for(const x of [-11,-5]) for(const z of [-5.5,-.5]) box(steel,x,1.9,z,.2,3.8,.2)
-  for(const y of [.21,3.65]) box(steel,-8,y,-3,6.09,.15,5.09)
+  const siding=omitFaces(new T.BoxGeometry(6,6,6,3,6,3),2,3),boards=siding.attributes.position
+  // The posts and the roof shade the edges of the timber.
+  const courses=[0,.28,.44,1.07,3.2,3.58,3.8]
+  for(let i=0;i<boards.count;i++) {
+    const x=boards.getX(i),z=boards.getZ(i)
+    boards.setXYZ(i,Math.abs(x)>2?x:x*2.65,courses[boards.getY(i)+3],Math.abs(z)>2?Math.sign(z)*2.5:z*2.18)
+  }
+  shaded(siding,0xffdbb5,(x,y,z)=>{
+    const shade=y<.3?.42:y<.5?.78:y>3.5?.45:y>3?.94:1.06
+    return Math.abs(x)>2.9 && Math.abs(z)>2.4?shade*.48:shade
+  })
+  wood.shape(siding,null,-8,0,-3,1,1,1)
+  const wallPost=shaded(omitFaces(new T.BoxGeometry(.2,3.8,.2,1,2),2,3),steel,(_,y)=>y<0?.6:y>0?.7:1.19)
+  for(const x of [-10.928,-5.072]) for(const z of [-5.428,-.572]) b.shape(wallPost,null,x,1.9,z,1,1,1)
+  for(const y of [.21,3.65]) box(steel,-8,y,-3,6.038,.15,5.038)
   for(const y of [1.85,2.75]) box(black,-8,y,-.42,1.85,.1,.16)
   for(const x of [-8.84,-8,-7.16]) box(steel,x,2.3,-.43,.08,.85,.1)
-  box(black,-8,3.88,-3,6.6,.16,5.6)
+  const eaves=folded(T,[[-.08,6.56,5.56,black],[-.018,6.6,5.6,steel],[.044,6.6,5.6,0x414c50],[.08,6.52,5.52,0x717571]])
+  paint.shape(eaves,null,-8,3.88,-3,1,1,1)
   glass.shape(splitWindow(0xffc888),null,-8,2.3,-.47,1.6,.8,.05)
-  paint.box(0x454e50,-4.55,.65,-3,.7,1.3,1.6)
-  paint.box(black,-4.19,1.16,-3,.12,.51,1.24,turn(0,0,.3))
+
+  const cabinet=omitFaces(new T.BoxGeometry(.7,5,1.6,1,5),3).toNonIndexed(),shell=cabinet.attributes.position
+  const bends=[0,.07,.098,.84,1.277,1.3],panelFace=y=>-4.2-(y-.84)*Math.tan(.3)
+  for(let i=0;i<shell.count;i++) {
+    const y=bends[shell.getY(i)+2.5],x=shell.getX(i),z=shell.getZ(i)
+    const inset=y<.08 || y>1.29?.018:0
+    shell.setXYZ(i,(x>0 && y>.84?panelFace(y)+4.55:x)-Math.sign(x)*inset,y,z-Math.sign(z)*inset)
+  }
+  cabinet.computeVertexNormals()
+  shaded(cabinet,0x566369,(_,y)=>y<.08?.34:y<.2?.8:y<1?1.08:y<1.29?1.27:.91)
+  b.shape(cabinet,null,-4.55,0,-3,1,1,1)
+  const displayX=panelFace(1.105)
+  paint.shape(bevel(.037,.388,1.19,.008),black,displayX+.006,1.105,-3,1,1,1,turn(0,0,.3))
+  const louvre=shaded(omitFaces(new T.BoxGeometry(.035,.036,1.13),1),steel,(_,y)=>y>0?1.35:.12)
+  const lens=tint=>rolled(T,[[.041,-.009,black],[.039,.004,0x888580],[.03,.008,tint,.63],[0,.017,tint,1.4]],10)
+  const amber=lens(0xffbf55),red=lens(0xff6633)
   for(let i=0;i<6;i++) {
-    box(black,-4.185,.24+i*.085,-3,.055,.035,1.13)
-    glass.box(i===5?0xff6633:0xffbf55,-4.11,.9,-3.45+i*.18,.07,.065,.08)
+    b.shape(louvre,null,-4.196,.24+i*.085,-3,1,1,1,turn(0,0,-.41))
+    glass.shape(i===5?red:amber,null,panelFace(.869),.869,-3.45+i*.18,1,1,1,turn(0,0,.3-Math.PI/2))
   }
   // Two states share one image: the lower half is the released hatch.
   const status=texture(512,ctx=>{
     ctx.textBaseline='middle'
     for(const [y,lamp,word] of [[0,'#ffb04a','LOCKED'],[176,'#5dffc4','OPEN']]) {
-      ctx.fillStyle='#06201d'
+      const back=ctx.createLinearGradient(0,y,0,y+176)
+      back.addColorStop(0,'#1e3c3c')
+      back.addColorStop(.33,'#0b2623')
+      back.addColorStop(1,'#031817')
+      ctx.fillStyle=back
       ctx.fillRect(0,y,512,176)
-      ctx.strokeStyle='#1d5a50'
+      ctx.lineWidth=1
+      ctx.strokeStyle='#1a453f'
       for(let x=16;x<512;x+=32) ctx.strokeRect(x,y+8,.5,160)
       ctx.fillStyle=ctx.strokeStyle='#5dffc4'
-      ctx.font='bold 38px sans-serif'
+      ctx.font='bold 40px sans-serif'
       ctx.fillText('VENT 3',26,y+36)
-      ctx.font='22px sans-serif'
+      ctx.font='bold 24px sans-serif'
       ctx.fillText('SHAFT  -212 m',26,y+78)
       ctx.fillText('FAN  84 %',26,y+110)
-      ctx.lineWidth=3
+      ctx.lineWidth=4
       ctx.strokeRect(26,y+132,200,20)
       ctx.fillRect(30,y+136,y?192:58,12)
       ctx.fillStyle=ctx.strokeStyle=lamp
       ctx.strokeRect(262,y+22,226,130)
-      ctx.font='22px sans-serif'
+      ctx.font='bold 24px sans-serif'
       ctx.fillText('HATCH',284,y+52)
       ctx.font='bold 48px sans-serif'
       ctx.fillText(word,284,y+104,184)
     }
-    ctx.fillStyle='#0004'
+    ctx.fillStyle='#0002'
     for(let y=0;y<352;y+=4) ctx.fillRect(0,y,512,1.5)
   },352)
   status.repeat.y=.5
-  mesh(scene,new T.PlaneGeometry(1.04,.37).rotateY(Math.PI/2).rotateZ(.3),new T.MeshBasicMaterial({map:status}),-4.122,1.182,-3)
-  const ready=glow(scene,-3.8,1.3,-3,0x3dffc0,1.1)
-  ready.material.opacity=.45
-  sign(scene,'HOIST  /  VENT 3',-4.97,2.5,-3,2.2,.42,'#16424b','#70ffdd').rotation.y=Math.PI/2
+  status.anisotropy=4
+  // Recess the glass into the panel. Keep the original pivot for culling.
+  const screen=new T.PlaneGeometry(1.066,.356).rotateY(Math.PI/2).rotateZ(.3)
+  screen.translate(displayX+.028+4.122,1.105-1.182,0)
+  const corners=[0,1,2,3].map(i=>new T.Vector3().fromBufferAttribute(screen.attributes.position,i))
+  screen.boundingSphere=new T.Sphere().setFromPoints(corners,new T.Vector3())
+  mesh(scene,screen,new T.MeshBasicMaterial({map:status}),-4.122,1.182,-3)
+  const ready=panelGlow(scene,displayX+.031,1.105,-3,.55,.26,0x3dffc0,.45)
+  ready.geometry.rotateY(Math.PI/2).rotateZ(.3)
+  const placard=sign(scene,'HOIST  /  VENT 3',-4.97,2.5,-3,2.2,.42,'#16424b','#70ffdd')
+  placard.rotation.y=Math.PI/2
+  mounted(placard,.033)
+
   const winch=group(scene,-6,1,-6.6),spool=batch(winch)
-  spool.shape(drum,0x51585c,0,0,0,.72,2,.72,turn(0,0,Math.PI/2))
-  for(const x of [-1,1]) {
-    spool.shape(drum,rust,x,0,0,.95,.08,.95,turn(0,0,Math.PI/2))
-    for(let i=0;i<4;i++) spool.box(black,x*1.06,Math.sin(i*1.57)*.6,Math.cos(i*1.57)*.6,.04,.18,.18)
-  }
-  spool.finish()
-  for(const x of [-7.1,-4.9]) box(steel,x,.6,-6.6,.14,1.2,1.5)
-  for(const [x,z] of [[-8,-18],[-4,-18],[-8,-14],[-4,-14]]) {
-    box(steel,x,8.5,z,.36,17,.36)
-    const u=x===-8?-4:-8,v=z===-18?-14:-18
-    for(let y=0;y<16;y+=4) {
-      beam(0x5c4a3c,x,y,z,u,y+4,z,.06)
-      beam(0x5c4a3c,x,y,z,x,y+4,v,.06)
-      box(steel,(x+u)/2,y+4,z,4,.14,.14)
-      box(steel,x,y+4,(z+v)/2,.14,.14,4)
+  const barrel=rolled(T,[[.72,-.98,steel,.52],[.72,-.69,0x696c6a],[.72,.69,0x67696a],[.72,.98,steel,.52]],28)
+  const cheek=rolled(T,[
+    [.69,-.034,rust,.56],[.918,-.034,rust,.79],[.926,.037,0xb9845c],[.853,.051,rust,1.5],
+    [.806,.014,rust,.54],[.211,.014,rust,1.1],[.143,.095,steel]
+  ],28)
+  const pad=gateBar(T,.162,.162,.033)
+  spool.shape(barrel,null,0,0,0,1,1,1,turn(0,0,Math.PI/2))
+  for(const side of [-1,1]) {
+    spool.shape(cheek,null,side,0,0,1,1,1,turn(0,0,-side*Math.PI/2))
+    for(let i=0;i<4;i++) {
+      const a=i*Math.PI/2
+      spool.shape(pad,0x292c2b,side*1.029,Math.sin(a)*.6,Math.cos(a)*.6,1,1,1,turn(side*Math.PI/2))
     }
   }
-  for(const x of [-7.6,-4.4]) {
-    beam(steel,x,17,-14,x,0,-8.8,.2)
-    beam(steel,x,8.5,-11.4,x,8.5,-14,.08)
-    box(steel,x+Math.sign(x+6)*-.35,18.2,-16,.16,2,1.2)
+  spool.finish()
+  const bearing=folded(T,[
+    [0,.145,1.86,0x302c28],[.05,.145,1.86,0x695f55],[.073,.118,1.74,steel],
+    [.917,.118,.57,0x404949],[1.078,.125,.54,0x596167],[1.197,.125,.3,0x858381],[1.222,.118,.135,0x697074]
+  ])
+  for(const x of [-7.12,-4.88]) paint.shape(bearing,null,x,0,-6.6,1,1,1)
+
+  const column=folded(T,[
+    [0,.48,.48,0x3f342e],[.22,.48,.48,0x69584a],[.25,.45,.45,0x494b48],
+    [1.2,.45,.45,steel],[16.8,.45,.45,0x596268],[17,.45,.45,steel]
+  ])
+  // Each tier has four ties. The diagonals meet edge to edge at their
+  // crossing and both ends of each member lie inside the columns.
+  const strut=omitFaces(new T.BoxGeometry(),2,3)
+  const diagonal=shaded(strut,0x665143,(x,y)=>.93+.29*x+.16*y)
+  for(const a of [-1,1]) for(const c of [-1,1]) {
+    const x=-6+a*2,z=-16+c*2
+    b.shape(column,null,x,0,z,1,1,1)
+    for(let y=0;y<16;y+=4) {
+      b.shape(diagonal,null,-6,y+2,z+a*.043,.119,4*Math.SQRT2,.088,turn(0,0,a*Math.PI/4))
+      b.shape(diagonal,null,x+c*.043,y+2,-16,.119,4*Math.SQRT2,.088,turn(Math.PI/2,0,-c*Math.PI/4))
+      if(a<0) b.shape(strut,steel,-6,y+4,z,.16,4,.13,turn(0,0,Math.PI/2))
+      if(c<0) b.shape(strut,steel,x,y+4,-16,.16,4,.13,turn(Math.PI/2,0,Math.PI/2))
+    }
   }
+  const pedestal=folded(T,[
+    [17.36,.23,1.83,0x202629],[17.46,.23,1.83,0x667071],[17.51,.16,1.6,steel],
+    [18.79,.16,.56,0x545e63],[19.04,.19,.52,steel],[19.2,.19,.3,0x737878]
+  ])
+  for(const side of [-1,1]) {
+    const x=-6+side*2
+    // Shear the stays to keep their feet flat on the ground.
+    const stay=new T.CylinderGeometry(.194,.224,17,12,1,true)
+    stay.applyMatrix4(new T.Matrix4().makeShear(0,0,side*.4/17,-5.2/17,0,0))
+    b.shape(stay,steel,-6+side*1.8,8.5,-11.4,1,1,1)
+    beam(steel,x,8.5,-14,-6+side*1.8,8.5,-11.4,.08)
+    b.shape(pedestal,null,-6+side*1.25,0,-16,1,1,1)
+    b.shape(headGirder(T,side),steel,-6,17.25,-16+side*.75,1,1,1)
+  }
+  beam(steel,-7.72,5,-10.33,-4.28,5,-10.33,.08)
+
   // Hoist ropes climb from the drum, pass over the sheaves and drop down the shaft.
+  const drumRadius=.744,wheelRadius=1.5
+  const rope=hoistRope(T,drumRadius,wheelRadius),drop=new T.CylinderGeometry(.03,.03,18.88,6,1,true)
   for(const x of [-6.7,-5.3]) {
-    beam(black,x,1.7,-6.6,x,20.2,-15.3,.03)
-    beam(black,x,18.9,-17.5,x,1.1,-17.5,.03)
+    b.shape(rope,black,x,0,0,1,1,1)
+    b.shape(drop,black,x,9.46,-17.5,1,1,1)
   }
-  beam(steel,-7.6,5,-10.4,-4.4,5,-10.4,.08)
-  for(const z of [-16.75,-15.25]) box(steel,-6,17.25,z,4.3,.3,.25)
-  cement.box(0x8d8478,-6,.55,-16,3.4,1.1,3.4)
-  box(black,-6,1.11,-16,2.7,.03,2.7)
-  lights.push(glow(scene,-6,20.4,-16,0xff3617,3.4))
+  const collar=folded(T,[
+    [0,3.4,3.4,0x514639],[.36,3.4,3.4,0x8d8478],[1.065,3.4,3.4,0x988f81],
+    [1.1,3.33,3.33,0xb6ae9f],[1.1,3.16,3.16,0x968c7b],[1.07,3.1,3.1,0x716559],
+    [.92,3.1,3.1,0x302c28],[.018,3.1,3.1,0x070708]
+  ])
+  cement.shape(collar,null,-6,0,-16,1,1,1)
+  box(0x030507,-6,.035,-16,3.11,.03,3.11)
+  const beacon=glow(scene,-6,20.4,-16,0xff3617,3.4)
+  beacon.onBeforeRender=faceLamp
+  lights.push(beacon)
   const sheaves=group(scene,-6,18.9,-16),wheel=batch(sheaves)
+  const sheave=rolled(T,[
+    [1.4,-.094,steel],[1.54,-.094,0x66635a],[1.478,0,black],
+    [1.54,.094,0x66635a],[1.4,.094,steel],[1.4,-.094,0x202629]
+  ],28)
   for(const x of [-.7,.7]) {
-    wheel.shape(new T.TorusGeometry(1.5,.09,6,22),0x2a2f33,x,0,0,1,1,1,turn(Math.PI/2))
-    for(let i=0;i<3;i++) wheel.box(rust,x,0,0,.07,2.9,.11,turn(0,i*Math.PI/3))
+    wheel.shape(sheave,null,x,0,0,1,1,1,turn(0,0,Math.PI/2))
+    for(let i=0;i<3;i++) wheel.shape(strut,rust,x,0,0,.082,2.86,.12,turn(0,i*Math.PI/3))
   }
-  wheel.beam(steel,-1.2,0,0,1.2,0,0,.1)
+  const axle=rolled(T,[
+    [.108,-1.2,steel],[.108,-.85,steel],[.183,-.78,0x706053],[.183,-.62,rust],[.108,-.55,steel],
+    [.108,.55,steel],[.183,.62,rust],[.183,.78,0x706053],[.108,.85,steel],[.108,1.2,steel]
+  ],8)
+  wheel.shape(axle,null,0,0,0,1,1,1,turn(0,0,Math.PI/2))
   wheel.finish()
   const slope=Math.atan2(5.6,13.9)
-  box(0x1b1d1f,4.35,4.8,-16,15,.12,1.2,turn(0,0,slope))
+  const belt=folded(T,[
+    [-.18,15,1.29,0x384148],[-.149,15,1.31,0x5d6464],[-.021,15,1.31,0x292c30],
+    [-.004,15,1.25,black],[.06,15,1.25,0x292726]
+  ])
+  const guard=folded(T,[
+    [-.29,15,.144,0x5b4127],[-.197,15,.144,0x9a6b2c],[-.174,15,.082,0x7c552b],
+    [.108,15,.082,ochre],[.119,15,.113,0xe1b966],[.15,15,.113,0xbb883f]
+  ])
+  b.shape(belt,null,4.35,4.8,-16,1,1,1,turn(0,0,slope))
   for(const side of [-1,1]) {
-    box(ochre,4.35,5.05,-16+side*.66,15,.3,.06,turn(0,0,slope))
+    b.shape(guard,null,4.35,5.05,-16+side*.66,1,1,1,turn(0,0,slope))
     for(const x of [1,5,9]) beam(steel,x,0,-16+side*.8,x,2.85+x*.403,-16+side*.55,.07)
   }
-  for(const x of [1,5,9]) box(steel,x,2.8+x*.403,-16,.12,.12,1.5)
-  oxide.box(0xe7d2b7,-2.4,1.4,-16,2.4,2.8,1.8)
-  oxide.box(0xe7d2b7,11.6,7.9,-16,1.6,1.4,1.6)
-  oxide.box(0xe7d2b7,13.5,5.2,-16,4,2.8,4)
-  b.shape(new T.CylinderGeometry(2.8,.7,1.8,4),0x5a3b2a,13.5,2.9,-16,1,1,1,turn(Math.PI/4))
-  for(const y of [3.86,6.52]) box(steel,13.5,y,-16,4.16,.14,4.16)
-  for(const x of [11.52,12.84,14.16,15.48]) for(const z of [-14,-18]) box(steel,x,5.2,z,.1,2.68,.1)
+  for(const x of [1,5,9]) box(0x4e585d,x,2.8+x*.403,-16,.12,.12,1.5,turn(0,0,slope))
+  oxide.shape(folded(T,[
+    [-1.4,2.44,1.84,0x675b56],[-1.21,2.44,1.84,0xb6aeaa],[-1.18,2.38,1.78,0x736961],
+    [-.72,2.38,1.78,0xad9c89],[1.21,2.38,1.78,0xbdc3c8],[1.245,2.44,1.84,0x76665b],
+    [1.34,2.44,1.84,0xe6dcc9],[1.4,2.32,1.72,0xb5b9b3]
+  ]),null,-2.4,1.4,-16,1,1,1)
+  oxide.shape(folded(T,[
+    [-1.32,1.1,1.18,0x695a50],[-.65,1.6,1.6,0x978c81],
+    [.55,1.6,1.6,0xd1c3b6],[.7,1.3,1.3,0xe7d2b7]
+  ]),null,11.6,7.9,-16,1,1,1)
+  oxide.shape(folded(T,[
+    [-1.4,4,4,0x6b5752],[-1.07,4,4,0xc7b7a4],[.95,4,4,0xc7c6c4],[1.4,4,4,0x71635c]
+  ]),null,13.5,5.2,-16,1,1,1)
+  paint.shape(folded(T,[
+    [-.57,.81,.81,0x1d1615],[-.9,.81,.81,0x40302a],[-.9,1.04,1.04,0xb6916f],
+    [-.81,1.04,1.04,0x795e4d],[-.78,.96,.96,0x4f403b],[-.68,.96,.96,0x937058],
+    [.73,3.38,3.38,0x855a45],[.9,3.55,3.55,0x43342d]
+  ]),null,13.5,2.9,-16,1,1,1)
+  for(const y of [3.86,6.52]) box(0x4a5256,13.5,y,-16,4.16,.14,4.16)
+  for(const x of [11.52,12.84,14.16,15.48]) for(const z of [-14,-18]) box(0x566063,x,5.2,z,.1,2.68,.1)
   for(const a of [-1,1]) for(const c of [-1,1]) beam(steel,13.5+a*1.85,0,-16+c*1.85,13.5+a*1.85,3.9,-16+c*1.85,.09)
   const lumps=group(scene,-2.6,2.05,-16),chunk=batch(lumps)
   lumps.rotation.z=slope
-  for(let i=0;i<10;i++) chunk.stone(i%3?ore:0x74503d,i*1.5+.3,.17,Math.sin(i*5)*.25,.3+i%2*.08,.17,.26,turn(i))
+  const lump=new T.DodecahedronGeometry(1),vein=lump.attributes.position
+  lump.computeVertexNormals()
+  for(let i=0;i<10;i++) chunk.shape(lump,i%3?ore:0x74503d,i*1.5+.3,.17,Math.sin(i*5)*.25,.3+i%2*.08,.17,.26,turn(i))
   chunk.finish().castShadow=false
   // Narrow rails run from the sealed portal to the loaded tubs.
-  for(const side of [-1,1]) box(0x4a4e50,2+side*.45,.09,-21.6,.07,.1,19.4)
-  for(let z=-31;z<-12;z+=.8) wood.box(0xbc9c7a,2,.04,z,1.5,.07,.2)
-  for(const z of [-21,-18.6]) {
-    oxide.box(0xceb198,2,.85,z,1.3,.8,2)
-    box(steel,2,.4,z,1.04,.14,1.7)
-    for(const side of [-1,1]) for(const end of [-1,1]) b.shape(drum,black,2+side*.5,.22,z+end*.6,.22,.1,.22,turn(0,0,Math.PI/2))
-    for(let i=0;i<4;i++) b.stone(ore,2+Math.sin(i*4+z)*.3,1.28,z-.6+i*.4,.4,.24,.36,turn(i))
+  const track=folded(T,[
+    [-.029,.099,19.4,0x393028],[-.017,.099,19.4,0x725345],[-.007,.022,19.4,0x62473b],
+    [.024,.022,19.4,0x342c28],[.03,.054,19.4,0x68564b],[.046,.054,19.4,0x838481],[.05,.046,19.4,0xb8b4a6]
+  ])
+  for(const side of [-1,1]) b.shape(track,null,2+side*.45,.09,-21.6,1,1,1)
+  const tie=folded(T,[[-.04,1.5,.2,0x766152],[.022,1.49,.192,0xc2a17f]])
+  for(let z=-31;z<-12;z+=.8) wood.shape(tie,null,2,.04,z,1,1,1)
+  const tub=folded(T,[
+    [-.4,1.22,1.9,0x6c5c55],[-.34,1.28,1.96,0xa59588],[.29,1.31,1.99,0xb8b9b6],
+    [.33,1.31,1.99,0x796961],[.344,1.36,2.04,0x837872],[.406,1.36,2.04,0xdddbd1],
+    [.424,1.33,2.01,0xf1ece4],[.424,1.23,1.91,0xc8c4c1],[.294,1.21,1.89,0x514740]
+  ])
+  // The flange falls inside the rail. The tread sits 14 cm above the sand.
+  const roller=rolled(T,[
+    [0,-.106,black],[.145,-.106,steel],[.13,-.077,0xa79f91],[.13,.026,0x726354],
+    [.095,.03,0x5e544b],[.048,.022,0x241e1c],[0,.046,0x796e62]
+  ],12).rotateZ(-Math.PI/2).translate(0,.05,0)
+  // Break the tops of the ore in the tubs down to cover height.
+  for(let i=0;i<vein.count;i++) {
+    const x=vein.getX(i),y=vein.getY(i),z=vein.getZ(i),cut=.12*Math.sin(8*x+6*z+3*y)
+    vein.setXYZ(i,x*(.87+cut),y>0?y*(.54+cut):y,z*(.89-cut))
   }
-  for(const x of [-2,6]) cement.box(0x9a8f80,x,2.7,-31.2,1.3,5.4,1.6)
-  cement.box(0x9a8f80,2,5.6,-31.2,9.6,1.5,1.9)
+  lump.computeVertexNormals()
+  for(const z of [-21,-18.6]) {
+    oxide.shape(tub,null,2,.85,z,1,1,1)
+    b.shape(bevel(1.04,.14,1.7,.012),steel,2,.4,z,1,1,1)
+    for(const side of [-1,1]) for(const end of [-1,1]) b.shape(roller,null,2+side*.5,.22,z+end*.6,1,1,1,turn(side<0?Math.PI:0))
+    for(let i=0;i<4;i++) b.shape(lump,i%3?ore:0x735341,2+Math.sin(i*4+z)*.3,1.28,z-.6+i*.4,.4,.24,.36,turn(i))
+  }
+  const jamb=bevel(5.4,1.3,1.6,.036).rotateZ(Math.PI/2)
+  for(const x of [-2,6]) cement.shape(jamb,0x9a8f80,x,2.7,-31.2,1,1,1)
+  cement.shape(bevel(9.6,1.5,1.9,.04),0xa3988a,2,5.6,-31.2,1,1,1)
+  const gate=folded(T,[
+    [-2.42,3.34,.12,0x493e37],[-1.61,3.34,.12,0x736a62],[-.64,3.34,.12,0x878987],
+    [1.79,3.34,.12,0x90989b],[2.42,3.34,.12,0x464547]
+  ])
+  const brace=gateBar(T,Math.hypot(3.14,1.24),.11,.078)
+  const upright=gateBar(T,.14,4.8,.08),strap=gateBar(T,3.3,.16,.08)
+  const stripes=[false,true].map(dark=>folded(T,[
+    [-.3,.67,.13,dark?0x221f1d:0x80602e],[.276,.67,.13,dark?0x2b2a29:0xe2af32],[.3,.67,.095,dark?0x403c35:0xe9c467]
+  ]))
   for(const side of [-1,1]) {
     // The gates close the frame in front of the rock face.
-    paint.box(0x8f9798,2+side*1.69,2.42,-30.47,3.34,4.84,.12)
-    for(const y of [1.02,2.42,3.82]) box(steel,2+side*1.69,y,-30.4,3.3,.16,.08)
-    for(const x of [.12,3.26]) box(steel,2+side*x,2.42,-30.39,.14,4.8,.08)
-    beam(steel,2+side*.12,1.1,-30.41,2+side*3.26,2.34,-30.41,.045)
-    beam(steel,2+side*.12,2.5,-30.41,2+side*3.26,3.74,-30.41,.045)
-    for(let i=0;i<5;i++) box(i%2?black:0xd9a520,2+side*(.35+i*.67),.35,-30.35,.67,.6,.05)
-    lights.push(glow(scene,2+side*4.3,4.5,-29.9,0xff3617,2.6))
+    paint.shape(gate,null,2+side*1.69,2.42,-30.47,1,1,1)
+    for(const y of [1.02,2.42,3.82]) paint.shape(strap,0x525d62,2+side*1.69,y,-30.4,1,1,1)
+    for(const x of [.12,3.26]) paint.shape(upright,0x50595e,2+side*x,2.42,-30.39,1,1,1)
+    for(const y of [1.72,3.12]) paint.shape(brace,0x50565a,2+side*1.69,y,-30.41,1,1,1,turn(0,0,side*Math.atan2(1.24,3.14)))
+    for(let i=0;i<5;i++) paint.shape(stripes[i%2],null,2+side*(.35+i*.67),.35,-30.35,1,1,1)
+    lights.push(panelGlow(scene,2+side*4.3,4.5,-30.39,1.45,1.45,0xff3617,1))
   }
-  glass.box(0xffb45c,2,2.4,-30.4,.05,4.7,.04)
-  sign(scene,'SHAFT 3   /   NO ENTRY',2,5.6,-30.24,6.6,.8,'#3a2418','#e9c38f')
+  glass.box(0xffb45c,2,2.4,-30.4,.026,4.7,.04)
+  sign(scene,'SHAFT 3   /   NO ENTRY',2,5.6,-30.24,6.6,.8,'#3a2418','#e9c38f',2)
 
   // Vent stack: the way in.
   const stand=rolled(T,[
@@ -1350,7 +1539,7 @@ function build({scene,T,bevel,faceLamp,mounted,shaded,shaft,splitWindow,panelGlo
   const draft=[0,1].map(()=>cloud(0xd8c2a2,.25))
 
   finish('planks',wood,1.2,2.15)
-  finish('rust',oxide,4,1.8)
+  finish('rust',oxide,3.1,1.84,{...finishes.rust,relief:.77})
   const tents=finish('fabric',canvas,.4,1.9,{...finishes.fabric,projected:false,stain:[.036,.06,.04,0]})
   weave(tents.geometry.attributes)
   paintMaterials.push(paint.finish(granite,1,finishes.steel).material)
@@ -1388,7 +1577,7 @@ function build({scene,T,bevel,faceLamp,mounted,shaded,shaft,splitWindow,panelGlo
     }
     pump.rotation.z=t*1.3
     winch.rotation.x=t*.5
-    sheaves.rotation.x=t*1.4
+    sheaves.rotation.x=winch.rotation.x*drumRadius/wheelRadius
     lumps.position.set(-2.6+Math.cos(slope)*(t*.8%1.5),2.05+Math.sin(slope)*(t*.8%1.5),-16)
     fan.rotation.z=t*7
     draft.forEach((d,i)=>{

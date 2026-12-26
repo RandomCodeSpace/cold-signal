@@ -90,8 +90,17 @@ void main() {
   #ifdef ROCK
     // Blend the two planes that face the surface most. The third plane always has no weight.
     // The true face of the triangle has a share in the choice, so a smooth normal cannot stretch the texture.
-    vec3 at=vSpot*tile,gx=dFdx(at),gy=dFdy(at),facing=normalize(vFace),flank=abs(facing);
+    vec3 at=vSpot*tile;
+    #ifdef SANDSTONE
+      // The sediment continues around corners. Both faces follow the same gentle dip.
+      vec4 bed=texture2D(grain,vSpot.xz*.018+vSpot.y*vec2(.004,.007));
+      at.y+=dot(vSpot.xz,vec2(.012,.023))+.22*(bed.a-.5);
+    #endif
+    vec3 gx=dFdx(at),gy=dFdy(at),facing=normalize(vFace),flank=abs(facing);
     flank=normalize(flank*(abs(cross(gx,gy))/(length(cross(gx,gy))+1e-12)+.04));
+    #ifdef SANDSTONE
+      flank=normalize(mix(flank,abs(facing),.42));
+    #endif
     bool topA=flank.x<flank.y && flank.x<flank.z,topB=!topA && flank.z<flank.y;
     vec3 share=saturate((flank-.5773)*2.366);
     float a=topA?share.y:share.x,b=topB?share.y:share.z,k=(a+1e-4)/(a+b+2e-4);
@@ -108,6 +117,13 @@ void main() {
       skin+=(1.-k)*textureGrad(map,ub,bx,by).rgb;
       tb=textureGrad(normalMap,ub,bx,by).xyz*2.-1.;
     }
+    #ifdef SANDSTONE
+      // Broad mineral streaks cross the finer beds on the cliff face.
+      skin*=mix(vec3(.79,.65,.54),vec3(1.16,1.33,1.34),smoothstep(.22,.77,bed.a));
+      // Erosion cuts across the beds on the underside and top of an overhang.
+      float worn=smoothstep(.42,.94,flank.y);
+      skin=mix(skin,vec3(.31,.092,.042)*(.68+.66*bed.a),worn*.49);
+    #endif
     diffuseColor.rgb*=skin;
     bool first=k>.5;
     float close=GRAIN/tile;
@@ -182,7 +198,11 @@ void main() {
   #endif
   #ifdef COVER
     // Snow, sand or dust rests on the parts that face up. The rock is damp and dark along its edge.
-    float rest=smoothstep(cover.a,cover.a+.13,bump.y*.35+facing.y*.65+(broad.a-.5)*.75+(fine.b-.5)*.12);
+    #ifdef SANDSTONE
+      float rest=smoothstep(cover.a-.08,cover.a+.2,bump.y*.35+facing.y*.65+(broad.a-.5)*.54+(fine.b-.5)*.24);
+    #else
+      float rest=smoothstep(cover.a,cover.a+.13,bump.y*.35+facing.y*.65+(broad.a-.5)*.75+(fine.b-.5)*.12);
+    #endif
     diffuseColor.rgb=mix(diffuseColor.rgb*(1.-.5*min(1.,rest*3.)),cover.rgb*(.84+.32*broad.a),rest);
     bump=mix(bump,facing+vec3(fine.x-.5,0.,fine.y-.5)*.35,rest);
     gleam=mix(gleam,.3,rest);
@@ -1505,14 +1525,20 @@ export function surfaces(texture,seed=977) {
     net({cord=[58,92,70],mesh=14}={}) {
       return (ctx,w,h)=>{
         ctx.clearRect(0,0,w,h)
-        ctx.lineWidth=2.2
-        for(let k=0;k<2;k++) for(let i=-h;i<w+h;i+=mesh) {
-          ctx.strokeStyle=rgb(...cord.map(v=>v*(k?1:.72)))
+        // The atlas clips one and a half pixels from both sides. Close the twine at that seam.
+        const repeat=w-3,step=repeat/Math.round(repeat/mesh),turn=2*Math.PI/repeat
+        for(let k=0;k<2;k++) for(let i=-h;i<w+h;i+=step) {
           ctx.beginPath()
-          for(let y=0;y<=h;y+=8) {
-            const sag=Math.sin(y/h*Math.PI)*6*Math.sin(i*.05)
-            ctx.lineTo(i+(k?y:-y)*.62+(k?0:h*.62)+sag,y)
+          for(let y=0;y<=h+4;y+=4) {
+            const u=i+(k?y:h-y)*.53
+            const sag=Math.sin(y/h*Math.PI)*(8*Math.sin(2*u*turn)+4*Math.sin(i*turn))
+            ctx.lineTo(u+sag,y+1.2*Math.sin(15*u*turn))
           }
+          ctx.lineWidth=3.7
+          ctx.strokeStyle=rgb(...cord.map(v=>v*(k?.72:.49)))
+          ctx.stroke()
+          ctx.lineWidth=1.8
+          ctx.strokeStyle=rgb(...cord.map(v=>v*(k?1.63:1.16)))
           ctx.stroke()
         }
         for(let i=0;i<6;i++) {

@@ -473,7 +473,9 @@ function mounted(panel,depth) {
   let radius=0
   for(let i=0;i<p.count;i++) {
     point.fromBufferAttribute(p,i)
-    uv.push(.5+point.x/w,.5+point.y/h)
+    // The rear face has the plain finish from the painted margin.
+    if(geo.attributes.normal.getZ(i)<0) uv.push(.052,.5)
+    else uv.push(.5+point.x/w,.5+point.y/h)
     radius=Math.max(radius,point.lengthSq())
   }
   geo.boundingSphere=new T.Sphere(new T.Vector3(),Math.sqrt(radius))
@@ -987,9 +989,23 @@ function splitWindow(tint) {
   return litGlass(tint,mullion,rim)
 }
 
+// The transparent corners of a square reach well past the halo. Cut them
+// along the tangents of the circle so only the lit area enters the view.
+function halo(w,h) {
+  const r=(Math.SQRT2-1)/2,face=new T.BufferGeometry(),points=[],uv=[]
+  for(const [u,v] of [[.5,r],[r,.5],[-r,.5],[-.5,r],[-.5,-r],[-r,-.5],[r,-.5],[.5,-r]]) {
+    points.push(w*u,h*v,0)
+    uv.push(u+.5,v+.5)
+  }
+  face.setIndex([0,1,2,0,2,3,0,3,4,0,4,5,0,5,6,0,6,7])
+  face.setAttribute('position',new T.Float32BufferAttribute(points,3))
+  face.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+  return face
+}
+
 // Keep the glow parallel to the glass. A sprite cuts through the pane at a shallow angle.
 function panelGlow(scene,x,y,z,w,h,color,opacity) {
-  return mesh(scene,new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map:flare,color,
+  return mesh(scene,halo(w,h),new T.MeshBasicMaterial({map:flare,color,
     blending:T.AdditiveBlending,transparent:true,depthWrite:false,fog:false,opacity}),x,y,z)
 }
 

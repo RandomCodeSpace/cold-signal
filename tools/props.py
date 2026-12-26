@@ -595,14 +595,14 @@ for s in sides:
     plate([(150, 5440), (150, 5600), (-400, 5560), (-400, 5490)], s*438-11, s*438+11, slate)
     rod((s*300, 151, 5462), (s*36, 16, 5350), 17, iron, 6)
 box((0, 156, 5490), (880, 22, 110), slate)
-box((0, -414, 5510), (906, 24, 76), slate)
+box((0, -401, 5510), (906, 50, 76), slate)
 for x in range(-320, 321, 80):
     plate([(110, 5660), (60, 5752), (-210, 5736), (-250, 5690)], x-8, x+8, iron)
 weather(prop("Lamp", .2, 920), 0, 620, "5a4c40", .75)
 # The steel lip covers the back of the lens and shades its perimeter.
 rim = [(-1, 1), (1, 1), (1, -1), (-1, -1)]
 lens = [V((x*372, -128 + y*224, 5490)) for x, y in rim]
-lip = [V((x*429, -128 + y*275, 5518)) for x, y in rim]
+lip = [V((x*429, 147 if y > 0 else -378, 5518)) for x, y in rim]
 face(lens, warm)
 for i in range(4):
     face([lip[i-1], lip[i], lens[i], lens[i-1]], warm, None, [amber, amber, warm, warm])

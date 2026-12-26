@@ -284,6 +284,7 @@ export function soldier(scene,kits,i,glow) {
   const body=new T.SkinnedMesh(kit.near,kit.material)
   const {chest,head,arms,legs}=rig(body)
   const flash=glow(arms,.092,.036,kit.muzzle+.011,0xffbb55,1.7)
+  flash.name='Guard flash'
   const shadow=new T.Mesh(new T.PlaneGeometry(1.3,1.3),kits.shade)
   // Skip the transparent corners but leave room for filtering on distant shadows.
   shadow.geometry.boundingSphere=new T.Sphere(new T.Vector3(),.88)
@@ -450,5 +451,12 @@ export function soldier(scene,kits,i,glow) {
     }
     shadow.scale.x=g.hp?1:1.85
     flash.visible=!!g.hp && fired<.08
+    if(flash.visible) {
+      // Near the muzzle the hot centre fades before the glare can cover the whole face.
+      const near=1-T.MathUtils.smoothstep(Math.hypot(g.x-player.x,g.z-player.z),2.5,10)
+      const cool=T.MathUtils.smoothstep(fired,0,.08)
+      flash.scale.setScalar(1.7-near*(.43+.62*cool))
+      flash.material.opacity=1-.86*near*cool
+    }
   }
 }

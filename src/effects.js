@@ -12,14 +12,6 @@ function painted(draw) {
   map.colorSpace=T.SRGBColorSpace
   return map
 }
-function radial(ctx,x,y,r,stops) {
-  const fill=ctx.createRadialGradient(x,y,0,x,y,r)
-  for(const [at,color] of stops) fill.addColorStop(at,color)
-  ctx.fillStyle=fill
-  ctx.fillRect(0,0,128,128)
-}
-const ringTexture=()=>painted(ctx=>radial(ctx,64,64,62,[[0,'#fff6'],[.16,'#fff0'],[.6,'#fff0'],[.8,'#fffc'],[1,'#fff0']]))
-
 function mottling(seed) {
   const grit=Float32Array.from({length:128*128},()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)-.5)
   function patch(x,y) {
@@ -28,6 +20,20 @@ function mottling(seed) {
   }
   return {grit,patch}
 }
+
+const ringTexture=()=>painted(ctx=>{
+  const image=ctx.createImageData(128,128),pixels=image.data
+  const {grit,patch}=mottling(281)
+  for(let i=0;i<grit.length;i++) {
+    const u=i%128,v=i>>7,x=u-63.5,y=v-63.5
+    const roll=patch(u/22,v/22),chop=patch(19+u/6,25+v/6)
+    const crest=(Math.hypot(x,y)+7*roll+2.8*chop-48)/6.9
+    // Only parts of the moving edge reflect the sky.
+    pixels[4*i]=pixels[4*i+1]=pixels[4*i+2]=255
+    pixels[4*i+3]=193*Math.max(0,1-crest*crest)*(.59+.008*y+1.29*roll+.75*chop)
+  }
+  ctx.putImageData(image,0,0)
+})
 
 function ripple() {
   const map=painted(ctx=>{
@@ -79,16 +85,19 @@ function ripple() {
 function dropCrowns(scene,capacity) {
   const crown=new T.BufferGeometry(),vertices=[]
   for(let i=0;i<13;i++) {
-    const a=i*6.28/13,x=Math.cos(a),z=Math.sin(a),h=.42+.29*Math.sin(i*9)
-    const u=Math.cos(a+.49),v=Math.sin(a+.49)
-    vertices.push(x*.17,0,z*.17,x*.44,h,z*.44,u*.17,0,v*.17,
-      x*.17,0,z*.17,x*.32,.16,z*.32,u*.32,.16,v*.32,
-      x*.17,0,z*.17,u*.32,.16,v*.32,u*.17,0,v*.17,
-      x*.55,h+.14,z*.55,x*.56,h+.26,z*.56,x*.55+z*.058,h+.19,z*.55-x*.058)
+    const a=i*Math.PI*2/13,b=(i+1)*Math.PI*2/13
+    const x=Math.cos(a),z=Math.sin(a),u=Math.cos(b),v=Math.sin(b)
+    const left=.13+.052*Math.cos(5*a),right=.13+.052*Math.cos(5*b)
+    const h=.21+.36*(.5+.5*Math.sin(i*8))**2,r=.47+.07*Math.cos(i*5)
+    // A thin sheet carries the pointed tips. A bead breaks off each one.
+    vertices.push(x*.3,left,z*.3,x*.37-z*.09,h,z*.37+x*.09,u*.3,right,v*.3,
+      x*.19,0,z*.19,x*.3,left,z*.3,u*.3,right,v*.3,
+      x*.19,0,z*.19,u*.3,right,v*.3,u*.19,0,v*.19,
+      x*r,h+.04,z*r,x*r-z*.039,h*1.25+.06,z*r+x*.039,x*r+z*.038,h+.08,z*r-x*.038)
   }
   crown.setAttribute('position',new T.Float32BufferAttribute(vertices,3))
-  const crowns=pool(scene,capacity,crown,new T.MeshBasicMaterial({color:0xcdeaff,side:T.DoubleSide,
-    transparent:true,opacity:.26,blending:T.AdditiveBlending,depthWrite:false}))
+  const crowns=pool(scene,capacity,crown,new T.MeshBasicMaterial({color:0xc1ddf1,side:T.DoubleSide,
+    transparent:true,opacity:.36,blending:T.AdditiveBlending,depthWrite:false}))
   crowns.material.forceSinglePass=true
   return crowns
 }
@@ -104,12 +113,18 @@ function splashes(scene,capacity,rain=false) {
   if(!rain) rings.renderOrder=.5 // Above the transparent stream and under the spray.
   const crowns=rain && dropCrowns(scene,capacity)
   const matrix=new T.Matrix4(),fade=new T.Color()
+  function rainPose(p,w,h) {
+    // Turn the reflections with each drop, follow the slope and lean downwind.
+    const x=p.cos*w,z=p.sin*w
+    return matrix.set(x,.16*h,z,p.x, x*p.slope,h,z*p.slope,p.y, -z,0,x,p.z, 0,0,0,1)
+  }
   function draw(pos,f,size,ring,angle=0) {
     const w=size*(.24+.76*(rain?f:Math.sqrt(f)))
     if(ring && rings.count<capacity) {
       if(rain) {
-        matrix.makeScale(w,1,w)
-        fade.setScalar(.32*(1-f))
+        rainPose(pos,w,1)
+        const glint=(.2+size)*(1-f*f),lamp=pos.light
+        fade.setRGB(glint*(.65+.95*lamp),glint*(.82+.3*lamp),glint*(1-.43*lamp))
       } else {
         const height=f<.56?.24*Math.sin(f*Math.PI/.56)*(1-.55*f):0
         matrix.makeRotationY(angle).scale(along.set(w,height,w*(1-.12*f)))
@@ -120,7 +135,8 @@ function splashes(scene,capacity,rain=false) {
       rings.instanceMatrix.needsUpdate=rings.instanceColor.needsUpdate=true
     }
     if(rain && f<.54 && crowns.count<capacity) {
-      crowns.setMatrixAt(crowns.count++,matrix.makeScale(w,Math.sin(f*5.81)*size*.76,w).setPosition(pos.x,pos.y,pos.z))
+      const t=f/.54,height=size*4*t*(1-t)*(.67-.35*t)
+      crowns.setMatrixAt(crowns.count++,rainPose(pos,size*(.2+.36*t),height))
       crowns.instanceMatrix.needsUpdate=true
     }
   }
@@ -131,6 +147,28 @@ function splashes(scene,capacity,rain=false) {
 function createSplashes(scene,covered) {
   const size=216,spray=splashes(scene,size,true)
   const drops=Array.from({length:size},()=>({x:0,y:-99,z:0,age:0,span:0}))
+  function land(drop,ring) {
+    const {x,z}=drop
+    if(covered(x,z)) {drop.y=-99;return}
+    // The walkable ground stops at the quay. The dock continues past the slip.
+    let y=ground(x,z)
+    drop.slope=0
+    if(x>=44 && x<50 && Math.abs(z-45)<5.8) y=.01
+    else if(x<47 && Math.abs(z-61)<4) y=.02
+    else if(x>44 || z<(x<-12?-40:-38)) y=waterHeight(x,z)
+    else if(y>0 && y<3.2) {
+      drop.slope=x<20?3.2/8.5:-3.2/9
+      y+=.075 // Gangway planks sit above the walking line.
+    } else if(y<0 && y>-2.4) {
+      drop.slope=-.4
+      y+=.012
+    }
+    drop.y=y+.006
+    if(ring) {
+      drop.light=0
+      for(const [u,v] of level.lamps) drop.light=Math.max(drop.light,1-((x-u)**2+(z-v)**2)*.042)
+    }
+  }
   return (p,dt)=>{
     spray.clear()
     for(let i=0;i<size;i++) {
@@ -139,30 +177,38 @@ function createSplashes(scene,covered) {
       if(drop.age>=drop.span) {
         // Place more drops close to the player, where the crown is visible.
         const a=Math.random()*6.28,r=1.6+8*Math.random()
-        drop.x=p.x+Math.sin(a)*r
-        drop.z=p.z+Math.cos(a)*r
-        drop.y=covered(drop.x,drop.z)?-99:ground(drop.x,drop.z)+.032
+        drop.sin=Math.sin(a)
+        drop.cos=Math.cos(a)
+        drop.x=p.x+drop.sin*r
+        drop.z=p.z+drop.cos*r
+        land(drop,i%6===0)
         drop.age=drop.span?0:Math.random()*.22
         drop.span=.22+Math.random()*.2
+        drop.size=(.122+.9*(drop.span-.22))*(drop.y<-2.7?1.25:1)
       }
-      if(drop.y>-90) spray.draw(drop,drop.age/drop.span,.19+.055*(i%4),i%6===0)
+      if(drop.y>-90) spray.draw(drop,drop.age/drop.span,drop.size,i%6===0)
     }
   }
 }
+
+const saturate=t=>Math.max(0,Math.min(1,t))
 const holeTexture=()=>painted(ctx=>{
-  radial(ctx,64,64,62,[[0,'#0000'],[.2,'#5d5b56c0'],[.45,'#7b79734c'],[1,'#7b797300']])
-  ctx.strokeStyle='#17181a8c'
-  for(let i=0;i<9;i++) {
-    const a=i*.71+.3*Math.sin(i*5),r=27+17*Math.abs(Math.sin(i*2.7))
-    ctx.lineWidth=1.3+i%3
-    ctx.beginPath()
-    ctx.moveTo(64+Math.cos(a)*12,64+Math.sin(a)*12)
-    ctx.lineTo(64+Math.cos(a+.17)*r*.6,64+Math.sin(a+.17)*r*.6)
-    ctx.lineTo(64+Math.cos(a)*r,64+Math.sin(a)*r)
-    ctx.stroke()
+  const image=ctx.createImageData(128,128),pixels=image.data
+  const {grit,patch}=mottling(173)
+  for(let i=0;i<grit.length;i++) {
+    const u=i%128,v=i>>7,x=u-63.5,y=v-63.5,r=Math.hypot(x,y)
+    // A small pit opens onto broken aggregate. Dust lets the wall show through.
+    const flake=patch(u/13,v/13),stone=patch(17+u/4,21+v/4),grain=grit[i]
+    const pit=saturate((9-r+6*stone+2*grain)/5)
+    const chip=saturate((23-r+26*flake+10*stone+5*grain)/4)
+    const face=45*(.3*x+y)/(r+2)+83*stone+60*grain
+    const shade=17+(1-pit)*(109+chip*face+22*grain)
+    pixels[4*i]=shade+5
+    pixels[4*i+1]=shade+2
+    pixels[4*i+2]=shade-4
+    pixels[4*i+3]=115*pit+157*chip+75*saturate(1-r/62)**2*(1+flake+grain)
   }
-  radial(ctx,67,68,22,[[0,'#0e0b08'],[.67,'#e3d8becc'],[1,'#9f958300']])
-  radial(ctx,64,64,19,[[0,'#050607'],[.62,'#0c0d0ef2'],[1,'#0c0d0e00']])
+  ctx.putImageData(image,0,0)
 })
 const scorchTexture=()=>painted(ctx=>{
   // Vary the ash at three scales, from loose patches down to individual grains.
@@ -349,15 +395,22 @@ function streakPool(scene,size) {
 }
 
 const rimTexture=()=>painted(ctx=>{
-  radial(ctx,64,64,57,[[0,'#100f11'],[.33,'#211e1c'],[.39,'#9e998d'],[.48,'#363430cc'],[1,'#19161500']])
-  for(let i=0;i<48;i++) {
-    const a=i*.131
-    ctx.strokeStyle=i<24?'#f0e2c4cb':'#676870c0'
-    ctx.lineWidth=1+i%4
-    ctx.beginPath()
-    ctx.arc(64,64,21+2*Math.sin(i*7),a,a+.14)
-    ctx.stroke()
+  const image=ctx.createImageData(128,128),pixels=image.data
+  const {grit,patch}=mottling(359)
+  for(let i=0;i<grit.length;i++) {
+    const u=i%128,v=i>>7,x=u-63.5,y=v-63.5,r=Math.hypot(x,y)
+    // The raised edge catches light on one side. Scrapes follow the torn paint.
+    const fold=patch(u/9,v/9),scrape=patch(21+u/7,36+v/2)+.42*grit[i]
+    const pit=saturate((10-r+4*fold+3*scrape)/3)
+    const lip=saturate((16-r+13*fold+8*scrape+.18*x)/3)
+    const shine=saturate(.4+(.75*x-.5*y)/(r+1)+1.2*scrape)
+    const shade=16+(1-pit)*(31+lip*(38+111*shine)+25*scrape)
+    pixels[4*i]=shade
+    pixels[4*i+1]=shade+1
+    pixels[4*i+2]=shade+4
+    pixels[4*i+3]=177*pit+lip*(113+91*shine)+108*saturate(1-r/57)**2*(1+fold+scrape)
   }
+  ctx.putImageData(image,0,0)
 })
 // A flat stamp cuts through the drift at a rock. Copy only the ground
 // triangles under each mark, including the snow above the collision surface.
@@ -456,12 +509,12 @@ function debris(scene,streaks) {
       p.velocity.addScaledVector(n,.25+Math.random()*.52-p.velocity.dot(n)).multiplyScalar(speed)
       if(blast) p.velocity.y*=.72
       p.life=.16+Math.random()*(blast?.68:gear?.11:.31)
-      p.size=(gear?.009:metal?.016:snow?.03:blast?.045:water?.019:.023)*(.38+Math.random())
+      p.size=(gear?.009:metal?.011:snow?.03:blast?.045:water?.019:.023)*(.38+Math.random())
       p.color.set(shades[kind]).multiplyScalar(.45+Math.random()*.85)
       p.drag=snow?3.6:gear?5:.65
       p.bounce=p.hot
       p.split=false
-      p.shutter=.007+Math.random()*.025
+      p.shutter=.005+Math.random()*(metal?.013:.023)
       p.water=water
       p.grain=(snow && hit.material!=='blast') || sand || water
       p.snow=snow
@@ -475,7 +528,7 @@ function debris(scene,streaks) {
         p.color.set(snow?0xc5dbed:0xaa724b).multiplyScalar(snow?.74+.35*grain:.42+1.12*grain)
       } else if(kind==='stone') {
         p.grain=covered
-        p.size*=.17+.54*Math.random()
+        p.size*=.13+.43*Math.random()
         p.color.set(0xa9a6a1).multiplyScalar(.6+.6*Math.random())
       }
     }
@@ -521,8 +574,9 @@ function debris(scene,streaks) {
         continue
       }
       if(p.hot) {
-        tint.setRGB(2.1,Math.min(1.35,p.life*6),Math.min(1,p.life*5))
-        streaks.draw(p.point,v,v.length()*p.shutter,.005,tint)
+        const heat=Math.min(1,p.life*6)
+        tint.setRGB(2.1*heat,1.25*heat*heat,.82*heat*heat*heat)
+        streaks.draw(p.point,v,v.length()*p.shutter,.0045*heat,tint)
         if(p.split) {
           middle.set(v.x*.58,v.y*1.6,v.z)
           streaks.draw(p.point,middle,v.length()*.016,.004,tint)
@@ -566,12 +620,25 @@ function wreck(smoke,fire,streaks,base,t) {
 }
 
 function spindrift(smoke,player,t) {
-  const gust=.5+.5*Math.sin(t*1.6)
+  // Integrate the storm wind. The player only selects the nearest copy of each sheet.
+  const gust=.5+(Math.sin(t*1.6)+.5*Math.sin(t*3.1))/3
+  const wind=8*t-3/1.6*Math.cos(t*1.6)-1.5/3.1*Math.cos(t*3.1)
+  const cross=-1.18/.74*Math.cos(t*.74)
   tint.set(0xe6f3ff)
   for(let i=0;i<9;i++) {
-    const f=(t*.34+i*.391)%1,x=player.x+32*f-16,z=player.z+Math.sin(i*9)*13
-    point.set(x,ground(x,z)+.24+.25*Math.sin(i+t*3),z)
-    smoke.add(point,8+gust*4,.7+gust*.58,.018,f,tint,(.15+gust*.21)*Math.sin(f*Math.PI),up,.42,2)
+    const eddy=Math.sin(t*1.6+i*2.4)
+    const u=wind+i*12.51-.325*Math.cos(t*2+i*2.4),v=cross+i*28/9+.36*eddy
+    const x=u+32*Math.round((player.x-u)/32),z=v+28*Math.round((player.z-v)/28)
+    // Fade at both wrap edges and near the eye, regardless of view direction.
+    const dx=x-player.x,dz=z-player.z
+    const edge=Math.min(1,(16-Math.abs(dx))*.5,(14-Math.abs(dz))*.55,(dx*dx+dz*dz)/12)
+    const fade=Math.cos(dx*Math.PI/32)*edge*edge*(3-2*edge)
+    // A crest gathers powder on the way up and spreads out as it settles.
+    const y=ground(x,z),wave=.28*x+.17*z+.36*y+2.4*i,lift=.5+.5*Math.sin(wave)
+    const rise=.09+.07*gust+(.15+.08*gust)*lift
+    const w=9.1+2.15*gust-1.5*lift+.73*eddy,h=.92+.23*gust+.36*lift
+    point.set(x,y+rise,z)
+    smoke.add(point,w,h,.067*Math.cos(wave)+.024*eddy,.5+.45*eddy,tint,(.15+gust*.21)*fade,up,rise+.20*h,2)
   }
 }
 
@@ -579,21 +646,35 @@ function signal(smoke,fire,streaks,flare,t) {
   const base=flare.position
   const pulse=Math.sin(t*31)*Math.sin(t*17)
   flare.scale.setScalar(.88+.2*pulse)
+  // Let the rising smoke turn together at the flare. The wind breaks it
+  // into separate eddies higher up the column.
+  const turn=t*2.4
   for(let i=0;i<13;i++) {
-    const f=(t*.17+i/13)%1,w=.21+f*(5.5+.62*Math.sin(i*2.17+t*1.2))
-    point.set(base.x+f*f*4.4+Math.sin(i*2.1+t*1.2)*f*.91,base.y+f*6.1,base.z+Math.sin(i*1.7+t*.5)*f*.9)
+    const f=(t*.17+i/13)%1,gust=t*1.12-4.6*f
+    const w=.22+f*(5.13+.86*Math.sin(i*2.17+t*1.2)+.43*Math.cos(gust))
+    const neck=Math.max(0,1-3*f),follow=neck*neck*(3-2*neck)
+    const c=Math.cos(turn-10*f),s=Math.sin(turn-10*f)
+    const curl=.96*f*follow,free=f*(1-follow)
+    const bend=4.4+1.19*Math.sin(gust),veer=.91*Math.cos(gust)
+    point.set(base.x+f*f*bend+curl*c+Math.sin(i*2.1+t*1.2)*free*.83,
+      base.y+f*(6.1-1.5*neck*neck),base.z+f*f*veer+curl*s+Math.sin(i*1.7+t*.5)*free*.83)
     tint.setRGB(.014+f*f*.54,.39+.21*f,.09+.41*f).multiplyScalar(.82+.36*Math.sin(i*5+t*.85))
-    normal.set(8.8*f,6.1,0).normalize()
-    smoke.add(point,w,w*1.29,i*2.4+t*(i%2?.21:-.18),f,tint,Math.min(1,f*33)*(1-f*f)*(.7+.25*f),normal,point.y-base.y+.13)
+    // Aim the long axis along the tangent. Narrow the rising stem without
+    // changing its side area or its opacity.
+    const slope=.96*(follow-18*f*neck*(1-neck)),width=1-.09*follow
+    normal.set(2*f*bend-5.474*f*f*Math.cos(gust)+slope*c+10*curl*s,
+      6.1-1.5*neck*(1-9*f),2*f*veer+4.186*f*f*Math.sin(gust)+slope*s-10*curl*c).normalize()
+    smoke.add(point,w*width,w*1.29/width,i*2.4+t*(i%2?.21:-.18),f,tint,Math.min(1,f*33)*(1-f*f)*(.7+.25*f),normal,point.y-base.y+.13)
   }
-  point.copy(base)
-  point.y+=.23
+  // Anchor the first curl at the flame. Its smoke rolls more slowly than the fire.
+  normal.set(.96*Math.cos(turn),4.6,.96*Math.sin(turn)).normalize()
+  point.copy(base).addScaledVector(normal,.23)
   tint.setRGB(.034,.28,.1)
-  smoke.add(point,.34,.82,-.13*pulse,.35+.25*pulse,tint,.58)
-  tint.setRGB(.28,2.8,1.6)
+  smoke.add(point,.34,.82,t*.93,.37+.18*Math.sin(turn),tint,.58,normal)
+  tint.setRGB(.22,1.98,1.07)
   point.copy(base)
   point.y+=.11
-  fire.add(point,.23,.62,.12*pulse,.24+.13*pulse,tint,1)
+  fire.add(point,.23,.62,.12*pulse,.24+.13*pulse,tint,.83)
   for(let i=0;i<9;i++) {
     const f=(t*2+i*.37)%1
     along.set(Math.sin(i*17)*.64,2.1-f*4,Math.cos(i*5)*.48)
@@ -606,6 +687,7 @@ function signal(smoke,fire,streaks,flare,t) {
 export function createEffects(scene,sun,flare,{clouds,flames}) {
   const spray=(level.id===3 || level.id===4) && splashes(scene,10)
   const engine=scene.getObjectByName('Wreck fire')?.position
+  const flashes=scene.getObjectsByProperty('name','Guard flash')
   const smoke=volume(scene,76,clouds,sun),fire=volume(scene,20,flames,sun,true)
   const streaks=streakPool(scene,228),bits=debris(scene,streaks),mark=decals(scene)
   const light=new T.PointLight(0xffa850,0,13,1.6)
@@ -736,10 +818,20 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
   function tracer(from,to,width=.02) {
     const p=shots[shot++%shots.length]
     p.from.copy(from)
-    p.delta.subVectors(to,from)
+    // Incoming streaks start at the muzzle on the posed arm. The game gives a point near it.
+    if(width>.02) {
+      let nearest=.5**2
+      for(const flash of flashes) if(flash.visible) {
+        const d=flash.getWorldPosition(point).distanceToSquared(from)
+        if(d>=nearest) continue
+        nearest=d
+        p.from.copy(point)
+      }
+    }
+    p.delta.subVectors(to,p.from)
     p.age=0
     p.width=width
-    p.span=Math.max(.045,Math.min(.13,p.delta.length()/420))
+    p.span=Math.max(.045,Math.min(.13,from.distanceTo(to)/420))
   }
   function breath(guards,player,t) {
     if(level.id>2 && level.id!==8) return
@@ -820,8 +912,14 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
       if(p.age>=p.span) continue
       const f=p.age/p.span,d=p.delta.length(),length=Math.min(8,d*.58)
       p.age+=dt
-      middle.copy(p.from).addScaledVector(p.delta,Math.min(1,f+length/Math.max(.001,d)))
-      streaks.draw(middle,p.delta,Math.min(length,d*(1-f)),p.width,white)
+      const head=Math.min(1,f+length/Math.max(.001,d))
+      middle.copy(p.from).addScaledVector(p.delta,head)
+      // Limit the apparent width at the nearer end as a tracer passes the camera.
+      normal.copy(front).applyQuaternion(camera.quaternion)
+      const depth=normal.dot(camera.position)-Math.max(normal.dot(p.from)+normal.dot(p.delta)*f,normal.dot(middle))
+      const width=Math.min(p.width,.017*Math.max(.56,depth)/camera.projectionMatrix.elements[5])
+      tint.setRGB(1,.86,.64).multiplyScalar(1-.5*f*f)
+      streaks.draw(middle,p.delta,Math.min(length,d*(1-f)),width,tint)
     }
     const since=t-(player.lastShot??-1),age=t-(blast?.time??-1)
     light.intensity=power[player.weapon]*Math.max(0,1-since/.06)
@@ -844,92 +942,147 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
 }
 
 function brass(fore) {
-  const profile=[[0,0],[5,0],[5,1.1],[4.1,1.3],[4.1,2.4],[5,3],[4.7,21],[3.4,24],[3.4,28],[2.9,28],[2.9,23]]
-  const shape=new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r*.001,(y-14)*.001)),12)
-  const shell=new T.Mesh(shape,new T.MeshStandardMaterial({color:0xfad080,roughness:.23,metalness:.78}))
+  // One lathe, with the same rings for the grooves, shoulder and open mouth of each case.
+  const sides=12,rows=17,shape=new T.BufferGeometry(),faces=[]
+  const position=new T.BufferAttribute(new Float32Array(sides*rows*3),3)
+  const color=new T.BufferAttribute(new Float32Array(sides*rows*3),3)
+  for(let j=1;j<rows;j++) for(let i=0;i<sides;i++) {
+    const a=j*sides+i,b=j*sides+(i+1)%sides
+    if(j>1) faces.push(a-sides,b-sides,a)
+    if(j<rows-1) faces.push(a,b-sides,b)
+  }
+  shape.setAttribute('position',position).setAttribute('color',color).setIndex(faces)
+  const shell=new T.Mesh(shape,new T.MeshStandardMaterial({vertexColors:true}))
   fore.add(shell)
-  return shell
+  let last
+  return weapon=>{
+    if(last===weapon) return shell
+    last=weapon
+    const hull=weapon==='M12',pistol=weapon==='V9'
+    const [r,len,mouth]=hull?[11.4,70,10]:pistol?[5,19,4.75]:weapon==='K9'?[4.9,42,3.2]:[6,50,4.25]
+    const body=hull?10.3:r-.08,lip=hull?2.35:1.14,neck=hull || pistol?mouth:body*.93
+    const brass=0xaa8045,worn=0xe7ad5d,wall=hull?0x84261f:brass
+    const profile=[
+      [0,0,0x76736a],[r*.32,0,0xa39982],[r*.39,.14,0x3e3226],[r*.45,0,brass],
+      [r-.36,0,brass],[r,.4,worn],[r,lip,brass],[body-.72,lip+.34,0x66421f],
+      [body-.72,lip+1,0x75512a],[body,lip+1.72,worn],[body,hull?12.5:5,brass],
+      [neck,hull?12.8:len-9,wall],[mouth,len-5,hull?wall:0xac7f40],
+      [mouth,len-.3,hull?0xb13a2e:worn],[mouth-.55,len,hull?0x66221b:brass],
+      [mouth-.65,len-7,0x251911],[0,len-8,0x110e0d]
+    ]
+    for(let j=0;j<rows;j++) {
+      const [radius,y,tone]=profile[j]
+      for(let i=0;i<sides;i++) {
+        const a=i*2*Math.PI/sides,k=j*sides+i
+        position.setXYZ(k,radius*.001*Math.sin(a),(y-len*.5)*.001,radius*.001*Math.cos(a))
+        tint.set(tone).multiplyScalar(1+.1*Math.sin(3*a+.7*j)+.065*Math.sin(5*a-j))
+        color.setXYZ(k,tint.r,tint.g,tint.b)
+      }
+    }
+    position.needsUpdate=color.needsUpdate=true
+    shape.computeVertexNormals()
+    shape.computeBoundingSphere()
+    shell.material.metalness=hull?.3:.76
+    shell.material.roughness=hull?.43:.29
+    return shell
+  }
 }
 
 export function createMuzzle(fore,gun,eyeCam,{clouds,flames,sun}) {
   const smoke=volume(fore,7,clouds,sun),fire=volume(fore,5,flames,sun,true)
   fire.material.blending=T.AdditiveBlending
-  const sparks=streakPool(fore,6),shell=brass(fore)
-  const gas=Array.from({length:6},()=>({pos:new T.Vector3(),born:-1,origin:new T.Vector3(),rotation:new T.Quaternion()}))
+  const sparks=streakPool(fore,6),casing=brass(fore)
+  const gas=Array.from({length:6},()=>({pos:new T.Vector3(),born:-1,rotation:new T.Quaternion()}))
   const barrel=new T.Vector3(),offset=new T.Vector3()
-  let lastShot,angle=0,width=0,index=0
+  let lastShot,ejected,angle=0,width=0,index=0
   return (p,age,t,camera)=>{
     smoke.clear()
     fire.clear()
     sparks.clear()
-    const loud=p.weapon==='K9'||p.weapon==='M12'
-    barrel.set(0,0,start[p.weapon]).applyQuaternion(gun.quaternion).add(gun.position)
+    const brake=p.weapon==='K9',hull=p.weapon==='M12',pistol=p.weapon==='V9',loud=brake||hull
+    barrel.set(0,brake?.012:hull?.004:pistol?.014:0,start[p.weapon]).applyQuaternion(gun.quaternion).add(gun.position)
     if(age<.12 && lastShot!==p.lastShot) {
       lastShot=p.lastShot
       angle=Math.random()*6.28
-      width=(p.weapon==='K9'?.25:p.weapon==='M12'?.37:p.weapon==='V9'?.038:.054)*(.83+.34*Math.random())
+      width=(brake?.25:hull?.337:pistol?.038:.054)*(.83+.34*Math.random())
       const puff=gas[index++%gas.length]
-      puff.pos.copy(barrel)
-      puff.origin.copy(camera.position)
-      puff.rotation.copy(camera.quaternion)
+      puff.pos.copy(barrel).sub(eyeCam.position).applyQuaternion(camera.quaternion).add(camera.position)
+      puff.rotation.copy(camera.quaternion).multiply(gun.quaternion)
+      puff.reach=brake?.42:hull?.47:pistol?.22:.29
       puff.angle=angle
       puff.born=t
     }
     const flash=Math.max(0,1-age/(loud?.045:.026))
     if(flash) {
-      const w=width*(1.15-.36*flash)
-      const brake=p.weapon==='K9'
-      fire.add(barrel,w*.85,w*(brake?.45:.78),angle*.04,.32*(1-flash),white,flash)
+      const f=1-flash,w=width*(1.15-.36*flash)
+      point.set(0,0,-.33*w*f).applyQuaternion(gun.quaternion).add(barrel)
+      fire.add(point,w*.85,w*(brake?.5:.78),angle*.04+.19*f,.32*f,white,flash*(hull?.66:.89))
       if(loud) {
         for(let i=0;i<3;i++) {
-          const a=(i===1?Math.PI:i===2?2.38:0)+.31*Math.sin(angle+i)
-          const r=w*(.21+.08*Math.cos(angle*4+i))
-          point.copy(barrel)
-          point.x+=Math.cos(a)*r
-          point.y+=Math.sin(a)*r
-          if(i===2) point.z-=.12
-          fire.add(point,r*2.15,w*(brake?.14:.25),a,.12+.37*(1-flash),white,flash*.62)
+          const phase=angle+i*2.4,vent=brake?(i===0?.54:i===1?3.28:2.5):phase
+          const a=vent+.18*Math.sin(phase+f),strength=.5+.5*Math.cos(phase*1.7)
+          const r=w*(.15+.14*strength+.1*f)
+          point.set(Math.cos(a)*r,Math.sin(a)*r,-w*((brake?.03:.26)+f*(.21+.37*strength)))
+            .applyQuaternion(gun.quaternion).add(barrel)
+          fire.add(point,r*2.05,w*(brake?.16:.26),a,.11+.39*f+i*.04,white,flash*(.36+.29*strength),up,w)
         }
       }
     }
+    facing.copy(camera.quaternion).invert()
     if(loud && age<.095) {
+      const shot=gas[(index+gas.length-1)%gas.length],f=age/.095
       for(let i=0;i<6;i++) {
-        const a=angle+2.4*i
-        along.set(Math.cos(a),Math.sin(a),-.5)
-        point.copy(barrel).addScaledVector(along,(.06+age*1.65)*(1+i*.12))
-        sparks.draw(point,along,.052,.003,white)
+        const a=angle+2.4*i+.24*Math.sin(3*angle+i),heat=.5+.5*Math.cos(1.74*i+angle)
+        const speed=1.6+1.85*heat
+        along.set(Math.cos(a),Math.sin(a),-.57-.82*heat).applyQuaternion(shot.rotation)
+        point.copy(shot.pos).sub(camera.position).addScaledVector(along,.044+age*speed*(1-.2*f))
+        point.y-=4.905*age*age
+        along.y-=9.81*age/(speed*(1-.4*f))
+        point.applyQuaternion(facing).add(eyeCam.position)
+        tint.setRGB(1.3,1-.37*f,.84-.52*f).multiplyScalar((.7+.65*heat)*(1-f*f))
+        sparks.draw(point,along.applyQuaternion(facing),(.032+.038*heat)*(1-.47*f),.0024+.0009*heat,tint)
       }
     }
-    facing.copy(camera.quaternion).invert()
     // The foreground camera is fixed. Bring the sky direction into its frame.
     smoke.material.uniforms.direction.value.copy(sun.position).sub(sun.target.position).normalize().applyQuaternion(facing)
-    normal.copy(up).applyQuaternion(facing)
     for(const puff of gas) {
       const f=(t-puff.born)/.54
       if(f>=1 || f<0) continue
-      const w=.084+.26*Math.sqrt(f)
-      offset.subVectors(puff.origin,camera.position)
-      // The jet follows the original shot. Wind and lift act in the world.
-      point.copy(puff.pos).sub(eyeCam.position)
-      point.z-=.32*Math.sqrt(f)
-      point.applyQuaternion(puff.rotation).add(offset)
+      // The jet slows along the original bore. Its edges curl back as warm gas rises.
+      const roll=1-Math.exp(-5*f),a=puff.angle+roll+1.9*f
+      const w=.071+.28*Math.sqrt(f)+.043*roll
+      normal.set(.24*Math.cos(a),.19*Math.sin(a),-1).applyQuaternion(puff.rotation)
+      point.copy(puff.pos).sub(camera.position).addScaledVector(normal,puff.reach*roll+.045*f)
       point.x+=f*(.11+.05*Math.cos(puff.angle))
-      point.y+=f*.15
+      point.y+=f*(.075+.12*f)
       point.applyQuaternion(facing).add(eyeCam.position)
-      tint.setRGB(1+flash*1.6,1+flash*.44,1-flash*.28)
-      smoke.add(point,w,w*1.28,puff.angle+.86*f,f,tint,.46*(1-f)**2,normal)
+      normal.y+=2.25*roll*roll
+      normal.normalize().applyQuaternion(facing)
+      tint.setRGB(.81+flash*1.72,.84+flash*.64,.9-flash*.19)
+      smoke.add(point,w,w*(1.93-.66*roll),puff.angle+.85*roll+.4*f,f,tint,.59*(1-f)**1.55,normal)
     }
-    const e=age-(p.weapon==='M12'?.28:0)
+    const shell=casing(p.weapon),e=age-(hull?.28:0)
     shell.visible=e>=0 && e<.21
     if(shell.visible) {
-      shell.position.set(.04+1.85*e,.026+1.14*e-4.905*e*e,-.4+.35*e)
-      shell.rotation.set(e*26+angle,e*31,e*18)
-      point.copy(shell.position)
-      point.x-=e*.28
-      smoke.add(point,.03+e*.45,.022+e*.26,angle,e*4,white,.14*(1-e/.21))
-      shell.scale.setScalar(p.weapon==='V9'?.7:p.weapon==='M12'?1.46:1)
+      if(ejected!==p.lastShot) {
+        ejected=p.lastShot
+        if(pistol) offset.set(.01,.039,-.48)
+        else if(hull) offset.set(.035,.004,-.338)
+        else if(brake) offset.set(.029,.01,-.353)
+        else offset.set(.029,.004,-.392)
+        offset.applyQuaternion(gun.quaternion).add(gun.position)
+      }
+      // A short kick clears the port before the case tumbles freely to the right.
+      const kick=1-Math.max(0,1-e/.038)**2,drift=Math.sin(angle)
+      const speed=(pistol?2.27:hull?1.56:brake?1.31:1.69)+.09*drift
+      shell.position.set((pistol?.029:.017)*kick+e*speed,e*(1.38+.19*drift-4.905*e),e*(.13+.11*Math.cos(angle))).add(offset)
+      shell.rotation.set(-1.48+e*((hull?21:29)+4*drift),angle+e*(53+12*drift),-.93+.25*Math.cos(angle)+e*1.4,'ZXY')
+      point.set(0,(hull?.032:pistol?.008:.02)*(1-e/.21),0).applyQuaternion(shell.quaternion).add(shell.position)
+      point.x-=e*.38
+      point.y+=e*.08
+      smoke.add(point,.03+e*.45,.022+e*.26,angle+e*2.6,e*4,white,.14*(1-e/.21))
     }
-    return flash*power[p.weapon]*.22
+    return flash*power[p.weapon]*.31
   }
 }
 
@@ -941,6 +1094,7 @@ function raindrops(points) {
     vertexShader:`
       uniform vec3 lamps[${level.lamps.length}];
       varying vec4 drop;
+      varying float tail;
       void main(){
         vec4 p=modelViewMatrix*vec4(position,1.);
         gl_Position=projectionMatrix*p;
@@ -949,33 +1103,49 @@ function raindrops(points) {
           vec3 delta=lamps[i]-position;
           light=max(light,1.-dot(delta,delta)*.023);
         }
-        float seed=fract(float(gl_VertexID)*.618);
+        float seed=fract(float(gl_VertexID/2)*.618034);
+        // A line is one pixel wide. Reduce its coverage as the drop recedes.
+        float coverage=1.-.22*smoothstep(3.,14.,-p.z);
+        tail=float(gl_VertexID%2);
         drop=vec4(mix(vec3(.61,.77,.92),vec3(1.,.91,.72),light),
-          (1.-smoothstep(10.,21.,-p.z))*(.29+.39*seed+.31*light)*(1.-float(gl_VertexID%2)));
+          (1.-smoothstep(10.,21.,-p.z))*(.45+.46*seed+.32*light)*coverage);
       }`,
     fragmentShader:`
       varying vec4 drop;
-      void main(){gl_FragColor=drop;}`
+      varying float tail;
+      void main(){
+        float fade=smoothstep(0.,.14,tail)*(1.-smoothstep(.39,1.,tail));
+        gl_FragColor=vec4(drop.rgb,drop.a*fade);
+      }`
   }))
 }
 function snowflakes(points,storm) {
   return new T.Points(points,new T.ShaderMaterial({
     transparent:true,depthWrite:false,
-    uniforms:{width:{value:1},wind:{value:new T.Vector3()}},
+    uniforms:{height:{value:1},wind:{value:new T.Vector3()}},
     vertexShader:`
-      uniform float width;
+      uniform float height;
       uniform vec3 wind;
       varying vec2 direction;
       varying vec3 flake;
       void main(){
         vec4 p=modelViewMatrix*vec4(position,1.);
+        float depth=max(1.,-p.z);
         float seed=fract(float(gl_VertexID)*.618034);
-        vec3 drift=mat3(viewMatrix)*wind;
-        direction=normalize(drift.xy+vec2(.001));
-        float blur=1.-smoothstep(1.,5.,-p.z);
-        gl_PointSize=clamp(width*(.31+seed+blur)/max(1.,-p.z),1.,72.);
+        // Project the same velocity used to move the flake, including motion towards the camera.
+        float i=3.*float(gl_VertexID),t=wind.y;
+        float fall=-1.1-mod(i,5.)*.29;
+        ${storm?'if(gl_VertexID%5==0) fall=.84*cos(t*3.+i);':''}
+        vec3 drift=mat3(viewMatrix)*vec3(wind.x+.65*sin(t*2.+i),fall,wind.z+.58*cos(i+t*1.6));
+        vec2 velocity=drift.xy+p.xy*(drift.z/depth);
+        float speed=length(velocity);
+        direction=speed>.001?velocity/speed:vec2(1.,0.);
+        float blur=1.-smoothstep(1.,5.,depth);
+        float diameter=${storm?'.019+.033*seed+.07*blur':'.024+.056*seed+.077*blur'};
+        float size=diameter+speed*(.011+.009*seed);
+        gl_PointSize=clamp(height*size/depth,1.,72.);
         gl_Position=projectionMatrix*p;
-        flake=vec3(blur,seed,(1.-smoothstep(10.,16.,-p.z))*(.47+.49*seed)*clamp(.78+wind.x*.025,.78,1.15));
+        flake=vec3(blur,size/diameter,(1.-smoothstep(10.,16.,depth))*(.49+.53*seed)*clamp(.78+wind.x*.025,.78,1.15));
       }`,
     fragmentShader:`
       varying vec3 flake;
@@ -983,9 +1153,10 @@ function snowflakes(points,storm) {
       void main(){
         vec2 q=gl_PointCoord*2.-1.;
         q.y=-q.y;
-        float r=length(vec2(dot(q,direction),dot(q,vec2(-direction.y,direction.x))*${storm?'(4.8-2.3*flake.x)':'1.37'}));
-        float a=1.-smoothstep(.42-.4*flake.x,1.,r);
-        gl_FragColor=vec4(.87,.94,1.,a*flake.z*(1.-.78*flake.x));
+        float u=dot(q,direction),v=dot(q,vec2(-direction.y,direction.x))*flake.y;
+        float r=length(vec2(u,v));
+        float a=1.-smoothstep(${storm?'.27':'.42'}*(1.-flake.x),1.,r);
+        gl_FragColor=vec4(.87,.94,1.,a*flake.z*(1.-.7*flake.x)*(.93+.07*u));
       }`
   }))
 }
@@ -1005,30 +1176,38 @@ export function createWeather(scene,player,covered) {
   const weather=rain?raindrops(points):snowflakes(points,storm)
   weather.frustumCulled=false
   // The resolution can change during play. The flakes keep their size on the screen.
-  if(!rain) weather.onBeforeRender=renderer=>{weather.material.uniforms.width.value=(storm?.158:.084)*renderer.domElement.height}
+  if(!rain) weather.onBeforeRender=renderer=>{weather.material.uniforms.height.value=renderer.domElement.height}
   scene.add(weather)
   return (p,t,dt)=>{
-    const y=eye(p),gust=Math.sin(t*1.4)+.5*Math.sin(t*3.1)
-    const wind=storm?8+gust*3:rain?3+gust:1.45+gust*.56
-    if(!rain) weather.material.uniforms.wind.value.set(wind,-1.8,0)
+    const y=eye(p),gust=Math.sin(t*1.6)+.5*Math.sin(t*3.1)
+    const wind=storm?8+gust*3:rain?1.15+gust*.36:1.45+gust*.56
+    const cross=rain?3.65+gust*.81:(storm?1.18:.44)*Math.sin(t*.74)
+    // Pack the time between the two horizontal wind components.
+    if(!rain) weather.material.uniforms.wind.value.set(wind,t,cross)
     for(let i=0;i<flakes.length;i+=stride) {
-      const speed=rain?16+i%11:1.1+i%5*.29
-      flakes[i]+=dt*(wind+Math.sin(t*2+i)*.65)
+      const speed=rain?8.6+i%11*.36:1.1+i%5*.29
+      const vx=wind+Math.sin(t*2+i)*(rain?.25:.65)
+      const vz=rain?cross:cross+Math.cos(i+t*1.6)*.58
+      flakes[i]+=dt*vx
       flakes[i+1]-=dt*speed
-      if(!rain) flakes[i+2]+=dt*Math.cos(i+t*1.6)*.58
+      flakes[i+2]+=dt*vz
       for(let j=0;j<3;j++) {
         const diff=flakes[i+j]-(j===0?p.x:j===1?y:p.z)
-        if(Math.abs(diff)>span*.5) flakes[i+j]-=Math.round(diff/span)*span
+        if(Math.abs(diff)>span*.5) {
+          flakes[i+j]-=Math.round(diff/span)*span
+          // Break up repeated sheets when the wind carries flakes around the box.
+          if(j<2) flakes[i+2]+=span*((i*67%251)/251-.5)
+        }
       }
       const x=flakes[i],z=flakes[i+2]
       if(storm && i%15===0) flakes[i+1]=ground(x,z)+.3+.28*Math.sin(t*3+i)
       if((x-p.x)**2+(z-p.z)**2<1 || (level.id===2 && x>=72 && x<80 && Math.abs(z-7)<1.7) || covered(x,z)) {
-        flakes[i+1]=y+span*.48
+        flakes[i+1]=y+span*(.46+(i%23)*.0018)
       }
       if(rain) {
-        flakes[i+3]=x-wind*.023
-        flakes[i+4]=flakes[i+1]+speed*.023
-        flakes[i+5]=z
+        flakes[i+3]=x-vx*.029
+        flakes[i+4]=flakes[i+1]+speed*.029
+        flakes[i+5]=z-vz*.029
       }
     }
     points.attributes.position.needsUpdate=true

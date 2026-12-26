@@ -1,24 +1,53 @@
 #include <metal_stdlib>
 using namespace metal;
 
-float gas(float3 p, constant float4 *cells, texture3d<float> noise, float age) {
+float gas(float3 p, constant float4 *cells, texture3d<float> noise, float age, bool fire) {
     constexpr sampler linearNoise(filter::linear, address::repeat);
     bool jet = age < 0;
+    float height = p.y+.81;
     float3 q = p * .056 - float3(.012,.042,0) * age;
-    float4 curl = noise.sample(linearNoise,q) - .5;
+    if (jet) q.y += .036*p.y;
+    float4 roll = noise.sample(linearNoise,q) - .5;
+    float4 curl = roll;
     for (int i=1;i<6;i++) {
         q = q.yzx * 2.06 + curl.xyz * .018;
         curl += (noise.sample(linearNoise,q)-.5) * exp2(-.79*i);
     }
-    p += curl.xyz * (jet ? .12 : .35 + age*.23);
+    if (fire) {
+        // Large eddies draw the hot centre up and cooler gas into the sides.
+        float tip = smoothstep(.13,1.3,height);
+        p += curl.xyz*(.36+.27*age);
+        p.y -= (.065+.16*tip)*curl.w;
+        p.xz += .08*float2(-roll.z,roll.x)*tip;
+    } else if (jet) {
+        // The base stays close to the impact. The tips mix with more air.
+        float spread = smoothstep(.03,1.22,height);
+        p += curl.xyz * (.08+.26*spread);
+        p.xz *= 1.-.15*spread;
+    } else p += curl.xyz * (.35 + age*.23);
     float d = 0;
     for (int i=0;i<32;i++) {
         float4 c = cells[i];
         float3 v = (p-c.xyz)/c.w;
+        if (fire) {
+            // Draw each rising parcel into a point above its broad base.
+            float lift = smoothstep(-.12,.30,c.y)*saturate(v.y);
+            v.xz *= 1.+.45*lift;
+            v.y *= 1.-.18*lift;
+        } else if (jet) {
+            // Stretch each parcel along its own path. Stagger the centres to break up the rows.
+            v.xz -= (.72*v.y/(c.y+.81))*c.xz;
+            float offset = fract(dot(c.xyz,float3(7.1,4.3,2.6)))-.5;
+            v.y = (v.y+offset)*(c.y>.1 ? 1.15 : .53);
+        }
         float w = saturate(1.-dot(v,v)*.6);
         d += w*w;
     }
-    return saturate(d*.73+curl.w*.52-.09) * smoothstep(0.,.18,d);
+    if (jet) {
+        float plume = saturate(d*.69+curl.w*.62-.08)*smoothstep(.0,.26,d);
+        return plume*smoothstep(-.05,.06,height)*(1.-smoothstep(.32,1.62,height));
+    }
+    return saturate(d*.73+curl.w*(fire?.58:.52)-.09) * smoothstep(0.,.18,d);
 }
 
 kernel void volume(constant float4 *cells, device uchar4 *pixels, constant int &fire,
@@ -31,31 +60,22 @@ kernel void volume(constant float4 *cells, device uchar4 *pixels, constant int &
     float a = 0;
     for (int i=0;i<96 && a<.995;i++) {
         float3 p = float3(xy,1.-i/48.);
-        float d = gas(p,cells,noise,age);
-        if (age<0.) {
-            float h = p.y+.81;
-            float rays = 0.;
-            for (int j=3;j<32;j+=4) {
-                float3 v = cells[j].xyz+float3(0,.81,0);
-                float dist = length(p.xz-v.xz*h/v.y);
-                rays += (1.-smoothstep(.003,.032,dist))*(1.-smoothstep(.6,1.19,h/v.y));
-            }
-            d = saturate(d*(1.-smoothstep(.28,1.58,h))+rays*1.6)*smoothstep(-.05,.05,h);
-        }
+        float d = gas(p,cells,noise,age,fire!=0);
         if (d<.001) continue;
         float3 light = 0;
         for (int j=1;j<=5;j++) {
             float h = .026*j*j;
-            light.x += gas(p+float3(h,0,0),cells,noise,age);
-            light.y += gas(p+float3(0,h,0),cells,noise,age);
-            light.z += gas(p+float3(0,0,h),cells,noise,age);
+            light.x += gas(p+float3(h,0,0),cells,noise,age,fire!=0);
+            light.y += gas(p+float3(0,h,0),cells,noise,age,fire!=0);
+            light.z += gas(p+float3(0,0,h),cells,noise,age,fire!=0);
         }
         light = exp(-light*.61);
         if (fire) {
-            float heat = saturate(.68+d*.61-length(p)*.61-age*.89-light.y*.15);
-            // Approximate incandescent soot from the dark fringe to the hot core.
-            light = mix(float3(.11,.10,.09),float3(.95,.52,.16),smoothstep(.08,.52,heat));
-            light = mix(light,float3(1.,.98,.86),smoothstep(.45,.98,heat));
+            // Hot core, amber edge, then cooling soot.
+            float heat = saturate(.78+.67*d-.66*length(p)-age*1.04-light.y*.18);
+            light = mix(float3(.107,.098,.09),float3(.98,.46,.09),smoothstep(.1,.51,heat));
+            light = mix(light,float3(1.,.98,.87),smoothstep(.43,.9,heat));
+            d *= .5+.5*smoothstep(.08,.28,heat);
         }
         float weight = (1.-a)*d*(fire?.38:.22);
         rgb += weight*light;

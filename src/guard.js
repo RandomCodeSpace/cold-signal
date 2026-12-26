@@ -69,7 +69,10 @@ export function guardGeometry(root,dye=new T.Color(1,1,1)) {
         colors.setXYZ(i,light,light,light)
       }
     }
-    geo.setAttribute('uv1',geo.attributes.uv??new T.BufferAttribute(new Float32Array(n*2),2))
+    // Steel has no atlas. Negative coordinates distinguish it from plain paint at zero.
+    const detail=geo.attributes.uv??new T.BufferAttribute(new Float32Array(n*2),2)
+    if(surface==='steel') detail.array.fill(-1)
+    geo.setAttribute('uv1',detail)
     geo.setAttribute('uv',new T.BufferAttribute(uv,2))
     geo.setAttribute('skinIndex',new T.BufferAttribute(skin,4))
     geo.setAttribute('skinWeight',new T.BufferAttribute(weight,4,true))
@@ -99,10 +102,11 @@ export function guardGeometry(root,dye=new T.Color(1,1,1)) {
 function shadeUniform(shader,sky) {
   shader.uniforms.horizon={value:sky}
   shader.uniforms.turn={value:new T.Vector2(level.id===6?0:sky.repeat.x,sky.offset.x)}
-  const varying='flat varying float vDetail, vVisor;\n'
+  const varying='flat varying float vDetail, vVisor, vSteel;\n'
   shader.vertexShader=varying+shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
     float closeRange=1.-smoothstep(9.,14.8,length(modelMatrix[3].xz-cameraPosition.xz));
     vDetail=step(.0001,uv1.x+uv1.y)*closeRange;
+    vSteel=(1.-step(0.,uv1.x))*closeRange;
     // Only goggles sample the amber strip at the bottom of the original texture.
     vVisor=(1.-step(.21,uv.y))*closeRange;
   `)
@@ -125,23 +129,37 @@ function shadeUniform(shader,sky) {
         gold+=vec3(.82,.67,.58)*glint;
         printColor=mix(printColor,gold,.52*vVisor);
       }
-      if(vDetail>0.) printColor=mix(printColor,texture2D(map,vMapUv).rgb*1.35,vDetail);
+      if(vDetail>0.) printColor=mix(printColor,texture2D(map,vMapUv,-.38).rgb*1.35,vDetail);
+      if(vSteel>0.){
+        vec3 eye=normalize(vViewPosition),metal=normalize(vNormal);
+        vec3 ray=reflect(-eye,metal)*mat3(viewMatrix);
+        float edge=1.-saturate(dot(eye,metal));
+        float sky=smoothstep(-.04,.32,ray.y);
+        printColor*=1.+vSteel*(.72*sky+.89*edge*edge-.26);
+      }
       diffuseColor.rgb*=printColor;
     `)
     .replace('#include <normal_fragment_maps>',`
       if(vDetail<1.) normal=perturbNormalArb(-vViewPosition,normal,dHdxy_fwd(),faceDirection);
       float gloss=0.;
       if(vDetail>0.){
-        vec3 surface=texture2D(normalMap,vNormalMapUv).rgb;
+        vec3 surface=texture2D(normalMap,vNormalMapUv,-.24).rgb;
         vec2 slope=surface.rg*2.-1.;
-        vec3 relief=vec3(slope,sqrt(max(.001,1.-dot(slope,slope))));
+        vec3 relief=vec3(slope*1.38,sqrt(max(.001,1.-dot(slope,slope))));
         normal=normalize(mix(normal,normalize(tbn*relief),vDetail));
         gloss=1.-surface.b;
+        // A soft grazing highlight picks out the nap of thick cloth.
+        float rim=1.-saturate(dot(normal,normalize(vViewPosition)));
+        float sky=dot(normal,viewMatrix[1].xyz);
+        float cloth=smoothstep(.53,.83,surface.b);
+        diffuseColor.rgb*=1.+(.31*sky+.19*rim*rim)*cloth*vDetail;
       }
     `)
     .replace('#include <lights_phong_fragment>',`#include <lights_phong_fragment>
-      material.specularShininess=mix(shininess,5.+128.*gloss*gloss,vDetail);
-      material.specularColor=mix(specular,vec3(.008+.115*gloss*gloss),vDetail);
+      material.specularShininess=mix(shininess,4.+150.*gloss*gloss,vDetail);
+      material.specularColor=mix(specular,vec3(.004+.147*gloss*gloss),vDetail);
+      material.specularShininess=mix(material.specularShininess,49.,vSteel);
+      material.specularColor=mix(material.specularColor,vec3(.067,.072,.08),vSteel);
       material.specularShininess=mix(material.specularShininess,74.,vVisor);
       material.specularColor=mix(material.specularColor,vec3(.068),vVisor);
     `)

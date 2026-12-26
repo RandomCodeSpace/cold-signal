@@ -888,7 +888,7 @@ export async function scenery(scene,rest) {
   ])
   const named=file=>Object.fromEntries(file.scene.children.map(part=>[part.name,part]))
   const field=named(props),parts=named(terminals)
-  field.Hauler.material.normalMap=Object.assign(await loader.loadAsync('./assets/tex/field-n.webp'),{channel:1,wrapS:T.RepeatWrapping})
+  await import('./vehicles.js').then(v=>v.finish(field,loader,maps[0]))
   thaw(field.Crate.geometry)
   if(contact) field.Aurel=contact.scene
   const nature=snowy?named(woods):null

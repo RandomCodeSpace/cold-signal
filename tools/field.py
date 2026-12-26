@@ -322,67 +322,173 @@ for name in ("K9","M12","SR4"):
     prop(name,.12,170)
 
 
-def glazing(make, *args):
-    """The upper part of the pane reflects the sky. The lower part reflects the ground."""
+def canopy():
+    """Carry the wraparound panes down to the sill. Each rail follows a glass edge."""
+    # Centre, half width, tilt of the crown, sweep, shoulder and sill.
+    sections = [
+        (1443,231,1148,224,741,90,(1169,1380,-12),(1128,1355,-241)),
+        (1870,102,1118,175,907,90,(1107,1840,-61),(1064,1810,-238)),
+        (2495,28,1026,171,884,90,(1008,2465,-133),(945,2437,-293)),
+        (3038,-124,778,190,591,90,(773,3005,-224),(762,2972,-310)),
+        (3210,-202,633,206,451,84,(657,3195,-246),(659,3170,-306)),
+        (3412,-290,485,167,317,76,(491,3412,-259),(491,3382,-306))]
+    panes = []
+    for y,z,w,dy,dz,arc,shoulder,sill in sections:
+        row = []
+        for i in range(10):
+            a = tau*arc*i/(360*9)
+            row.append(V((w*sin(a),y+dy*cos(a),z+dz*cos(a))))
+        panes.append(row+[V(shoulder),V(sill)])
+    # Turn the rear edge back onto the cabin skin.
+    for p,x in zip(panes[0][5:10],(892,962,1037,1107,1139)):
+        p.x = x
+    # The last row wraps along the front of the sill, below both wipers.
+    nose = [V(p) for p in ((0,3610,-211),(120,3598,-224),(240,3565,-247),
+                           (310,3541,-273),(380,3505,-293))]
+    panes.append([a.lerp(b,i/n) for a,b,n in zip(nose,nose[1:],(3,3,3,2)) for i in range(n)]+[nose[-1]])
+    rows = [[V((-x,y,z)) for x,y,z in row[:0:-1]]+row for row in panes]
+    normals = []
+    for j,row in enumerate(rows):
+        back, front = rows[max(0,j-1)], rows[min(len(rows)-1,j+1)]
+        normals.append([(row[min(i+1,len(row)-1)]-row[max(0,i-1)]).cross(front[i]-back[i]).normalized()
+                        for i in range(len(row))])
+    # Keep the reflection smooth as the glass turns into the faceted sill.
+    for j in (-4,-3,-2,-1):
+        for k,p in enumerate(rows[j]):
+            x,y,z = p*.001
+            slope = .38+1.19*z-.365*x*x/(.12+x*x)
+            normals[j][k] = V((1.24*x,.96+.43*(y-3.57)-.49*x*x,slope)).normalized()
+    for j,(a,b) in enumerate(zip(rows,rows[1:])):
+        n,m = normals[j:j+2]
+        for i in range(1,len(a)):
+            face([a[i-1],a[i],b[i],b[i-1]],glass,[n[i-1],n[i],m[i],m[i-1]],["102c46"]*4)
+    # Close the glazing inside the hull so hidden-face removal sees a solid.
+    rim = rows[0]+[r[-1] for r in rows[1:-1]]+rows[-1][::-1]+[r[0] for r in rows[-2:0:-1]]
+    for i,p in enumerate(rim):
+        face([p,rim[i-1],V((0,2040,-350))],rubber)
+    return panes, nose+[row[-1] for row in panes[-2::-1]]
+
+
+def cabin_door(x, y):
+    """Cut a well for the grip in the outer face of the door."""
+    side = 1 if x > 0 else -1
+    out, along = X*side, Y*side
+    enamel = "485746"
+    box((x,y,76),(104,803,1634),iron,41)
+    panel = len(kit.faces)
+    box((x*1.042,y,120),(58,735,1510),enamel,19)
+    block((x*1.072,y,427),(99,640,606),"283332",48,wear=.13)
+    cap = next(i for i in range(panel,len(kit.faces)) if kit.slots[i] == kit.shades[enamel]
+               and all(kit.normals[v].dot(out) > .999 for v in kit.faces[i]))
+    corners = [kit.verts[v]*1000 for v in kit.faces.pop(cap)]
+    kit.slots.pop(cap)
+    corners.sort(key=lambda p: atan2(p.z-120,side*(p.y-y)))
+    centre = V((corners[0].x,y-171,-125))
+
+    def rim(w,h,r,depth):
+        path = [(-w+r,-h),(w-r,-h),(w,-h+r),(w,h-r),
+                (w-r,h),(-w+r,h),(-w,h-r),(-w,-h+r)]
+        return [centre + along*u + Z*v - out*depth for u,v in path]
+
+    edge, well = rim(101,44,18,0), rim(85,28,10,16)
+    for i in range(4):
+        face([corners[i],corners[(i+1)%4],edge[2*i+1],edge[2*i]],enamel)
+        face([corners[i],edge[2*i],edge[2*i-1]],enamel)
+    shade = blend(enamel,ink,.29)
+    for i in range(8):
+        face([edge[i-1],edge[i],well[i],well[i-1]],enamel,tint=[enamel,enamel,shade,shade])
+    face(well,enamel,tint=[shade]*8)
+    # Both ends of the silver grip turn back into the floor of the recess.
+    pull = [(-21,-73),(15,-70),(30,-53),(30,53),(15,70),(-21,73)]
+    cord([centre + out*d + along*u for d,u in pull],14,silver,6)
+    decal((centre.x,y,0),694,120,orange,along,Z)
+
     first = len(kit.verts)
-    make(*args)
-    points = kit.verts[first:]
-    low, high = min(p.z for p in points), max(p.z for p in points)
-    for i, p in enumerate(points, first):
+    box((x*1.089,y,427),(94,557,518),glass,44)
+    for i,p in enumerate(kit.verts[first:],first):
         n = kit.normals[i]
-        height = (p.z-low)/(high-low)
-        # The horizon curves around the canopy. On flat glass it slopes a little.
-        if make is loft:
-            rise = .57*n.z + .43*height - .52 - .06*n.y + .025*n.x
-        else:
-            rise = height - .49 + .06*n.z + .048*p.y
-        sky = blend("557786","37586a",max(0,min(1,1.55*(rise-.18))))
-        color = blend("192b38",sky,max(0,min(1,.5+(3.5 if make is loft else 1.16)*rise)))
-        kit.colors[i] = tuple(v/255 for v in bytes.fromhex(color)) + (1,)
+        u, v = (1000*p.y-y)/279, (1000*p.z-427)/259
+        color = ink
+        if n.x*x > 0:
+            kit.normals[i] = (n + Y*(.11*u) + Z*(.09*v)).normalized()
+            color = "102c46"
+        kit.colors[i] = tuple(c/255 for c in bytes.fromhex(color))+(1,)
 
 
+def frame(path, center, color, depth=48, blade=False):
+    """Bend a flat strip across the glazing. The dark sides seat in the rubber."""
+    line = [V(p) for p in path]
+    rim = [(-52,-depth),(52,-depth),(38,13),(-38,13)]
+    if blade:
+        rim = [(-21,-13),(21,-13),(16,20),(-16,20)]
+    rows = []
+    for i,p in enumerate(line):
+        along = line[min(i+1,len(line)-1)]-line[max(0,i-1)]
+        across = (p-V(center)).cross(along).normalized()
+        out = along.cross(across).normalized()
+        rows.append(([p+across*u+out*v for u,v in rim],across,out))
+    face(rows[0][0][::-1],rubber)
+    face(rows[-1][0],rubber)
+    for (a,u,v),(b,s,t) in zip(rows,rows[1:]):
+        for i,(x,y) in enumerate(rim):
+            points = [a[i-1],a[i],b[i],b[i-1]]
+            if i == 3:
+                # Roll the edge normals over the gasket.
+                face(points,color,[(v+.28*u).normalized(),(v-.28*u).normalized(),
+                                   (t-.28*s).normalized(),(t+.28*s).normalized()])
+            else:
+                dx,dy = x-rim[i-1][0],y-rim[i-1][1]
+                m,n = (u*dy-v*dx).normalized(),(s*dy-t*dx).normalized()
+                face(points,rubber,[m,m,n,n])
+
+
+def hoop(path, center):
+    frame([(-x,y,z) for x,y,z in path[:0:-1]]+path,center,green)
+
+
+# Separate finishes during the bake. The exported helicopter uses a single material.
+finish("Canopy",.03,.22,glass)
+finish("Fuselage",.18,.53,olive)
+finish("Door",.18,.54,"485746")
 # The tail, glass and engine fairings follow the shape of the fuselage.
 loft([((0,-7220,893),89,133),((0,-6800,859),161,202),((0,-3510,427),391,370),
       ((0,-2360,222),591,540),((0,-1780,93),933,857),((0,-950,0),1157,1108),
-      ((0,1385,0),1163,1167),((0,2359,-63),998,1015),((0,3070,-284),734,673),
+      ((0,1385,0),1163,1167),((0,2359,-63),998,1015),((0,3070,-284),713,673),
       ((0,3460,-399),400,362),((0,3561,-450),98,125)],X,olive,18)
+# The wreck treats the first 392 triangles as fixed. Put the end caps after the
+# skin so the cabin triangles behind the doors stay with the hull.
+for stream in (kit.faces,kit.slots):
+    stream[:] = stream[2:]+stream[:2]
 plate([(-7066,533),(-7550,2450),(-7140,2440),(-6370,986),(-6390,539)],-91,91,olive,45)
 plate([(-7510,2240),(-7550,2452),(-7140,2444),(-7019,2242)],-99,99,orange)
 box((0,-6010,824),(2920,582,94),green,32)
 turn((0,0,991),Z,[(0,435),(220,363),(249,125),(636,125)],iron)
 cylinder((0,0,1450),Z,88,426,rubber)
-glazing(loft,[((0,1443,231),1148,774),((0,1870,102),1142,924),((0,2495,28),1026,900),
-              ((0,3038,-124),763,621),((0,3402,-290),489,356),((0,3501,-350),368,202)],X,glass,18)
-# The centre post follows the glass all the way down to the nose.
-cord([(0,1570,1020),(0,2050,1024),(0,2680,916),(0,3260,467),(0,3570,31),(0,3610,-203)],54,green,8)
+panes, sill = canopy()
+frame([row[0] for row in panes],(0,2200,0),green)
+hoop(panes[2],(0,2180,25))
+hoop(sill,(0,2250,145))
 turn((0,3210,-608),Y,[(0,211),(194,226),(255,186,iron),(273,144,silver),(291,133)],rubber,14)
+doors = (-900,-15,882)
 for s in sides:
-    # Rounded cabin windows, runners and engine exhausts.
-    x=1140*s
-    for t in (-900,-15,882):
-        box((x,t,76),(104,803,1634),iron,41)
-        box((x*1.042,t,120),(58,735,1510),"485746",19)
-        block((x*1.072,t,427),(99,640,606),"283332",48,wear=.13)
-        glazing(box,(x*1.089,t,427),(94,557,518),glass,44)
-        box((x*1.08,t,0),(67,725,120),orange)
-        box((x*1.088,t-171,-125),(41,161,42),silver,9)
-    # Windscreen pillars, lower seal and wipers.
-    cord([(0,2686,926),(s*356,2672,876),(s*599,2651,768),(s*795,2617,601),(s*979,2558,332),(s*1039,2493,27),
-          (s*968,2429,-297)],53,green,8)
-    cord([(s*939,1619,763),(s*1102,1530,491),(s*1156,1443,231),(s*1088,1366,-26),
-          (s*1042,1355,-241)],52,olive,8)
-    cord([(s*1035,1355,-241),(s*1094,1810,-238),(s*970,2437,-293),(s*754,2972,-327),
-          (s*498,3382,-306),(s*351,3554,-283),(0,3620,-212)],49,green,8)
-    loft([((s*155,3599,-219),19,19),((s*204,3582,-89),19,19),((s*304,3524,-14),19,19),
-          ((s*513,3311,145),19,19)],Z,rubber,6)
-    rod((s*340,3450,51),(s*640,3133,227),23,iron,7)
+    for t in doors:
+        cabin_door(1140*s,t)
+    # The rear edge of the glazing turns into the fuselage.
+    frame([(s*x,y,z) for x,y,z in panes[0][5:]],(0,1420,150),olive,78)
+    # The arm rises from the sill and meets the blade at its centre.
+    loft([((s*155,3598,-225),18,18),((s*204,3584,-89),18,18),((s*292,3557,-25),18,18),
+          ((s*407,3443,48),18,18),((s*490,3335,139),18,18)],Z,rubber,6)
+    frame([(s*346,3456,56),(s*490,3310,139),(s*575,3212,189),(s*649,3111,232)],
+          (0,2750,-330),iron,blade=True)
     box((s*579,2890,-621),(182,316,87),orange,18)
-    for t in (-900,-15,882):
+    for t in doors:
         box((s*1217,t,-677),(34,653,48),green)
     for t in (-2180,1951):
         box((s*1166,t,-1418),(178,157,125),orange,14)
+    # A dark exhaust wraps inside the rolled lip of the fairing.
     turn((s*531,1122,954),-Y,[(0,169),(400,401),(2077,401),(2551,326),
-         (2740,286,steel),(3045,286),(3065,222,ink),(2779,222)],olive,16)
+         (2740,286,"555a54"),(2950,283,"484843"),(3044,278,"898981"),
+         (3060,269,"5e625f"),(3061,251,"272829"),(3017,239,ink),(2779,229)],olive,18)
     for i in range(7):
         box((s*924,334-i*112,1009),(16,52,177),ink)
     for t in (-1250,1445):
@@ -393,7 +499,7 @@ for s in sides:
     box((s*269,-4463,631),(97,436,273),chalk,9)
     box((s*217,-4935,675),(122,321,312),orange,6)
 oval((0,2408,-1052),(312,322,271),ink)
-prop("Kite",.54,700)
+kite = prop("Kite",.54,700)
 for s in sides:
     for u,v in ((X,Y),(Y,X)):
         rod((0,0,0),u*s*843,77,steel)
@@ -664,7 +770,7 @@ def cab_panel(x, half, depth, radius, color, profile):
 def cab_window(path, lo, hi, axes):
     """A rubber lip turns back onto the glass at each horizontal edge."""
     first = len(kit.verts)
-    glazing(plate,path,lo,hi,glass,0,axes)
+    plate(path,lo,hi,glass,0,axes)
     bottom,top = min(z for a,z in path),max(z for a,z in path)
     for i,p in enumerate(kit.verts[first:],first):
         if min(1000*p.z-bottom,top-1000*p.z) < 30:
@@ -758,7 +864,7 @@ for side in sides:
     for z in (2574,3203):
         rod((4970,side*1480,z),(4880,side*1840,z),30,iron)
     box((4880,side*1840,2880),(163,282,735),iron,45)
-    glazing(box,(4792,side*1840,2880),(31,212,625),steel,14)
+    box((4792,side*1840,2880),(31,212,625),glass,14)
     for t in (-1035,1057):
         box((t,y*.735,1034),(142,222,40),iron,8)
     box((4185,y,3032),(102,99,896),iron)
@@ -798,5 +904,5 @@ for side in sides:
         box((-2576,side*1510,z),(46,137,159),colour,12)
 truck = prop("Hauler",.6,700)
 road_film(truck)
-coachwork.trim(truck,tread)
+coachwork.finish(truck,tread,kite,doors)
 export("field")

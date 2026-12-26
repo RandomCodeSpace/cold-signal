@@ -62,6 +62,8 @@ solid([(462,-16),(484,-16),(484,-22),(476,-28),(466,-28),(462,-24)], -27, -22, s
 block((-27, 480, -19), (2, 2.4, 5), dark, .3)
 pin((-23, 418, -34), L, 2.6)
 block((-23, 494, -24), (1, 20, 7), flank, .3, .4)
+solid([(455,30),(505,30),(505,34.6),(459,34.6),(455,33)], -8, 10, edge, .8, wear=.7)
+block((1, 463, 34.7), (14, 1.2, .3), ink, .1)
 # Thread protector, collar and suppressor.
 bore = V((0, 0, 14))
 lathe(bore, Y, [(560,13),(578,13),(579.5,14.5),(588,14.5),(589.5,13),(591,13),(591,18,gun),(592.2,19.2,gun),
@@ -102,8 +104,6 @@ solid(section, 346, 572, flank, 1.5, (X, Z, Y), wear=.9, holes=grooves+[port, se
 solid(rounded([(-25.6,-9),(-25.6,13),(-16,33),(16,33),(25.6,13),(25.6,-9)], [0,2.5,6,6,2.5,0]), 570, 578, steel, 2.6, (X, Z, Y), wear=1)
 engrave('V9 SD', (-28, 511, -1), -Y, Z, 7, edge)
 engrave('9MM CAL.', (-28, 476, -1), -Y, Z, 4, steel)
-solid([(455,30),(505,30),(505,34.6),(459,34.6),(455,33)], -8, 10, edge, .8, wear=.7)
-block((1, 463, 34.7), (14, 1.2, .3), ink, .1)
 drum(facet+Y*452+rise*4-slant*.12, slant, 1.2, 3, dark, 12, .3)
 # Rear plate: striker cover, cocking indicator and a retaining pin.
 back = (X, Z, Y)

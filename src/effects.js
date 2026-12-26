@@ -20,36 +20,55 @@ function radial(ctx,x,y,r,stops) {
 }
 const ringTexture=()=>painted(ctx=>radial(ctx,64,64,62,[[0,'#fff6'],[.16,'#fff0'],[.6,'#fff0'],[.8,'#fffc'],[1,'#fff0']]))
 
+function mottling(seed) {
+  const grit=Float32Array.from({length:128*128},()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)-.5)
+  function patch(x,y) {
+    const i=Math.floor(x)+128*Math.floor(y),u=x%1,v=y%1
+    return (1-v)*((1-u)*grit[i]+u*grit[i+1])+v*((1-u)*grit[i+128]+u*grit[i+129])
+  }
+  return {grit,patch}
+}
+
 function ripple() {
   const map=painted(ctx=>{
-    for(let i=0;i<22;i++) {
-      const a=i*.286
-      for(const side of [-1,1]) {
-        ctx.strokeStyle=side<0?'#152837':'#c0dadf'
-        ctx.lineWidth=1.6+.8*Math.sin(i*3)
-        ctx.beginPath()
-        ctx.arc(64,64,53+side*1.3+Math.sin(i*4),a,a+.19+.08*Math.cos(i*7))
-        ctx.stroke()
-      }
+    // The inner crest is at radius .18, or 23 pixels. The advancing rim stays on the flat outer row.
+    const image=ctx.createImageData(128,128),pixels=image.data
+    const band=(d,w)=>Math.max(0,1-(d/w)**2)
+    const {grit,patch}=mottling(613)
+    for(let i=0;i<grit.length;i++) {
+      const u=i%128,v=i>>7,x=u-63.5,y=v-63.5
+      const roll=patch(u/13,v/13),foam=patch(18+u/5,21+v/5)
+      const chop=patch(35+u/2,43+v/2)
+      const d=Math.hypot(x,y)+10*roll+4.2*foam+1.8*chop+grit[i]
+      const broken=Math.max(0,.31+2.08*roll+1.35*foam+1.16*grit[i])
+      const froth=Math.max(0,.28+chop+.83*grit[i])
+      pixels[4*i]=255*band(d-23,10)*(.46+froth)
+      pixels[4*i+1]=255*(band(d-53,2.9)*broken+band(d-28,17)*froth*Math.max(0,.53+1.2*foam))
+      pixels[4*i+2]=255*(band(d-49,4.1)+.6*band(d-16,6))*broken
+      pixels[4*i+3]=255
     }
+    ctx.putImageData(image,0,0)
   })
+  map.colorSpace=T.NoColorSpace
   const material=new T.ShaderMaterial({
     transparent:true,depthWrite:false,uniforms:{map:{value:map}},
     vertexShader:`
-      varying vec2 tile;
-      varying float opacity;
+      varying vec2 tile,fade;
       void main(){
         tile=uv;
-        opacity=instanceColor.r;
+        fade=instanceColor.rg;
         gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
       }`,
     fragmentShader:`
       uniform sampler2D map;
-      varying vec2 tile;
-      varying float opacity;
+      varying vec2 tile,fade;
       void main(){
-        vec4 wave=texture2D(map,tile);
-        gl_FragColor=vec4(wave.rgb*${level.id===3?'.26':'1.'},wave.a*opacity);
+        vec3 wave=texture2D(map,tile).rgb;
+        float foam=wave.r*(1.-smoothstep(.19,.72,fade.y))+wave.g*(.59+.41*fade.y);
+        float trough=wave.b*.59;
+        vec3 white=${level.id===3?'vec3(.38,.52,.62)':'vec3(.78,.93,1.)'};
+        vec3 color=mix(vec3(.009,.033,.048),white,foam/max(.001,foam+trough));
+        gl_FragColor=vec4(color,min(1.,foam+trough)*fade.x);
         #include <colorspace_fragment>
       }`
   })
@@ -73,17 +92,31 @@ function dropCrowns(scene,capacity) {
   crowns.material.forceSinglePass=true
   return crowns
 }
-// Rain drops have a crown. A bullet makes only the ring, and the smoke pool draws its spray.
+// A bullet lifts the inner edge of its own ripple. Rain keeps its separate small crowns.
 function splashes(scene,capacity,rain=false) {
-  const rings=pool(scene,capacity,new T.PlaneGeometry().rotateX(-Math.PI/2),
+  const wave=rain?new T.PlaneGeometry():new T.RingGeometry(.02,.5,16,3)
+  if(!rain) for(let i=0;i<=16;i++) {
+    const a=i*Math.PI/8
+    wave.attributes.position.setZ(17+i,.49+.24*Math.cos(3*a)+.21*Math.sin(7*a)+.11*Math.sin(5*a))
+  }
+  const rings=pool(scene,capacity,wave.rotateX(-Math.PI/2),
     rain?new T.MeshBasicMaterial({toneMapped:false,map:ringTexture(),color:0xcfe4f4,transparent:true,blending:T.AdditiveBlending,depthWrite:false}):ripple())
+  if(!rain) rings.renderOrder=.5 // Above the transparent stream and under the spray.
   const crowns=rain && dropCrowns(scene,capacity)
   const matrix=new T.Matrix4(),fade=new T.Color()
-  function draw(pos,f,size,ring) {
-    const w=size*(.24+.76*f)
+  function draw(pos,f,size,ring,angle=0) {
+    const w=size*(.24+.76*(rain?f:Math.sqrt(f)))
     if(ring && rings.count<capacity) {
-      rings.setMatrixAt(rings.count,matrix.makeScale(w,1,w).setPosition(pos.x,pos.y,pos.z))
-      rings.setColorAt(rings.count++,fade.setScalar(rain?.32*(1-f):.64*(1-f)**2))
+      if(rain) {
+        matrix.makeScale(w,1,w)
+        fade.setScalar(.32*(1-f))
+      } else {
+        const height=f<.56?.24*Math.sin(f*Math.PI/.56)*(1-.55*f):0
+        matrix.makeRotationY(angle).scale(along.set(w,height,w*(1-.12*f)))
+        fade.setRGB(.92*(1-f*f),f,0)
+      }
+      rings.setMatrixAt(rings.count,matrix.setPosition(pos.x,pos.y,pos.z))
+      rings.setColorAt(rings.count++,fade)
       rings.instanceMatrix.needsUpdate=rings.instanceColor.needsUpdate=true
     }
     if(rain && f<.54 && crowns.count<capacity) {
@@ -134,12 +167,7 @@ const holeTexture=()=>painted(ctx=>{
 const scorchTexture=()=>painted(ctx=>{
   // Vary the ash at three scales, from loose patches down to individual grains.
   const image=ctx.createImageData(128,128),pixels=image.data
-  let seed=71
-  const grit=Float32Array.from({length:128*128},()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)-.5)
-  function patch(x,y) {
-    const i=Math.floor(x)+128*Math.floor(y),u=x%1,v=y%1
-    return (1-v)*((1-u)*grit[i]+u*grit[i+1])+v*((1-u)*grit[i+128]+u*grit[i+129])
-  }
+  const {grit,patch}=mottling(71)
   for(let i=0;i<grit.length;i++) {
     const x=i%128,y=i>>7,r=Math.hypot(x-63.5,y-63.5)/62
     const soot=patch(x/16,y/16),ash=patch(37+(x+.4*y)/5,49+(y-.4*x)/5)
@@ -416,7 +444,7 @@ function debris(scene,streaks) {
   const particles=Array.from({length:96},()=>({point:new T.Vector3(),velocity:new T.Vector3(),life:0,color:new T.Color()}))
   const piece=new T.Object3D()
   let cursor=0
-  function scatter(hit,n,kind) {
+  function scatter(hit,n,kind,covered) {
     const blast=kind==='blast',metal=kind==='metal',gear=kind==='gear',snow=kind==='snow',water=kind==='water'
     const sand=kind==='sand'
     for(let i=0;i<(gear?6:blast?50:metal?17:13);i++) {
@@ -438,14 +466,15 @@ function debris(scene,streaks) {
       p.grain=(snow && hit.material!=='blast') || sand || water
       p.snow=snow
       if(water) {
-        p.size=.006+Math.random()*.011
+        p.size=.008+Math.random()*.014
         p.life=.83
-        p.color.set(level.id===3?0x869da6:i%5?0xc5d4d7:0xffffff)
+        p.color.set(level.id===3?0xcde4f4:i%5?0xbdddf1:0xf4fbff)
       } else if(p.grain) {
         p.size*=snow?.58:.9
         const grain=Math.random()
         p.color.set(snow?0xc5dbed:0xaa724b).multiplyScalar(snow?.74+.35*grain:.42+1.12*grain)
       } else if(kind==='stone') {
+        p.grain=covered
         p.size*=.17+.54*Math.random()
         p.color.set(0xa9a6a1).multiplyScalar(.6+.6*Math.random())
       }
@@ -472,8 +501,13 @@ function debris(scene,streaks) {
       if(p.grain) {
         const r=p.size*Math.min(1,p.life*8)
         piece.position.copy(p.point)
-        piece.rotation.set(0,0,p.water?0:p.life*24+v.x)
-        piece.scale.set(r,r*(p.water?1.3:.76),r)
+        if(p.water) {
+          piece.quaternion.setFromUnitVectors(up,along.copy(v).normalize())
+          piece.scale.set(r,r*(1+Math.min(1.55,v.length()*.42)),r)
+        } else {
+          piece.rotation.set(0,0,p.life*24+v.x)
+          piece.scale.set(r,r*.76,r)
+        }
         piece.updateMatrix()
         grains.setMatrixAt(grains.count,piece.matrix)
         grains.setColorAt(grains.count++,p.color)
@@ -636,12 +670,30 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
     mark(hit,normal,true,false)
   }
   function impact(hit) {
-    let kind=hit.material
+    let kind=hit.material,covered=false
     // The terrain test reports snow on every map. Only change the visual material.
     if(kind==='snow' && level.id>2 && level.id<8) {
       kind=level.id===5?'sand':'stone'
-      if(!hit.normal && level.id===4 && Math.abs(hit.x-31)<1.5) kind='water'
-      if(!hit.normal && level.id===3 && (hit.x>44 || hit.z<-38)) kind='water'
+      const {x,z}=hit
+      if(!hit.normal && level.id===4 && Math.abs(x-31)<1.5) {
+        // The footbridge and the stone road cover the stream.
+        const wood=Math.abs(z+21)<=1
+        covered=wood || Math.abs(z-33)<=2.6
+        if(wood) hit=point.set(x,ground(x,z)+.09,z)
+        if(!covered) kind='water'
+      }
+      if(!hit.normal && level.id===3 && (x>44 || z<-38)) {
+        kind='water'
+        if(Math.abs(z-45)<5.7) {
+          // The concrete slip runs past the quay edge down to the water.
+          const slip=-2.9+.15/Math.cos(.17)-(x-47)*Math.tan(.17)
+          if(slip>waterHeight(x,z)) {
+            covered=true
+            kind='stone'
+            hit=point.set(x,slip,z)
+          }
+        }
+      }
     }
     if(hit.normal) normal.fromArray(hit.normal)
     else if(kind==='gear' || kind==='metal') normal.set(-hit.dx,-hit.dy,-hit.dz)
@@ -651,7 +703,8 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
       point.y=waterHeight(hit.x,hit.z)
       hit=point
     }
-    bits.scatter(hit,normal,kind)
+    // Keep dry grit in the same batch as nearby drops.
+    bits.scatter(hit,normal,kind,covered)
     if(kind==='blast') return explosion(hit)
     if(kind==='water') {
       const splash=cloud(hit,up,0xd8f3ff,.42,.54,.44,0)
@@ -712,18 +765,27 @@ export function createEffects(scene,sun,flare,{clouds,flames}) {
       if(p.age>=p.span) continue
       const f=p.age/p.span
       if(p.water) {
-        spray.draw(p.pos,f,1.08,true)
-        tint.set(level.id===3?0x7899a6:0x84b9f0)
-        // One high jet and two lower ones that lean out.
-        if(f<.58) for(const [i,lean] of [.05,.62,-.5].entries()) {
-          const h=(i?.27:.42)*Math.sin(f*5.4)
-          point.copy(p.pos)
-          point.y+=h*.36
-          smoke.add(point,i?.16:.2,h+.02,lean+.2*Math.sin(p.angle),12+(i+Math.floor(p.angle))%4,tint,.62,up,h*.39)
+        spray.draw(p.pos,f,1.46,true,p.angle)
+        if(level.id===3) tint.setRGB(1.39,1.7,1.98)
+        else tint.setRGB(.35,.74,1.2)
+        // The jet images have a common root at the waterline. Project each tilted axis into the view.
+        const t=f/.58,rise=t<1?4*t*(1-t)*(1.3-.6*t):0
+        if(f<.58) for(let i=0;i<3;i++) {
+          const a=p.angle+(i===2?2.71:i?0:1.13)+.19*Math.cos(p.angle+i)
+          const lean=(i===0?.12:i===1?.62:1.08)*(.82+.64*t)
+          const lift=i===0?1.14:i===1?.81:.57
+          const h=.036+lift*rise*(1+.14*Math.sin(p.angle-i*2)-i*t*.23)
+          const w=(i?.32:.49)*(1+.32*t)
+          along.set(Math.sin(a)*lean,1,Math.cos(a)*lean)
+          point.copy(p.pos).addScaledVector(along,h*.39)
+          along.applyQuaternion(facing)
+          const span=Math.hypot(h*along.x,h*along.y,w*along.z)
+          smoke.add(point,w,span,Math.atan2(-along.x,along.y),12+(i+Math.floor(p.angle))%4,tint,(level.id===3?.96:.82)*(1-.23*t)*(1-t*t),up,h*.39)
         }
         point.copy(p.pos)
-        point.y+=.05
-        smoke.add(point,.3+.5*f,.2,0,f,tint,.55*(1-f),up,.12,1)
+        point.y+=.045+.044*rise
+        const width=.39+.56*Math.sqrt(f)
+        smoke.add(point,width,width*.34,p.angle+.41*f,f,tint,.53*(1-f),up,.12,1)
         p.age+=dt
         continue
       }

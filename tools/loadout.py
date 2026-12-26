@@ -42,13 +42,13 @@ support, pistol_hands = shadow('Support', 'K9'), [shadow('Right'), shadow('Left'
 pistol_grip(416)
 # Dust cover with an accessory rail, and a tang above the hand.
 cut = [(window((0, t, -24), Y, Z, 5, 9, 0, .2), L, 1.2, ink, .3) for t in (512, 526, 540, 554)]
-solid([(352,-12),(578,-12),(578,-27),(568,-38),(470,-38),(452,-46),(372,-46),(352,-34)],
+solid([(352,-11.4),(578,-11.4),(578,-27),(568,-38),(470,-38),(452,-46),(372,-46),(352,-34)],
       -23, 23, poly, 1.6, wear=.55, holes=cut)
-solid(rounded([(372,-12),(352,-12),(341,-17),(329,-25),(330,-32),(343,-39),(372,-46)], [0,8,9,3,5,5,0]), -15.5, 15.5, poly, 3.2, wear=.6)
+solid(rounded([(372,-12),(352,-12),(341,-17),(329,-25),(330,-32),(343,-39),(372,-46)], [0,8,9,3,5,5,0]), -15.5, 15.5, poly, 3.2, wear=.15)
 solid([(372,-12),(354,-12),(347,-20),(352,-46),(372,-46)], -21, 21, poly, 3, wear=.5)
 # Ribs on the slope, where the web of the hand holds the frame.
 for i, (y, z) in enumerate(((331, -24.4), (334.2, -21.8), (337.4, -19.6), (340.6, -17.5), (343.8, -15.7), (347, -14.2))):
-    block((0, y, z), (25-abs(i-2.5)*2.4, 1.8, 2.4), rib, .5, .8, (X, (Y+Z*.62).normalized(), (Z-Y*.62).normalized()))
+    block((0, y, z), (25-abs(i-2.5)*2.4, 1.8, 2.4), mould, .5, .15, (X, (Y+Z*.62).normalized(), (Z-Y*.62).normalized()))
 hoop([(436,-40),(496,-40),(506,-50),(498,-74),(486,-84),(446,-84),(434,-74)],
      [(441,-44),(489,-44),(498,-52),(492,-70),(483,-78),(449,-78),(440,-71)], -7, 7, poly, (Y, Z, X), wear=.5)
 solid([(446,-40),(458,-40),(463,-54),(471,-70),(464,-72),(454,-60)], -5, 5, mould, 1, wear=.5)
@@ -82,7 +82,7 @@ trim()
 frame = take()
 
 # The slide. Its cocking grooves and ejection port are real pockets.
-section = rounded([(-28,-11),(-28,13),(-17.7,36),(17.7,36),(28,13),(28,-11)], [0,2.5,6,6,2.5,0])
+section = rounded([(-28,-11),(-28,13),(-17.7,36),(17.7,36),(28,13),(28,-11)], [0,1.8,5.5,5.5,1.8,0])
 slant = V((-23, 0, 10.3)).normalized()
 rise = Y.cross(slant)
 facet = V((-23.4, 0, 23.3))
@@ -92,24 +92,26 @@ grooves += [(window((0, t, 1.5), Y, Z, 3.4, 18, 0, 0), L, 1.7, ink, .5) for t in
 grooves += [(window(facet+Y*t, Y, rise, 12, 8.5, .45, .3), slant, 6, bare, .6) for t in (524, 541, 558)]
 grooves += [(window((x, 527, 36), Y, X, 22, 1.7, 0, 0), Z, .8, ink, .25) for x in (-8, -4, 0, 4, 8)]
 grooves += [(window((0, 468, -6.5), Y, Z, 100, 1.8, 0, .3), L, .8, dark, .3)]
-port = (window((3, 480, 0), Y, X, 58, 25, 0, .12), Z, 5, ink, .7)
-solid(section, 346, 572, flank, 1.8, (X, Z, Y), wear=.9, holes=grooves+[port])
+grooves += [(window((side*21.9, 346, z), X, Z, 5.8, 1.2, 0, 0), -Y, .55, steel, .14)
+            for z in range(-5, 16, 5) for side in sides]
+port = (window((1, 480, 0), Y, X, 58, 20, 0, .12), Z, 5, ink, .7)
+# The rear plate fits inside a shallow seat in the slide.
+cover = [(-17,-8),(-17,20),(-12,26),(12,26),(17,20),(17,-8)]
+seat = ([V((x*1.03, 346, 9+(z-9)*1.03)) for x, z in cover], -Y, .45, dark, .22)
+solid(section, 346, 572, flank, 1.5, (X, Z, Y), wear=.9, holes=grooves+[port, seat])
 solid(rounded([(-25.6,-9),(-25.6,13),(-16,33),(16,33),(25.6,13),(25.6,-9)], [0,2.5,6,6,2.5,0]), 570, 578, steel, 2.6, (X, Z, Y), wear=1)
 engrave('V9 SD', (-28, 511, -1), -Y, Z, 7, edge)
 engrave('9MM CAL.', (-28, 476, -1), -Y, Z, 4, steel)
-solid([(455,30),(505,30),(505,34.6),(459,34.6),(455,33)], -7, 13, edge, .8, wear=.7)
-block((3, 463, 34.7), (14, 1.2, .3), ink, .1)
-drum((-23.6, 452, 27), (L+Z*.6).normalized(), 1.2, 3, dark, 12, .3)
+solid([(455,30),(505,30),(505,34.6),(459,34.6),(455,33)], -8, 10, edge, .8, wear=.7)
+block((1, 463, 34.7), (14, 1.2, .3), ink, .1)
+drum(facet+Y*452+rise*4-slant*.12, slant, 1.2, 3, dark, 12, .3)
 # Rear plate: striker cover, cocking indicator and a retaining pin.
 back = (X, Z, Y)
-solid([(-17,-8),(-17,20),(-12,26),(12,26),(17,20),(17,-8)], 344.4, 347, gun, .7, back, wear=.7)
+solid(cover, 344.4, 347, gun, .7, back, wear=.7)
 solid([(-11,-4),(-11,15),(-8,19),(8,19),(11,15),(11,-4)], 343.3, 345, dark, .5, back, wear=.6)
 lathe((0, 343.4, 9), -Y, [(0,5.2),(.4,5.2),(1,4.4),(1,3,ink),(.2,2.8,ink)], steel, 18, .9, False)
 drum((0, 343.6, 9), -Y, 1, 2.2, orange, 12, .4, .1)
 pin((0, 343.4, -1), -Y, 1.9)
-for i in range(5):
-    for side in sides:
-        block((side*22.4, 345.8, -5+i*5), (6, 1.2, 1.5), dark, .3, .7)
 # Optic cover plate, notch sight and front blade.
 solid([(388,35),(446,35),(446,38),(390,38)], -15, 15, gun, .6, wear=.7)
 for side in sides:

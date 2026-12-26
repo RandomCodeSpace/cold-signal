@@ -263,7 +263,12 @@ async function build(state,rest,renderer,scene,fore,signal) {
     eyeCam.updateProjectionMatrix()
   }
   resize()
-  addEventListener('resize',resize,{signal})
+  // A phone can change the page after its resize event. Watch the page itself, or the picture looks stretched.
+  let resized=false
+  const watch=new ResizeObserver(()=>{resized=true})
+  watch.observe(document.body)
+  signal.addEventListener('abort',()=>watch.disconnect())
+  addEventListener('resize',()=>{resized=true},{signal})
   // The camera can be above the muzzle, so start slightly low and to the right.
   function impact(hit) {
     if(hit.material!=='blast') {
@@ -274,6 +279,10 @@ async function build(state,rest,renderer,scene,fore,signal) {
   }
   const projected=new T.Vector3(),calm=matchMedia('(prefers-reduced-motion: reduce)')
   function render(s,input,dt) {
+    if(resized) {
+      resized=false
+      resize()
+    }
     const p=s.player,t=s.time+(s.fall||0),pace=Math.hypot(input.x,input.z)
     walk+=dt*(p.prone?3:p.crouch?6:10)*pace
     const aim=sight(p),fall=s.fall||0

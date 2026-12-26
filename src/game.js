@@ -547,10 +547,12 @@ function joystick(x,y) {
   stick.z=-dy/length
   $('stick').firstChild.style.transform='translate('+stick.x*r+'px,'+(-stick.z*r)+'px)'
 }
-// Releasing a held action must not tap a result button that replaced it.
-$('hud').addEventListener('touchend',e=>{
-  if(!active && e.cancelable) e.preventDefault()
+// Releasing a held action must not tap a result button that replaced it. After a finger stays on a button
+// for 0.12 s, an iPhone can also send a false mouse press. That would hide the controls and close the scope.
+for(const type of ['touchstart','touchend']) $('hud').addEventListener(type,e=>{
+  if(e.cancelable) e.preventDefault()
 },{passive:false})
+const mice=matchMedia('(any-pointer: fine)') // False on a phone, so a false mouse press has no effect there.
 // Each finger and each mouse button holds one action.
 function press(e,id) {
   const mouse=e.pointerType===undefined
@@ -587,7 +589,7 @@ $('hud').addEventListener('pointerdown',e=>{
 })
 // The browser sends one pointerdown for all mouse buttons, but one mousedown for each.
 $('hud').addEventListener('mousedown',e=>{
-  if(active && s.player.hp) press(e,'mouse'+e.button)
+  if(active && s.player.hp && mice.matches) press(e,'mouse'+e.button)
 })
 document.addEventListener('mouseup',e=>fingers.delete('mouse'+e.button))
 document.addEventListener('pointermove',e=>{

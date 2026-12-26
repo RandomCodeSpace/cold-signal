@@ -2,7 +2,8 @@ import { campaign } from './levels.js'
 import { bests, better, clock, compare, forget, grade, grades, items, order, packet, read, record, setAside, store, takeBack, write } from './progress.js'
 
 // Google login needs the Firebase address of the game. Other addresses keep the offline game only.
-export const available=LOCAL || location.hostname.endsWith('.firebaseapp.com')
+// A preview address has "--" in its name. It must not change the data of a player.
+export const available=LOCAL || location.hostname.endsWith('.firebaseapp.com') && !location.hostname.includes('--')
 let cloud,opening,name='',changed=()=>{},busy,again
 let role='',requests=[],redraw=()=>{} // Role: owner, player, waiting or guest. Only the owner gets requests.
 

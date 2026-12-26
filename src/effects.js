@@ -591,21 +591,35 @@ function signal(smoke,fire,streaks,flare,t) {
   const base=flare.position
   const pulse=Math.sin(t*31)*Math.sin(t*17)
   flare.scale.setScalar(.88+.2*pulse)
+  // Let the rising smoke turn together at the flare. The wind breaks it
+  // into separate eddies higher up the column.
+  const turn=t*2.4
   for(let i=0;i<13;i++) {
-    const f=(t*.17+i/13)%1,w=.21+f*(5.5+.62*Math.sin(i*2.17+t*1.2))
-    point.set(base.x+f*f*4.4+Math.sin(i*2.1+t*1.2)*f*.91,base.y+f*6.1,base.z+Math.sin(i*1.7+t*.5)*f*.9)
+    const f=(t*.17+i/13)%1,gust=t*1.12-4.6*f
+    const w=.22+f*(5.13+.86*Math.sin(i*2.17+t*1.2)+.43*Math.cos(gust))
+    const neck=Math.max(0,1-3*f),follow=neck*neck*(3-2*neck)
+    const c=Math.cos(turn-10*f),s=Math.sin(turn-10*f)
+    const curl=.96*f*follow,free=f*(1-follow)
+    const bend=4.4+1.19*Math.sin(gust),veer=.91*Math.cos(gust)
+    point.set(base.x+f*f*bend+curl*c+Math.sin(i*2.1+t*1.2)*free*.83,
+      base.y+f*(6.1-1.5*neck*neck),base.z+f*f*veer+curl*s+Math.sin(i*1.7+t*.5)*free*.83)
     tint.setRGB(.014+f*f*.54,.39+.21*f,.09+.41*f).multiplyScalar(.82+.36*Math.sin(i*5+t*.85))
-    normal.set(8.8*f,6.1,0).normalize()
-    smoke.add(point,w,w*1.29,i*2.4+t*(i%2?.21:-.18),f,tint,Math.min(1,f*33)*(1-f*f)*(.7+.25*f),normal,point.y-base.y+.13)
+    // Aim the long axis along the tangent. Narrow the rising stem without
+    // changing its side area or its opacity.
+    const slope=.96*(follow-18*f*neck*(1-neck)),width=1-.09*follow
+    normal.set(2*f*bend-5.474*f*f*Math.cos(gust)+slope*c+10*curl*s,
+      6.1-1.5*neck*(1-9*f),2*f*veer+4.186*f*f*Math.sin(gust)+slope*s-10*curl*c).normalize()
+    smoke.add(point,w*width,w*1.29/width,i*2.4+t*(i%2?.21:-.18),f,tint,Math.min(1,f*33)*(1-f*f)*(.7+.25*f),normal,point.y-base.y+.13)
   }
-  point.copy(base)
-  point.y+=.23
+  // Anchor the first curl at the flame. Its smoke rolls more slowly than the fire.
+  normal.set(.96*Math.cos(turn),4.6,.96*Math.sin(turn)).normalize()
+  point.copy(base).addScaledVector(normal,.23)
   tint.setRGB(.034,.28,.1)
-  smoke.add(point,.34,.82,-.13*pulse,.35+.25*pulse,tint,.58)
-  tint.setRGB(.28,2.8,1.6)
+  smoke.add(point,.34,.82,t*.93,.37+.18*Math.sin(turn),tint,.58,normal)
+  tint.setRGB(.22,1.98,1.07)
   point.copy(base)
   point.y+=.11
-  fire.add(point,.23,.62,.12*pulse,.24+.13*pulse,tint,1)
+  fire.add(point,.23,.62,.12*pulse,.24+.13*pulse,tint,.83)
   for(let i=0;i<9;i++) {
     const f=(t*2+i*.37)%1
     along.set(Math.sin(i*17)*.64,2.1-f*4,Math.cos(i*5)*.48)

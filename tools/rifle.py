@@ -161,7 +161,7 @@ lathe(optic, Y, [(280,23),(284,26),(306,26),(312,24),(335,24),(345,17),(480,17),
                  (529,22.6),(530,21.6,void),(523,19)], oxide, 40, .8, False)
 drum(optic+Y*521, Y, 1.5, 19.4, glass, 32, .2, .1)
 lathe(optic, Y, [(502,24),(502.3,24.4),(504.6,24.4),(505,24)], orange, 40, .1, False)
-turn(optic, Y, [(509,23.9),(510,24.6),(523,24.6),(524,23.9)], rubber, 56, False, teeth=.8)
+turn(optic, Y, [(509,23.7),(510,24.6),(523,24.6),(524,23.9)], rubber, 56, False, teeth=.8)
 # The eyepiece fills a large part of the picture: a soft rubber lip, a steel seat and a fine knurl.
 lathe(optic, Y, [(283,19.6,void),(279,20.2,void),(277.4,21.2,iron),(276,21.8,iron),(275.4,22.6,rubber),(274.6,23.6,rubber),
                  (274.4,25.2,rubber),(275,26.8,rubber),(276.6,28,rubber),(279,28.5,rubber),(286,28.5,rubber),(288,28,rubber),
@@ -212,7 +212,7 @@ solid(rounded([(-20,53.5),(-20,92.5),(20,92.5),(20,53.5)], 6), 391.5, 430.5, oxi
 for d in (Z, -X, X):
     p = optic+411*Y
     lathe(p, d, [(18,18.4),(21,18.4),(22,17.6),(24,16.4,void),(26,16.4),(27,17.4),(34,17.4),(34.8,18.2),(35.4,18.6),(46,18.6),
-                 (47.2,17.4,body),(47.4,14.6,void),(46.8,13.8,void)], night, 40, .85, False)
+                 (47.2,17.4,body),(47.4,14.6,void),(46.8,13.4,void)], night, 40, .85, False)
     drum(p+d*45, d, 1.9, 13.7, oxide, 32, .3, .4)
     turn(p, d, [(35.6,18.45),(36.4,19.7),(44.6,19.7),(45.4,18.45)], oxide, 60, False, teeth=1.1)
     # Follow the 40 dial flats and sink both edges of the stripe into the metal.

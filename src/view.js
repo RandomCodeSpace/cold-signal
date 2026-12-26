@@ -34,19 +34,32 @@ function reflections(renderer) {
   }
 }
 
+// Worn steel has lighter vertex colours. Brass is warmer, even in the baked shadows.
+function parkerized(shader) {
+  shader.fragmentShader=shader.fragmentShader.replace('#include <metalnessmap_fragment>',`
+    #include <metalnessmap_fragment>
+    float brass=smoothstep(.045,.14,vColor.r-vColor.g);
+    float polish=max(brass,smoothstep(.018,.135,vColor.g));
+    roughnessFactor=clamp(roughnessFactor+.14-.25*polish,.2,.65);
+    metalnessFactor+=.13*polish;
+    diffuseColor.rgb=min(vec3(1.),diffuseColor.rgb*(.82+.64*polish+.2*brass));`)
+}
+
 // The curved glass reflects a strip of sky. Use the direction in view space so it slides past the seat as the gun moves.
 function coated(shader) {
   shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
-    vec3 ray=reflect(-geometryViewDir,geometryNormal);
-    float across=dot(ray.xy,vec2(.84,.54))-.22;
-    float height=dot(ray.xy,vec2(-.54,.84))+.373+pow2(across);
+    vec2 ray=reflect(-geometryViewDir,geometryNormal).xy-.045*directionalLights[0].direction.xy;
+    float across=dot(ray,vec2(.84,.54))-.216;
+    float height=dot(ray,vec2(-.54,.84))+.414+pow2(across);
     float width=max(.015,2.2*fwidth(height));
     float coating=exp2(-50.*(pow2(height)+pow2(across)));
     float sky=exp2(-400.*pow2(height-.016)-220.*pow2(across));
     float glint=exp2(-5000.*pow2(height-.008)-700.*pow2(across+.04));
     // The fill carries the chapter haze. Keep its colour separate from the strength of the muzzle flash.
     vec3 haze=hemisphereLights[0].skyColor;
-    vec3 skyLight=irradiance*pow2(haze/max3(haze));
+    // The sun dims under cover. Keep the coating visible when the sky fades.
+    float daylight=smoothstep(1.1,2.4,max3(directionalLights[0].color));
+    vec3 skyLight=daylight*irradiance*pow2(haze/max3(haze));
     outgoingLight+=irradiance*coating*vec3(.0006,.004,.007);
     outgoingLight+=skyLight*smoothstep(-width,width,height)*(sky*vec3(.018,.072,.082)+glint*vec3(.052,.145,.095));
     #include <opaque_fragment>`)
@@ -154,7 +167,7 @@ async function build(state,rest,renderer,scene,fore,signal) {
   const camera=new T.PerspectiveCamera(60,1,.05,285),eyeCam=new T.PerspectiveCamera(57,1,.015,3)
   eyeCam.position.set(-.15,.166,.018)
   const light=new T.DirectionalLight(0xfff4de,2.6)
-  light.position.set(-2,4,-2)
+  const bounce=new T.Vector3(-1,2,-1).normalize()
   const fill=new T.HemisphereLight(0xe7f4ff,0xa7c5e0,1.35)
   fore.add(light,fill)
   const maps=loadEffects()
@@ -168,6 +181,7 @@ async function build(state,rest,renderer,scene,fore,signal) {
   await compiled(renderer,rest)
   // Light the gun with the colours of the chapter, but keep it easy to see.
   const sun=scene.children.find(part=>part.isDirectionalLight)
+  const direct=Math.min(.55,.4*sun.intensity)
   light.color.lerp(sun.color,.6)
   const tint=scene.fog.color.clone()
   tint.multiplyScalar(1/Math.max(tint.r,tint.g,tint.b)).lerp(new T.Color(0xffffff),.55)
@@ -182,10 +196,11 @@ async function build(state,rest,renderer,scene,fore,signal) {
     const material=part.material
     if(!material) return
     if(material.name==='Parkerized') {
-      // The green channel averages .54 in linear light. The .7 factor gives about .38 roughness.
+      // The grain gives about .38 roughness before the adjustment for wear.
       project(part.geometry,.23)
       material.map=material.roughnessMap=world.wear
       material.color.setScalar(1.7)
+      material.onBeforeCompile=parkerized
     } else if(material.name==='Polymer') {
       // Moulded parts have a fine, shallow grain.
       project(part.geometry,.16)
@@ -238,7 +253,7 @@ async function build(state,rest,renderer,scene,fore,signal) {
   const muzzle=createMuzzle(fore,gun,eyeCam,effects)
   const from=new T.Vector3(),to=new T.Vector3()
   const heard=state.guards.map(g=>g.lastShot)
-  let walk=0,shade=1
+  let walk=0,shade=covered(state.player.x,state.player.z)?.55:1
   const weather=createWeather(scene,state.player,covered)
   let scale=1
   function resize() {
@@ -308,6 +323,8 @@ async function build(state,rest,renderer,scene,fore,signal) {
     effects.animate(dt,t,camera,s)
     renderer.clear()
     renderer.render(scene,camera)
+    // The player can cross a roof edge while the scope hides the gun.
+    shade+=((covered(p.x,p.z)?.55:1)-shade)*Math.min(1,dt*5)
     if(!input.scope) {
       for(const id in weapons) weapons[id].visible=id===p.weapon
       const reload=Math.sin(p.reload/guns[p.weapon].reload*Math.PI)
@@ -330,8 +347,12 @@ async function build(state,rest,renderer,scene,fore,signal) {
       }
       gun.rotation.set(kick*.052-reload*.36-aim.pitch*.06,reload*.26,-reload*.55-aim.roll*.7+(p.prone?.115:0)+(p.weapon==='V9'?.11:0))
       const flash=muzzle(p,age,t,camera)
-      // Dim the gun under a roof and brighten it during a shot.
-      shade+=((covered(p.x,p.z)?.55:1)-shade)*Math.min(1,dt*5)
+      // Keep the key light above the gun. Opposing directions would flip the highlights at a roof edge.
+      light.position.subVectors(sun.position,sun.target.position).transformDirection(camera.matrixWorldInverse)
+      light.position.y=Math.max(.52,light.position.y)
+      fore.environmentRotation.y=-.32*light.position.x*direct*shade
+      // At night and under a roof, more light comes from above the left hand.
+      light.position.lerp(bounce,1-direct*shade)
       light.intensity=2.6*shade
       fill.intensity=1.35*(.6+.4*shade)+flash
       fore.environmentIntensity=.85*shade

@@ -413,7 +413,17 @@ class Paint:
             self.tint = mingle(self.tint, thread, stitch*(.48+.4*lift))
 
 
-def tailor(R, share, up, look, protect=True):
+def compression(P, R, Q):
+    """Leather can gather in one direction even as it stretches across the joint."""
+    a, b = edges(Q)[0].T
+    length = np.linalg.norm(R[a]-R[b], axis=1)
+    short = step(1, .78, np.linalg.norm(P[a]-P[b], axis=1)/np.maximum(.001, length))
+    ends = np.r_[a, b]
+    count = np.bincount(ends, minlength=len(P))
+    return np.minimum(1, 2*np.bincount(ends, np.r_[short, short], len(P))/np.maximum(1, count))
+
+
+def tailor(R, share, up, pinch, look, protect=True):
     """The panels of the glove. `R` are points of the rest hand and `up` are their normals."""
     x, y, z = R.T
     p, tones = Paint(len(R)), {key: tone(color) for key, color in look.items()}
@@ -431,36 +441,58 @@ def tailor(R, share, up, look, protect=True):
     skin = step(-.5, .5, leather)
 
     # Materials: a fine knit on the back, goat leather with a pebbled grain and long soft creases on the rest.
-    grain, fine = pebbles(R, 2.6, 3), noise(R, 1.1, 5)
+    grain, fine = pebbles(R, 3.1, 3), noise(R, 1.1, 5)
     worn = cloudy(R, 21, 11)
     crease = bump(noise(R+cloudy(R, 12, 2)[:, None]*3, 11, 21), .09)*step(0, .6, noise(R, 15, 23))
-    pore = 1-np.clip(grain/.42, 0, 1)
-    # Handling polishes the ends of the thumb and fingers. Dirt stays in the palm.
-    rubbed = sum(own[f]*step(-54, -8, fingers[f][0]-fingers[f][2]) for f in LIMBS[1:])*step(-.5, .4, noise(R, 10, 45))
+    pore = 1-step(0, .38, grain)
+    # The main fold wraps around the heel of the thumb. A shorter one fans out into the palm.
+    pad = step(-9, -22, z)*step(3, 22, y)*step(78, 53, y)*(.6+.4*pinch)
+    across = x-11+.54*(y-29)+.0035*(y-34)**2+2.7*worn
+    branch = y-46+.52*(x-6)+.006*x*x+2*worn
+    tip = bump(x-16, 11)*step(1, 11, x)
+    fold = pad*(bump(across, 1.85)+.8*tip*bump(branch, 1.5))
+    roll = pad*(bump(across+4.3, 3.6)+.75*tip*bump(branch-3.6, 3.1))
+    # Raised areas polish with handling. The grain stays coarse in folds.
+    tips = sum(own[f]*step(-54, -8, fingers[f][0]-fingers[f][2]) for f in LIMBS[1:])
+    s, side, _ = fingers['thumb']
+    crown = own['thumb']*bump(side+13, 5.5)*bump(s-57, 35)
+    rubbed = np.maximum(tips, crown)*step(-.75, .38, noise(R, 10, 45))
     dirt = step(0, .7, cloudy(R, 27, 46))*(1-rubbed)
+    thread = tones['thread']*(1.23+.33*worn+.18*fine)[:, None]
     knit = np.sin(x*2*pi/2.1)*np.sin((y+.35*np.sin(x*3))*2*pi/2.3)
     p.lay(np.ones(len(R)), tones['cloth']*(1+.16*worn+.18*knit+.09*fine)[:, None], .97)
     p.h += (1-skin)*(.13*knit+.25*cloudy(R, 15, 31))
-    p.lay(skin, tones['leather']*((1+.36*worn)*(1-.32*pore)*(1-.32*crease)*(1+.08*fine)*(1+.34*rubbed)*(1-.28*dirt))[:, None], .52, .55)
-    p.h += skin*(.34*np.minimum(grain, .42)+.03*fine+.5*cloudy(R, 13, 41)-.46*crease)
-    p.rough += skin*(.17*pore+.13*crease+.1*dirt-.11*worn-.15*rubbed)
+    hide = (1+.4*worn)*(1-.38*pore)*(1-.31*crease)*(1+.1*fine)*(1+.3*rubbed)*(1-.29*dirt)
+    p.lay(skin, tones['leather']*(hide*(1-.1*pinch-.28*fold+.15*roll))[:, None], .52, .55)
+    p.h += skin*(.55*np.minimum(grain, .38)-.025+.04*fine+.5*cloudy(R, 13, 41)-.52*crease+.78*roll-.85*fold)
+    p.rough += skin*(.16*pore+.1*crease+.09*dirt-.09*worn-.12*rubbed-.06*crown+.06*fold-.055*roll)
+    del pad, across, branch, tip, fold, roll, tips, crown, rubbed, dirt, hide, knit, pore
 
     # Reinforced suede on the thumb web and the heel of the thumb.
     web = to_path(R, [(-66, 84, -14), (-53, 75, -12), (-46, 78, -4), (-41, 96, 2)])-15
     heel = np.where(z < -4, np.linalg.norm((R-(-27, 38, -33))/(20, 27, 25), axis=1)*22-22, 30)
     patch = np.minimum(web, heel)
     on = step(.6, -.6, patch)*skin
-    p.lay(on, tones['patch']*((1+.3*cloudy(R, 9, 51)+.22*noise(R, 1.5, 52))*(1-.1*crease))[:, None], .92, .6)
-    p.h += on*skin*(.35*crease-.3*np.minimum(grain, .42)+.05*noise(R, 1.5, 52))
-    p.seam(patch, fingers['thumb'][1]+.6*fingers['thumb'][0], tones['thread'], skin*step(-14, -8, web), rows=(-2.,), deep=.42)
-    p.seam(patch, np.arctan2(y-38, (x+27)*1.35)*24, tones['thread'], skin*step(-14, -8, heel)*(web > 6), rows=(-2.,), deep=.42)
+    nap, fuzz = cloudy(R, 9, 51), noise(R, 1.5, 52)
+    # The suede gathers against its sewn edge as the thumb closes.
+    slack = on*bump(x+23, 13)*step(-17, -28, z)*(.65+.35*pinch)
+    for at, slope, depth in ((51, .77, 1.), (54, .27, .78)):
+        d = y-at-slope*(x+10)+2*nap
+        p.h += slack*depth*(.78*bump(d+3.4, 2.9)-1.05*bump(d, 1.55))
+    rim = bump(patch+2.9, 2.6)
+    suede = (1+.48*nap+.32*fuzz)*(1-.14*crease-.17*pinch+.19*rim)
+    p.lay(on, tones['patch']*suede[:, None], .91-.08*nap-.11*rim, .6)
+    p.h += on*skin*(.32*crease-.42*np.minimum(grain, .38)+.1*fuzz+.39*bump(heel+3.7, 2.4))
+    p.seam(patch, fingers['thumb'][1]+.6*fingers['thumb'][0], thread, skin*(web <= heel), rows=(-2.,), deep=.42)
+    p.seam(patch, np.arctan2(y-38, (x+27)*1.35)*24, thread, skin*(heel < web), rows=(-2.,), deep=.78)
+    del web, heel, patch, on, nap, fuzz, slack, rim, suede, crease, grain
 
     # Seams between the panels, along the fingers and round the caps.
-    p.seam(leather, y*.9+x*.5+z*.3, tones['thread'], (1-own['thumb'])*step(-1, 4, y)*step(.99, .7, sum(own[f] for f in FINGERS)))
+    p.seam(leather, y*.9+x*.5+z*.3, thread, (1-own['thumb'])*step(-1, 4, y)*step(.99, .7, sum(own[f] for f in FINGERS)))
     for f in FINGERS:
         s, side, long = fingers[f]
         part = own[f]*step(.8, 1, own[f])
-        p.seam(np.maximum(np.abs(side)-15, s-(long-21)), s+np.abs(side), tones['thread'], part, deep=.8)
+        p.seam(np.maximum(np.abs(side)-15, s-(long-21)), s+np.abs(side), thread, part, deep=.8)
         for at in (45, 45+27):
             # The stretch cloth on a joint has pleats. The leather below it folds.
             j = s-at*(.84 if f == 'little' else 1)
@@ -468,12 +500,15 @@ def tailor(R, share, up, look, protect=True):
             p.h -= part*step(13, 18, np.abs(side))*.8*(bump(j-1, 1.1)+.6*bump(j+4.5, .9)+.5*bump(j-6, .9))
     s, side, long = fingers['thumb']
     thumb = own['thumb']
-    p.seam(side-9, s, tones['thread'], thumb*step(40, 50, s)*step(long-15, long-19, s), deep=.8)
-    p.seam(side+19, s, tones['thread'], thumb*step(20, 34, s)*step(long-15, long-19, s), deep=.55)
-    p.seam(s-(long-18), side, tones['thread'], thumb, rows=(-2.7,), deep=.9)
-    p.seam(s-50, side, tones['thread'], thumb*step(-15, -10, side)*step(17, 12, side), rows=(2.7,), deep=.7)
-    for at, deep in ((50, .3), (77, .35), (83, .5)):
-        p.h -= thumb*deep*bump(s-at-1.6*np.sin(side*.2)-2.5*noise(R, 9, 95), 1.9)*step(-.4, .5, noise(R, 8, 96))
+    p.seam(side-9, s, thread, thumb*step(40, 50, s)*step(long-15, long-19, s), deep=.8)
+    p.seam(side+19, s, thread, thumb*step(20, 34, s)*step(long-15, long-19, s), deep=.55)
+    p.seam(s-(long-18), side, thread, thumb, rows=(-2.7,), deep=.9)
+    p.seam(s-50, side, thread, thumb*step(-15, -10, side)*step(17, 12, side), rows=(2.7,), deep=.7)
+    joint = s-1.6*np.sin(side*.2)-2.5*noise(R, 9, 95)
+    slack = thumb*step(-.65, .42, noise(R, 8, 96))*(.75+.45*pinch)
+    for at, deep in ((45, .68), (76, .55), (83, .88)):
+        d = joint-at
+        p.h += slack*deep*(.52*bump(d-2.7, 2.2)-bump(d, 1.45))
 
     # Moulded rubber: one guard on the knuckles, a small one on each finger and one on the thumb.
     flat, guard = step(.15, .5, up[:, 2]), np.full(len(R), 30.)
@@ -484,7 +519,8 @@ def tailor(R, share, up, look, protect=True):
     guard = np.minimum(guard, np.where((x > -41) & (x < 38), np.abs(y-bar)-6.5, 30))
     rise = step(.2, -3, guard)
     ribs = .5+.5*np.cos((y-bar)*2*pi/5.2)
-    p.lay(step(.4, -.4, guard)*flat, tones['rubber']*(1+.1*worn)[:, None], .38)
+    rubber = tones['rubber']*(1+.18*worn+.08*fine)[:, None]
+    p.lay(step(.4, -.4, guard)*flat, rubber, .72-.07*worn)
     p.h += flat*(rise*(3.1+.5*ribs*step(-3, -4.5, guard))-1.1*bump(guard-1, 1))
     for f, at, wide, long, high in (('index', 24, 6.6, 9.5, 1.9), ('middle', 25, 6.6, 10, 1.9), ('ring', 24, 6.4, 9.5, 1.9),
                                     ('little', 20, 5.6, 8, 1.8), ('thumb', 61, 8., 10.5, 1.5)):
@@ -493,7 +529,7 @@ def tailor(R, share, up, look, protect=True):
         s, side, _ = fingers[f]
         d = np.where(own[f] > .3, box(side+(9 if f == 'thumb' else 0), s-at, wide, long, 3.2), 30)
         ribs = .5+.5*np.cos((s-at)*2*pi/4.6)
-        p.lay(step(.4, -.4, d)*own[f], tones['rubber']*(1+.1*worn)[:, None], .5)
+        p.lay(step(.4, -.4, d)*own[f], rubber, .57-.07*worn)
         p.h += own[f]*(step(.2, -1.8, d)*(high-.5*ribs**3*step(-1.8, -2.8, d))-.8*bump(d-.9, .9))
 
     # The cuff: a soft knit edge under a strap with a pull tab.
@@ -501,15 +537,20 @@ def tailor(R, share, up, look, protect=True):
     cuff = step(-1, -4, y)
     strap = np.abs(y+22)-11.5
     rows = np.cos((turn+.6*worn)*2*pi/3.4)*step(-1, 1, strap)
-    p.lay(cuff*(1-step(-.5, .5, leather+2)), tones['knit']*(1+.1*rows+.1*worn)[:, None], .95, 0)
+    p.lay(cuff*(1-step(-.5, .5, leather+2)), tones['knit']*(1+.14*rows+.18*worn+.09*fine)[:, None], .95)
     p.h += cuff*(1.2+.21*rows+.5*cloudy(R, 12, 61))
-    p.tint *= (1-.52*step(-33, -46, y))[:, None]
-    p.lay(step(.4, -.4, strap), tones['strap']*(1+.2*np.sin(turn*2*pi/2.2)*np.sin(y*2*pi/2.2)+.15*worn)[:, None], .82)
-    p.h += step(.3, -.9, strap)*1.9-.7*bump(strap-1, 1)+step(-1, -2, strap)*.12*np.sin(turn*2*pi/2.2)*np.sin(y*2*pi/2.2)
-    p.seam(strap+2.6, turn, tones['thread'], rows=(0,), deep=0)
+    # The strap compresses the knit under its turned edge. The ribs spring back on either side.
+    tuck = bump(strap-1.1, 1.9)*(.88+.25*worn)
+    lip = bump(strap+1.55, 1.45)
+    weave = np.sin(turn*86/30+y*.7)*np.sin(y*2*pi/2.2)
+    p.h += step(-43, -38, y)*(.62*bump(strap-4.5, 2.7)-.89*tuck)
+    p.tint *= ((1-.44*tuck)*(1-.62*step(-34, -44, y)))[:, None]
+    p.lay(step(.35, -.8, strap), tones['strap']*(1+.17*weave+.23*worn+.18*lip)[:, None], .87-.07*lip)
+    p.h += step(.7, -1.65, strap)*(1.97+.54*lip+.11*weave)
+    p.seam(strap+2.6, turn, thread, rows=(0,), deep=0)
     middle = turn+52
     tab = box(middle, y+22, 17, 9.3, 4)
-    p.lay(step(.4, -.4, tab), tones['rubber']*(1+.08*worn)[:, None], .5)
+    p.lay(step(.4, -.4, tab), rubber, .71-.07*worn)
     grip = .5+.5*np.cos((middle-9)*2*pi/3.6)
     p.h += step(.3, -1.3, tab)*2.-.8*bump(tab-1, 1)-.9*grip*step(1, 3, middle)*step(-1.8, -2.6, tab)
     mark = box(middle+9, y+22, 3.1, 5.2, 1)
@@ -553,6 +594,9 @@ def pump_grip(P):
     bend = step(68, 102, y)
     spread += pad*4.5*(1-bend)
     lift += pad*(2-7*bend)
+    # Seat the web of the thumb against the pump. Leave the wrist and tip free.
+    web = thumb*step(10, 39, y)*step(69, 47, y)*step(-35, -16, z)
+    spread += 4.2*web
     hand = step(-23, 17, y)
     return np.stack([x+spread*hand, y, z+lift*hand], 1)
 
@@ -583,6 +627,17 @@ def shadow(name, gun=None):
     return [[V(p)*.001 for p in P.tolist()], Q.tolist()]
 
 
+def thumb_pressure(P, thumb):
+    """Flatten the end of the support thumb. Keep the pad on the fore-end."""
+    x, y, z = P.T
+    tip = thumb*step(55, 76, y)
+    # The last joint slopes down. The leather spreads at its free edge under pressure.
+    height = z+.2*(y-84)
+    crown = height-15.7
+    spread = 1.35*step(-29, -39, x)*bump(height-13, 5)
+    return np.stack([x-tip*spread, y, z-tip*.38*(crown+np.hypot(crown, 1.5))], 1)
+
+
 def glove(grip, solids):
     """The glove before its details, on the third level."""
     R, share, P, Q = hand(grip)
@@ -602,7 +657,10 @@ def glove(grip, solids):
     # Leather that a weapon squeezes gets flat.
     squeezed = step(3, 7, np.linalg.norm(P-start, axis=1))
     P = mingle(P, diffuse(P, Q, 24), squeezed)
-    return R, share, mingle(P, diffuse(P, Q, 2), np.full(len(P), .7)), Q
+    P = mingle(P, diffuse(P, Q, 2), np.full(len(P), .7))
+    if grip is GRIPS['Support']:
+        P = thumb_pressure(P, share[:, 1])
+    return R, share, P, Q
 
 
 def sleeve(grip):
@@ -632,20 +690,23 @@ def sleeve(grip):
     folds = noise(np.c_[22*np.cos(e), 22*np.sin(e), 1.8*bias], 28, grip['side']+5)
     start = body+out*(2.2+(1-hem)*(3+.7*np.sin(e+.8))*(1+folds))[:, None]
     P = drape(start, body, out, flat, Q, 1.6, room, rounds=260, stiff=1.6, slack=1+.1*(1-hem)*folds)
-    # The padding holds the broad folds but softens short ripples above the hem.
-    P = mingle(P, .7*start+.3*diffuse(P, Q, 8), step(20, 36, t*long))
-    # Each diagonal crease tapers around the arm and pushes a soft roll towards the elbow.
-    gathered = step(25, 34, t*long)*step(125, 113, t*long)
-    for at, angle, tilt, span, height in ((40, -1.65, 15, 1.85, 4.), (58, -2.1, -12, 1.25, 5.4),
-                                         (63, -.1, -20, 1.6, 4.6), (97, -1.5, 18, 2.1, 5.)):
-        fade = step(np.cos(span), 1, np.cos(e-angle))
-        x = (t*long-at-tilt*np.sin(e-angle))/height
-        roll = bump(x-1, 1.45)-.44*bump(x+.7, .72)
-        P += out*(gathered*fade*height*roll)[:, None]
-    # The sewn hem stays round and flat.
-    P = mingle(P, body+out*(2.6+.8*noise(seed, 30, 9))[:, None], hem*.8)
+    # The wrist draws the hem up on one side. The cloth puckers where it leaves the seam.
+    length = t*long
+    P = mingle(P, .7*start+.3*diffuse(P, Q, 8), step(20, 36, length))
+    pull = 2.6*np.sin(e+.3)+1.1*np.sin(3*e-.5)+.8*noise(seed, 30, 9)
+    pucker = noise(np.c_[40*np.cos(e), 40*np.sin(e), length*.35], 7, 96)
+    loft = 1.6+1.7*bump(length-11, 6)-.7*bump(length-20, 2.6)+.55*pucker
+    P = mingle(P, body+out*loft[:, None], hem*.9)
+    P += d*(pull*step(70, 9, length))[:, None]+out*(2.3*pucker*bump(length-28, 11))[:, None]
+    # A short tuck at the wrist opens into a broad fold. The loose side hangs over it.
+    for at, angle, tilt, span, height in ((35, -1.82, 34, 1.09, 6.2), (29, -.58, -11, .83, 4.3),
+                                         (77, -1.62, -36, 1.35, 7.1), (105, -.43, 22, 1.12, 4.)):
+        fade = step(np.cos(span), 1, np.cos(e-angle))*step(20, 30, length)
+        x = (length-at-tilt*np.sin(e-angle)-pull)/(height*(.68+.65*fade))
+        roll = bump(x-1.1, 1.4)-.57*bump(x+.33, .57)
+        P += out*(fade*height*roll)[:, None]
     P = mingle(P, diffuse(P, Q, 2), np.full(len(P), .8))
-    lip = [P[:around]-out[:around]*a+d*b for a, b in ((1.2, -.9), (2.6, 0), (3.6, 5), (6, 13))]
+    lip = [P[:around]-out[:around]*a+d*b for a, b in ((1.5, -1.5), (3.6, -1.1), (5.6, 1.8), (9, 9))]
     P = np.r_[P, *lip]
     k = rows*around
     rims = [j, *(k+i*around+j for i in range(4))]
@@ -662,20 +723,22 @@ def weave(F, P, look):
     """Ripstop cloth with a sewn hem. `F` are cloth coordinates: round the arm, along the cloth and along the arm."""
     p, tones, (a, b, length) = Paint(len(F)), {key: tone(color) for key, color in look.items()}, F.T
     grid = np.maximum(bump((a+2.6) % 5.2-2.6, .5), bump((b+2.6) % 5.2-2.6, .5))
-    twill = np.sin((a+b)*2*pi/1.9)
-    fade = cloudy(P, 40, 91)
-    p.lay(np.ones(len(F)), tones['shell']*(1+.13*fade+.10*grid+.05*twill)[:, None], .83)
-    p.h += .17*grid+.05*twill+.25*cloudy(P, 11, 92)
-    p.rough -= .06*grid
+    # The fine ribs follow the cloth. The folded edge presses the nap flat.
+    grain = noise(P, 1.6, 94)
+    twill = np.sin((a+.65*b+.3*grain)*2*pi/3.1)
+    nap = (.55+.45*step(2, 10, length))*(.14*twill+.11*grain)
+    dye = .88+.095*cloudy(P, 40, 91)+.15*grid+nap
+    p.lay(np.ones(len(F)), tones['shell']*dye[:, None], .91-.06*grid-.16*nap)
+    p.h += .13*grid+.5*nap+.11*cloudy(P, 11, 92)
     for at in (4.5, 20.):
         p.seam(length-at, a, tones['thread'], 1., rows=(0,), deep=.35)
-    p.h -= 1.1*bump(length-20.4, 1.2)
-    p.tint *= (.22+.78*step(-2, 3, length))[:, None]
+    p.h -= .8*bump(length-20.1, 1.25)
+    p.tint *= (.18+.82*step(-2, 2, length))[:, None]
     return p
 
 
 # ---- From the detailed surface to the light mesh
-LOOK = dict(leather='3e352e', patch='242527', cloth='2b2f35', rubber='121416', thread='555451', knit='1f2226', strap='191b1e',
+LOOK = dict(leather='44342a', patch='232323', cloth='2b2f35', rubber='141618', thread='555451', knit='1c2024', strap='212225',
             mark='e0561f', dust='797975', shell='44515d')
 # The shapes that each hand holds, and where the game shows it, relative to its place in the model.
 HOLD = dict(K9=(0, 0, 0), SR4=(0, 90, 3.6), M12=(0, 27, -50))
@@ -732,12 +795,14 @@ def surfaces(name):
 def finish_surface(name, part, C, Q):
     """The surface with all details, two levels finer. The first points are those of the coarse one."""
     side = GRIPS[name]['side']
+    if part == 'glove':
+        C = np.c_[C, compression(C[:, :3], C[:, 3:6], Q)]
     for _ in range(2):
         C, Q = refine(C, Q)
     P = C[:, :3]
     if part == 'glove':
         R = C[:, 3:6]
-        p = tailor(R, C[:, 6:], normals(R, Q if side > 0 else Q[:, ::-1]), LOOK, side < 0)
+        p = tailor(R, C[:, 6:-1], normals(R, Q if side > 0 else Q[:, ::-1]), C[:, -1], LOOK, side < 0)
     else:
         p = weave(C[:, 3:], P, LOOK)
     P = P+normals(P, Q)*p.h[:, None]
@@ -747,9 +812,9 @@ def finish_surface(name, part, C, Q):
 def mesh_object(name, P, Q):
     mesh = bpy.data.meshes.new(name)
     mesh.vertices.add(len(P))
-    mesh.vertices.foreach_set('co', P.astype('f').ravel())
+    mesh.vertices.foreach_set('co', P.astype('f', copy=False).ravel())
     mesh.loops.add(Q.size)
-    mesh.loops.foreach_set('vertex_index', Q.astype('i').ravel())
+    mesh.loops.foreach_set('vertex_index', Q.astype('i', copy=False).ravel())
     mesh.polygons.add(len(Q))
     mesh.polygons.foreach_set('loop_start', np.arange(0, Q.size, Q.shape[1]).astype('i'))
     mesh.update(calc_edges=True)
@@ -924,13 +989,15 @@ def assemble():
             seams |= {(a+points, b+points) for a, b in cuts(t, *islands(part, C, Q, p, t))}
             low.append((p+(k*APART, 0, 0), t+points))
             full, gloss = np.ones(len(P)), paint.rough
-            high.append((P+(k*APART, 0, 0), F+dots, np.c_[paint.tint, full], np.stack([gloss, gloss, gloss, full], 1)))
+            # Store each finished part at Blender precision before joining the hand.
+            high.append(((P+(k*APART, 0, 0)).astype('f'), (F+dots).astype('i'),
+                         np.c_[paint.tint, full].astype('f'), np.stack([gloss, gloss, gloss, full], 1).astype('f')))
             # The support hand is farther from the eye, and the sleeve has less detail.
             scale.append(np.full(len(t), (.8 if name == 'Support' else 1)*(1 if part == 'glove' else .66)))
             owner.append(np.full(len(t), k))
             points, dots = points+len(p), dots+len(P)
-        P, F, tint, rough = join(high)
-        detailed.append((P.astype('f'), F.astype('i'), tint.astype('f'), rough.astype('f')))
+            del P, F, paint, full, gloss
+        detailed.append(join(high))
     return join(low), detailed, seams, np.concatenate(scale), np.concatenate(owner)
 
 
@@ -960,13 +1027,16 @@ def atlas(light, detailed, p, T, owner):
     for image in maps:
         image.generated_color = (0, 0, 0, 0)
         image.colorspace_settings.name = 'Non-Color'
-    for k, (P, F, tint, rough) in enumerate(detailed):
+    for k in range(len(detailed)):
+        P, F, tint, rough = detailed.pop(0)
         low = mesh_object('target', p, T[owner == k])
         low.data.uv_layers.new(name='UVMap').data.foreach_set('uv', uv[owner == k].ravel())
         low.data.materials.append(target)
         dense = mesh_object('dense', P, F)
         for name, values in (('tint', tint), ('rough', rough)):
             dense.data.attributes.new(name, 'FLOAT_COLOR', 'POINT').data.foreach_set('color', values.ravel())
+        # Blender now owns a copy. Release the arrays before Cycles builds its scene.
+        del P, F, tint, rough, values
         dense.data.materials.append(glowing('tint'))
         bake(low, dense, 'EMIT', maps[0])
         bake(low, dense, 'AO', maps[1], 48)

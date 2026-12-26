@@ -267,6 +267,8 @@ export function soldier(scene,kits,i,glow) {
   const {chest,head,arms,legs}=rig(body)
   const flash=glow(arms,.092,.036,kit.muzzle+.011,0xffbb55,1.7)
   const shadow=new T.Mesh(new T.PlaneGeometry(1.3,1.3),kits.shade)
+  // Skip the transparent corners but leave room for filtering on distant shadows.
+  shadow.geometry.boundingSphere=new T.Sphere(new T.Vector3(),.88)
   shadow.rotation.x=-Math.PI/2
   scene.add(body,shadow)
   const axis=new T.Vector3(),hip=new T.Vector3(),tilt=new T.Quaternion()

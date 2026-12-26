@@ -251,14 +251,15 @@ function display(parent,text,x,y,z,w,h,bg,fg,trace) {
 }
 // Narrow desks stretch the console. Wide desks add an equipment bay at each end.
 const consoleWidth=desk=>desk.w<1.8?desk.w:1.1
-function sign(scene,text,x,y,z,w,h,bg='#14212c',fg='#f4f3df') {
+function sign(scene,text,x,y,z,w,h,bg='#14212c',fg='#f4f3df',scale=1) {
   // The label of a desk is shown on its screen.
   const desk=blocks.find(b=>b.kind==='desk' && Math.abs(b.x-x)<.01 && Math.abs(b.z-z)<.1)
   if(desk) return display(scene,text,x,desk.y+1.345*desk.h,desk.z+.026*desk.d,.965*consoleWidth(desk)/1.1,.53*desk.h,bg,fg,level.id>6)
   // Bright coloured text is a screen. All other signs are painted: they have a frame, screws and dirt, and they need light.
   const tones=[1,3,5].map(i=>parseInt(fg.slice(i,i+2),16)),painted=Math.max(...tones)-Math.min(...tones)<96
   const wide=384,high=Math.round(wide*h/w)
-  const map=texture(wide,ctx=>{
+  const map=texture(wide*scale,ctx=>{
+    ctx.scale(scale,scale)
     ctx.fillStyle=bg
     ctx.fillRect(0,0,wide,high)
     ctx.fillStyle=fg
@@ -284,7 +285,7 @@ function sign(scene,text,x,y,z,w,h,bg='#14212c',fg='#f4f3df') {
       ctx.arc(u,v,3.2,0,7)
       ctx.fill()
     }
-  },high)
+  },high*scale)
   map.anisotropy=4
   const face=painted?new T.MeshLambertMaterial({map,emissiveMap:map,emissive:0x5c5c5c}):new T.MeshBasicMaterial({map})
   return mesh(scene,new T.PlaneGeometry(w,h),face,x,y,z)
@@ -440,6 +441,156 @@ function snowRipple(x,z) {
   return Math.sin(x*1.2+z*.6)*.035+Math.cos(z*1.8-x*.61)*.03
 }
 
+// Each cell in the two planes starts at its north-west corner.
+function cutFloor(geo,remove) {
+  const order=geo.index.array,p=geo.attributes.position
+  let count=0
+  for(let i=0;i<order.length;i+=6) {
+    const a=order[i]
+    if(remove(p.getX(a),p.getZ(a))) continue
+    for(let j=0;j<6;j++) order[count++]=order[i+j]
+  }
+  geo.setIndex(new T.BufferAttribute(order.subarray(0,count),1))
+}
+
+function shaded(geo,tint,gain) {
+  const p=geo.attributes.position,colors=[],rgb=new T.Color(tint)
+  for(let i=0;i<p.count;i++) {
+    const a=gain(p.getX(i),p.getY(i),p.getZ(i))
+    colors.push(rgb.r*a,rgb.g*a,rgb.b*a)
+  }
+  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  return geo
+}
+
+// Extend the panel back to its support. Keep the original printed face at z=0.
+function mounted(panel,depth) {
+  const {width:w,height:h}=panel.geometry.parameters
+  const geo=bevel(w,h,depth,Math.min(.006,depth/3)).translate(0,0,-depth/2)
+  const p=geo.attributes.position,uv=[]
+  // Keep the printed face as the centre while allowing for the rolled edges behind it.
+  const point=new T.Vector3()
+  let radius=0
+  for(let i=0;i<p.count;i++) {
+    point.fromBufferAttribute(p,i)
+    uv.push(.5+point.x/w,.5+point.y/h)
+    radius=Math.max(radius,point.lengthSq())
+  }
+  geo.boundingSphere=new T.Sphere(new T.Vector3(),Math.sqrt(radius))
+  geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+  panel.geometry=geo
+}
+
+// Omit the buried floor faces and the ends hidden by the roof and foundation.
+function omitFaces(box,...hidden) {
+  const order=[]
+  for(const [i,{start,count}] of box.groups.entries()) {
+    if(!hidden.includes(i)) order.push(...box.index.array.subarray(start,start+count))
+  }
+  box.clearGroups()
+  return box.setIndex(order)
+}
+
+function casing(w,h,d,tint) {
+  const shell=new T.BoxGeometry(w,h,d,1,2,1),p=shell.attributes.position
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
+    if(y<0) p.setXYZ(i,x-Math.sign(x)*.013,y,z-Math.sign(z)*.013)
+    else if(!y) p.setY(i,-h/2+.014)
+  }
+  shell.computeVertexNormals()
+  return shaded(shell,tint,(_,y)=>y< -h/2+.007?.65:y<0?1.28:.81)
+}
+
+function roofCap(cap,snowy,x,y,z,w,h,d) {
+  if(!snowy) {
+    cap.shape(casing(w,h,d,0x939ea9).rotateX(Math.PI),null,x,y,z,1,1,1)
+    return
+  }
+  const snow=bevel(w,h,d,h*.25,Math.ceil(w/2.4)),p=snow.attributes.position
+  for(let i=0;i<p.count;i++) {
+    const u=x+p.getX(i),v=z+p.getZ(i),a=p.getY(i)
+    if(a>0) p.setY(i,a-Math.max(0,.008+.009*Math.sin(2.1*u+v)+.006*Math.cos(3.4*v-u)))
+  }
+  cap.shape(snow,0xffffff,x,y,z,1,1,1)
+}
+
+function wallStrip() {
+  const fold=new T.PlaneGeometry(1,1,3,1).toNonIndexed(),p=fold.attributes.position
+  for(let i=0;i<p.count;i++) {
+    const u=p.getX(i),edge=Math.abs(u)>.4
+    p.setXYZ(i,edge?u:u*1.84,p.getY(i),edge?-.007:.029)
+  }
+  fold.computeVertexNormals()
+  return shaded(fold,0x52626d,(x,y,z)=>(z<0?.42:x<0?1.19:.91)*(y<0?.61:1))
+}
+
+function roofBlade() {
+  const blade=new T.PlaneGeometry(2,1,1,2),p=blade.attributes.position
+  for(let i=0;i<p.count;i++) {
+    const y=p.getY(i)
+    p.setXYZ(i,p.getX(i),y>0?.036:y<0?-.033:-.014,y>0?-.024:.025)
+  }
+  blade.computeVertexNormals()
+  return shaded(blade,0x283641,(_,y)=>y>0?.56:y<-.02?.73:1.56)
+}
+
+function roomFloor(cement,x,z,w,d,tint) {
+  // On a steel deck only the bottom 5 mm of the cabin sits below the tread.
+  const depth=level.id===7?.04:.1
+  const slab=new T.BoxGeometry(w,depth,d,3,1,3),p=slab.attributes.position
+  for(let i=0;i<p.count;i++) {
+    const u=p.getX(i),v=p.getZ(i)
+    if(Math.abs(u)<w*.4) p.setX(i,Math.sign(u)*(w/2-.62))
+    if(Math.abs(v)<d*.4) p.setZ(i,Math.sign(v)*(d/2-.62))
+  }
+  shaded(slab,tint,(u,y,v)=>y<0?.46:(Math.abs(u)>w/2-.1 || Math.abs(v)>d/2-.1)?.52:1.06)
+  cement.shape(omitFaces(slab,3),null,x,.03-depth/2,z,1,1,1)
+}
+
+// Paint the bands on the same concrete as the walls, with a dark foot and a shaded soffit.
+function roomWall(cement,x,y,z,w,h,d,buried) {
+  const span=!buried && Math.max(w,d)>3?2:1
+  const shell=new T.BoxGeometry(w,5,d,w>d?span:1,5,d>w?span:1)
+  const wall=(buried?shell:omitFaces(shell,2,3)).translate(0,2.5,0).toNonIndexed()
+  const p=wall.attributes.position,colors=[]
+  const stops=buried?[0,.28,2.4,3.24,3.46,h]:[level.id===7?-.01:-.07,.16,.84,h-.74,h-.56,h]
+  const body=new T.Color(buried?0x949ba3:0xd2dce1),skirt=new T.Color(0x778592)
+  const band=new T.Color(buried?0x368ed0:paint).lerp(body,.033).multiplyScalar(2.85)
+  for(let i=0;i<p.count;i+=3) {
+    const row=(p.getY(i)+p.getY(i+1)+p.getY(i+2))/3
+    const tint=row>=3 && row<4?band:!buried && row<2?skirt:body
+    for(let j=i;j<i+3;j++) {
+      const k=p.getY(j),u=p.getX(j),v=p.getZ(j),lip=!buried && k<=2?.012:0
+      const end=span>1 && Math.abs(w>d?u:v)>.1
+      const corner=end?(indoors(x+u,z+v)?.73:.88):1
+      const a=corner*(k===0?.41:k===5?.65:k===1?.88:1)
+      p.setXYZ(j,u+Math.sign(u)*lip,stops[k],v+Math.sign(v)*lip)
+      colors.push(tint.r*a,tint.g*a,tint.b*a)
+    }
+  }
+  wall.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  cement.shape(wall,null,x,y,z,1,1,1)
+}
+
+function bunkerFloor(cement) {
+  const across=[-5,-4.38,-2,-1.41,0,1.41,2,4.38,5],along=[-6,-5.31,-4,-2.5,-1,1,2,2.6,6,9.3,10]
+  const slab=new T.PlaneGeometry(1,1,across.length-1,along.length-1)
+  const p=slab.attributes.position
+  for(let i=0;i<p.count;i++) {
+    const x=across[i%across.length],z=along[i/across.length|0]
+    p.setXYZ(i,z===10?Math.round(x):x,ground(21,z)+.02*Math.min(1,(10-z)/8),z)
+  }
+  cutFloor(slab,(x,z)=>z>=2 && (x< -2 || x>=2))
+  slab.computeVertexNormals()
+  shaded(slab,0x92999d,(x,y,z)=>{
+    const edge=Math.abs(x)>4.9 || z===-6 || z>=2 && Math.abs(x)>=2
+    const underStrip=Math.hypot(Math.abs(x)-2,Math.min(Math.abs(z+4),Math.abs(z+1),Math.abs(z-1)))
+    return (edge?.48:1)*(.94+.47*T.MathUtils.smoothstep(z,1,10)+.25/(1+underStrip*underStrip))
+  })
+  cement.shape(slab,null,21,0,0,1,1,1)
+}
+
 function terrain(scene,rng,map,branches,nature,bark,sprays) {
   const wide=level.east+111,deep=level.south+118,cx=(level.east-31)/2,cz=(level.south-38)/2
   // One metre between the points in the play area. The land outside needs fewer points.
@@ -475,12 +626,16 @@ function terrain(scene,rng,map,branches,nature,bark,sprays) {
       colors.push(.84*shade,.92*shade,shade)
     }
   }
+  // The ramp and the bunker floor share one concrete surface instead of snow.
+  if(level===blackwing) cutFloor(geo,(x,z)=>
+    x>=16 && x<26 && z>=-6 && z<2 || x>=19 && x<23 && z>=2 && z<10)
   // The full grid used two random values for each point. Skip the rest, so that the trees keep their places.
   for(let i=pos.count*2;i<(wide+1)*(deep+1)*2;i++) rng()
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   geo.computeVertexNormals()
   map.repeat.set(wide/5,deep/5)
   const material=surface(map,true,level.id===5?finishes.sand:finishes[map.name])
+  if(nature) material.defines.SNOW=''
   if(level===kestrel) material.defines.FROZEN=''
   material.aoMap=groundShading(wide,deep,cx,cz)
   material.emissive.set(level===blackwing?0x151f31:0x434c56)
@@ -550,6 +705,81 @@ function terrain(scene,rng,map,branches,nature,bark,sprays) {
   }
   const forest=mesh(scene,mergeGeometries(trees),new T.MeshBasicMaterial({map:branches,color:level===blackwing?0x344361:0x93a3ad,side:T.DoubleSide,alphaTest:.34}))
   forest.castShadow=true
+  return land
+}
+
+// Index just the ground and drift triangles below the six patches. The snow grid
+// outside the fence has larger cells and can differ from ground() by over a metre.
+function grassSurface(land,patches) {
+  const p=land.attributes.position,order=land.index.array,rows={}
+  for(const [x,z] of patches) for(let j=z-2;j<=z+2;j++) {
+    const row=rows[j]??={}
+    for(let i=x-3;i<=x+3;i++) row[i]=[]
+  }
+  for(let k=0;k<order.length;k+=3) {
+    const a=order[k],b=order[k+1],c=order[k+2],az=p.getZ(a),bz=p.getZ(b),cz=p.getZ(c)
+    for(let j=Math.floor(Math.min(az,bz,cz));j<=Math.max(az,bz,cz);j++) {
+      const row=rows[j]
+      if(!row) continue
+      const ax=p.getX(a),bx=p.getX(b),cx=p.getX(c)
+      for(let i=Math.floor(Math.min(ax,bx,cx));i<=Math.max(ax,bx,cx);i++) row[i]?.push(k)
+    }
+  }
+  const ray=new T.Ray(new T.Vector3(),new T.Vector3(0,-1,0)),hit=new T.Vector3()
+  const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3()
+  return (x,z)=>{
+    ray.origin.set(x,32,z)
+    let y=-Infinity
+    for(const k of rows[Math.floor(z)][Math.floor(x)]) {
+      a.fromBufferAttribute(p,order[k])
+      b.fromBufferAttribute(p,order[k+1])
+      c.fromBufferAttribute(p,order[k+2])
+      if(ray.intersectTriangle(a,b,c,false,hit)) y=Math.max(y,hit.y)
+    }
+    return y
+  }
+}
+
+function winterGrass(batch,rng,land) {
+  const patches=[[-8,46],[9,43],[-18,36],[21,39],[-10,27],[9,26]]
+  const snow=grassSurface(land,patches)
+  const points=[],colors=[],indices=[]
+  const straw=[0x997e56,0xb19769,0x88744f].map(t=>new T.Color(t))
+  function vertex(x,y,z,tint,light) {
+    points.push(x,y,z)
+    colors.push(tint.r*light,tint.g*light,tint.b*light)
+  }
+  for(const [x,z] of patches) {
+    for(let i=0;i<32;i++) {
+      const a=x+rng()*6-3,c=z+rng()*4-2,lean=rng()*.5,h=Math.max(.018,rng()*.76)
+      const tint=straw[i%3],phase=3.1*a-4.7*c,flex=.37+lean*2.2+.54*Math.cos(phase)
+      const foot=snow(a,c),slant=.22+.21*Math.cos(phase*1.7)+Math.max(0,.45-h*2)
+      // A folded blade starts upright. Its outer part bows down to a single point.
+      for(let j=0;j<=5;j++) {
+        const t=j/5,s=t*(t+slant*(1-t)),k=points.length/3
+        const u=a+lean*s,v=c+.1*s+.117*Math.sin(phase)*t*(1-t)
+        const y=j?Math.max(foot,snow(u,v))+h*t*(1+flex*(1-t)):foot-.023
+        const light=.41+.79*Math.sqrt(t)
+        if(j===5) {
+          vertex(u,y,v,tint,light)
+          indices.push(k-3,k-2,k,k-2,k-1,k)
+          break
+        }
+        const w=(.0076+.0014*Math.sin(phase))*(1-.76*t*t)
+        const dx=w*Math.cos(phase+t),dz=w*Math.sin(phase+t)
+        vertex(u-dx,y,v-dz,tint,light*.87)
+        vertex(u-dz*.36,y,v+dx*.36,tint,light*1.12)
+        vertex(u+dx,y,v+dz,tint,light)
+        if(j) for(const p of [k,k+1]) indices.push(p-3,p-2,p,p,p-2,p+1)
+      }
+    }
+  }
+  const blades=new T.BufferGeometry()
+  blades.setAttribute('position',new T.Float32BufferAttribute(points,3))
+  blades.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  blades.setIndex(indices)
+  blades.computeVertexNormals()
+  batch.shape(blades,null,0,0,0,1,1,1)
 }
 
 function gravel(stone,rng,{x,z,w,d},chip) {
@@ -561,27 +791,46 @@ function gravel(stone,rng,{x,z,w,d},chip) {
   }
 }
 
-function tower(batch,x,y,z,height) {
-  batch.box(steel,x,y+height/2,z,.21,height,.21)
+// Keep the feet on the plinth. Each bay tapers to meet the four legs of the one above.
+function tower(b,x,y,z,height,footX=1.3,footZ=1.3,opening=0) {
+  const tube=new T.CylinderGeometry(1,1,1,8,1,true)
+  const brace=omitFaces(new T.BoxGeometry(),2,3)
+  const tip=omitFaces(new T.CylinderGeometry(.037,.062,1,8),2)
+  function strut(geo,tint,x,y,z,u,v,t,w) {
+    const dir=new T.Vector3(u-x,v-y,t-z),length=dir.length()
+    b.shape(geo,tint,(x+u)/2,(y+v)/2,(z+t)/2,w,length,w,new T.Quaternion().setFromUnitVectors(up,dir.normalize()))
+  }
+  function panel(x,y,z,w,h,d,color) {
+    const skin=shaded(bevel(w,h,d,.024),color,(_,v,t)=>v<0?.65:t>0?1.22:1)
+    b.shape(skin,null,x,y,z,1,1,1)
+  }
+  panel(x,y+height/2,z,.21,height,.21,steel)
+  // The broadcast mast has a vertical first bay. Its front ties clear the equipment doors.
+  const start=opening?3:0
   for(let i=0;i<height;i+=3) {
-    const r=1.3-i/height, next=1.3-(i+3)/height
-    const color=i%6?0x677583:paint
-    for(const side of [-1,1]) {
-      for(const dir of [-1,1]) {
-        batch.beam(color,x+r*side,y+i,z+r*dir,x+next*side,y+i+3,z+next*dir,.085)
-        batch.beam(color,x+r*side,y+i,z+r*dir,x-next*side,y+i+3,z+next*dir,.046)
-        batch.beam(color,x+r*side,y+i,z+r*dir,x+next*side,y+i+3,z-next*dir,.046)
+    const lo=Math.max(i-start,0)/(height-start),hi=(i+3-start)/(height-start)
+    const rx=footX-(footX-.3)*lo,rz=footZ-(footZ-.3)*lo
+    const ux=footX-(footX-.3)*hi,uz=footZ-(footZ-.3)*hi
+    const color=i%6?0x677583:paint,base=y+i || -.01,top=y+i+3
+    for(const a of [-1,1]) {
+      for(const c of [-1,1]) {
+        const X=x+rx*a,Z=z+rz*c
+        strut(tube,color,X,base,Z,x+ux*a,top,z+uz*c,.085)
+        const sill=opening && !i && c>0?opening:base
+        strut(brace,color,X,sill,Z,x-ux*a,top,z+uz*c,.081)
+        strut(brace,color,X,base,Z,x+ux*a,top,z-uz*c,.081)
       }
-      batch.box(color,x,y+i,z+r*side,r*2,.1,.1)
-      batch.box(color,x+r*side,y+i,z,.1,.1,r*2)
+      const sill=opening && !i && a>0?opening:y+i
+      strut(brace,color,x-rx,sill,z+rz*a,x+rx,sill,z+rz*a,.1)
+      strut(brace,color,x+rx*a,y+i,z-rz,x+rx*a,y+i,z+rz,.1)
     }
   }
   for(const side of [-1,1]) {
-    batch.beam(steel,x,y+height-2,z,x+side*1.06,y+height-2,z,.06)
-    batch.box(white,x+side*1.06,y+height-2,z,.21,2.14,.36)
+    strut(brace,steel,x,y+height-2,z,x+side*1.06,y+height-2,z,.106)
+    panel(x+side*1.06,y+height-2,z,.21,2.14,.36,white)
   }
-  batch.box(steel,x,y+height,z,1.3,.3,1.3)
-  batch.beam(white,x,y+height,z,x,y+height+1.5,z,.06)
+  panel(x,y+height,z,1.3,.3,1.3,steel)
+  strut(tip,white,x,y+height,z,x,y+height+1.5,z,1)
 }
 
 function radar(scene) {
@@ -589,15 +838,33 @@ function radar(scene) {
   const dish=group(pivot)
   dish.rotation.x=-.92
   const b=batch(dish)
-  const bowl=new T.LatheGeometry(Array.from({length:9},(_,i)=>new T.Vector2(i*.61,i*i*.025)),36)
-  b.shape(bowl,0x778a94,0,0,0,1,1,1)
-  for(let i=0;i<24;i++) {
-    const x=4.88*Math.sin(i*Math.PI/12),z=4.88*Math.cos(i*Math.PI/12)
-    b.beam(steel,0,-.7,0,x,1.6,z,.073)
-    b.beam(white,x,1.6,z,4.88*Math.sin((i+1)*Math.PI/12),1.6,4.88*Math.cos((i+1)*Math.PI/12),.07)
-    if (i%6===0) b.beam(steel,x,1.6,z,0,4.8,0,.085)
+  const bowl=new T.LatheGeometry(Array.from({length:9},(_,i)=>new T.Vector2(i*.61,i*i*.025)),72)
+  shaded(bowl,0x9baab1,(x,y,z)=>.86+y*.13-z*.028)
+  b.shape(bowl,null,0,0,0,1,1,1)
+  const rim=new T.LatheGeometry([[4.813,1.55],[4.837,1.656],[4.929,1.656],[4.95,1.54],[4.84,1.515],[4.813,1.55]]
+    .map(([x,y])=>new T.Vector2(x,y)),3,0,Math.PI/12)
+  shaded(rim,0xbac5ce,(_,y)=>y>1.6?1.18:.74)
+  // Each rib follows the same eight chords as the bowl. The top is against the skin.
+  const rib=new T.BoxGeometry(.087,1,4.88,1,1,8),p=rib.attributes.position
+  const cuts=rib.groups,order=rib.index.array
+  rib.setIndex([...order.slice(0,cuts[2].start),...order.slice(cuts[3].start,cuts[4].start),...order.slice(cuts[5].start)])
+  for(let i=0;i<p.count;i++) {
+    const r=Math.max(.18,p.getZ(i)+2.44),f=r/4.88
+    const top=r<.61?r*.025/.61:1.6*f*f
+    p.setXYZ(i,p.getX(i),top-(p.getY(i)<0?.069+.31*(1-f):0),r)
   }
-  b.box(black,0,4.8,0,.65,1,.65)
+  rib.computeVertexNormals()
+  shaded(rib,0x677987,(x,y,z)=>.78+.05*z+(x>0?.1:0))
+  for(let i=0;i<24;i++) {
+    const a=i*Math.PI/12,turn=new T.Quaternion().setFromAxisAngle(up,a)
+    b.shape(rib,null,0,0,0,1,1,1,turn)
+    b.shape(rim,null,0,0,0,1,1,1,turn)
+    if(i%6===0) b.beam(steel,4.88*Math.sin(a),1.6,4.88*Math.cos(a),0,4.8,0,.068)
+  }
+  const feed=new T.LatheGeometry([[0,4.3],[.29,4.3],[.325,4.34],[.325,4.42],[.224,4.6],[.224,5.22],[.18,5.3],[0,5.3]]
+    .map(([x,y])=>new T.Vector2(x,y)),16)
+  shaded(feed,0x2d3a43,(_,y)=>y<4.33?.39:y<4.52?2.12:1)
+  b.shape(feed,null,0,0,0,1,1,1)
   b.finish()
   return pivot
 }
@@ -732,7 +999,7 @@ function ceilingStrip(glass,tint,x,y,z,w,h,d) {
 
 function supplyRoom(scene,{x,z,w,d,h,door,cache},b,glass,cement,supplies,place,{Shutter}) {
   const teal=0x52ffd7
-  cement.box(0x8d9698,x,.025,z,w,.05,d)
+  roomFloor(cement,x,z,w,d,0x969e9e)
   // The lining extends 1 cm below the black roof. Bake the spill from the strip into its underside.
   const lining=new T.PlaneGeometry(w-.1,d-.1,6,4).rotateX(Math.PI/2),{position}=lining.attributes,colors=[]
   const warm=new T.Color(0xffdfb2)
@@ -744,7 +1011,7 @@ function supplyRoom(scene,{x,z,w,d,h,door,cache},b,glass,cement,supplies,place,{
   lining.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   cement.shape(lining,null,x,h-.13,z,1,1,1)
   for(const side of [-1,1]) b.box(steel,x+side*w*.3,h-.12,z,.09,.1,d-.2)
-  b.box(black,door.x,(h+2.45)/2,door.z,1.86,h-2.45,.28)
+  b.shape(omitFaces(casing(1.86,h-2.45,.28,0x28353f),2),null,door.x,(h+2.45)/2,door.z,1,1,1)
   place('Frame',door.x,0,door.z)
   glass.box(teal,door.x,2.482,door.z+.3,1.75,.045,.03)
   // The shutter slides inside the wall. The case remains after collection.
@@ -753,10 +1020,10 @@ function supplyRoom(scene,{x,z,w,d,h,door,cache},b,glass,cement,supplies,place,{
   sign(shutter,'+ SUPPLY',0,1.42,.125,1.21,.42,'#103732','#8affdc')
   place('Shelf',x,0,cache.z)
   ceilingStrip(glass,0xffe6bd,x,h-.16,z,2.7,.1,.36)
-  sign(scene,'FIELD SUPPLIES',x,2.19,z-d/2+.15,2.53,.48)
+  mounted(sign(scene,'FIELD SUPPLIES',x,2.19,z-d/2+.15,2.53,.48),.024)
   const stock=group(scene,x,.9,cache.z)
   stock.add(supplies.clone())
-  glow(stock,0,-.2,.54,teal,.72).material.opacity=.45
+  panelGlow(stock,0,-.2,.54,.92,.4,teal,.43)
   return {shutter,stock}
 }
 
@@ -857,11 +1124,11 @@ function boards() {
 }
 
 function bridgeDeck(wood) {
-  const plank=new T.BoxGeometry(5.4,.18,.388,2,1,3).translate(0,-.025,0)
+  const plank=new T.BoxGeometry(5.4,.18,.384,2,1,3).translate(0,-.025,0)
   const p=plank.attributes.position
   for(let i=0;i<p.count;i++) {
     const z=p.getZ(i)
-    if(Math.abs(z)<.18) p.setZ(i,Math.sign(z)*.186)
+    if(Math.abs(z)<.18) p.setZ(i,Math.sign(z)*.184)
     else if(p.getY(i)>0) p.setY(i,p.getY(i)-.008)
   }
   plank.computeVertexNormals()
@@ -883,13 +1150,21 @@ function finishDeck(wood) {
   }
 }
 
+// One colour per ring lets the base darken where it meets the ground.
+function turned(profile,n) {
+  const geo=new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r,y)),n),colors=[]
+  for(let i=0;i<=n;i++) for(const [,,color] of profile) new T.Color(color).toArray(colors,colors.length)
+  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  if(!profile.at(-1)[0]) {
+    // The last ring closes at a point, so only half of its triangles have area.
+    const step=(profile.length-1)*6
+    geo.setIndex(Array.from(geo.index.array).filter((_,i)=>i%step<step-3))
+  }
+  return geo
+}
+
 function bridgeLens() {
-  const profile=[[.48,-.5,0x693d1e],[.5,-.39,0xf68c26],[.49,.16,0xffd578],[.4,.4,0xffbc46],[0,.5,0xffe5a0]]
-  const lens=new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r,y)),12)
-  const colors=[]
-  for(let i=0;i<=12;i++) for(const [,,color] of profile) new T.Color(color).toArray(colors,colors.length)
-  lens.setAttribute('color',new T.Float32BufferAttribute(colors,3))
-  return lens
+  return turned([[.48,-.5,0x693d1e],[.5,-.39,0xf68c26],[.49,.16,0xffd578],[.4,.4,0xffbc46],[0,.5,0xffe5a0]],12)
 }
 
 function river(scene,b,glass,wood,{Kite,Rotor,Fan}) {
@@ -898,7 +1173,7 @@ function river(scene,b,glass,wood,{Kite,Rotor,Fan}) {
   for(const [kind,x,y,z,w,h,d] of kestrel.bridgeRails) {
     if(kind==='lamp') {
       glass.shape(lens,null,x,y,z,w,h,d)
-      const light=glow(scene,x,y+.04,z,0xff912d,2.5)
+      const light=glow(scene,x,y+.05,z,0xff912d,2.5)
       light.material.opacity=.52
       light.onBeforeRender=faceLamp
     } else if(kind==='bar') {
@@ -909,14 +1184,19 @@ function river(scene,b,glass,wood,{Kite,Rotor,Fan}) {
       if(z<114.5) b.beam(steel,x,-.14,z,x,-2.85,z+2.875,.09)
     }
   }
+  // Keep the paper sleeve and hot tip concentric with the tilted casing.
+  const casing=turned([[.033,-.446,0x5b251c],[.035,-.32,0xad3722],[.035,-.038,0xc64927],
+    [.033,-.003,0x60211c],[.02,0,0x471511]],10)
+  const band=turned([[.034,-.122,0x987970],[.037,-.118,0xddd4c5],[.037,-.073,0xf3e9d3],[.034,-.07,0x94756c]],10)
+  const tip=turned([[.026,-.006,0xff772a],[.025,.031,0xffdfb1],[0,.067,0xfff5d4]],10)
   for(const side of [-1,1]) {
+    const tilt=new T.Quaternion().setFromUnitVectors(up,new T.Vector3(side*.05,.44,.03).normalize())
     for(const z of [169,179]) {
-      const a=3+side*4.25,y=ground(a,z)
-      // A burning signal flare in the snow.
-      b.beam(0x9c3a26,a,y-.08,z,a+side*.05,y+.36,z+.03,.035)
-      b.beam(0xe6e0d0,a+side*.036,y+.24,z+.02,a+side*.042,y+.29,z+.024,.039)
-      glass.box(0xffd9b0,a+side*.054,y+.39,z+.032,.05,.07,.05)
-      burn(scene,a+side*.06,z+.03,.46,0xff4f20,3)
+      const a=3+side*4.25,x=a+side*.05,y=ground(a,z)+.36
+      b.shape(casing,null,x,y,z+.03,1,1,1,tilt)
+      b.shape(band,null,x,y,z+.03,1,1,1,tilt)
+      glass.shape(tip,null,x,y,z+.03,1,1,1,tilt)
+      burn(scene,a+side*.06,z+.03,.46,0xff4f20,3).onBeforeRender=faceLamp
     }
   }
   // A departing utility helicopter marks the drop site.
@@ -932,24 +1212,6 @@ function river(scene,b,glass,wood,{Kite,Rotor,Fan}) {
     Rotor.rotation.y=t*33
     Fan.rotation.x=t*49
   }
-}
-
-// Keep chips and rust on the siding, but take out the lighting of its vertical
-// ridges. The real folds of the container cast their own shadows.
-function enamel(siding) {
-  const map=texture(512,(ctx,n)=>{
-    ctx.drawImage(siding.image,0,0,n,n)
-    const pixels=ctx.getImageData(0,0,n,n),rgb=pixels.data
-    for(let x=0;x<n;x++) {
-      let mean=0
-      for(let i=x*4;i<rgb.length;i+=4*n) mean+=rgb[i+1]/n
-      for(let i=x*4;i<rgb.length;i+=4*n) for(let j=i;j<i+3;j++) rgb[j]=130+.84*(rgb[j]-mean)
-    }
-    ctx.putImageData(pixels,0,0)
-  })
-  map.wrapS=map.wrapT=T.RepeatWrapping
-  map.anisotropy=4
-  return map
 }
 
 // One long side and one end. Fold the sheet at the existing ribs and leave
@@ -969,7 +1231,7 @@ function cargoWall(length,color,doors) {
     const j=i%profile.length,[x,z]=profile[j],y=position.getY(i)
     position.setXYZ(i,x,y,z)
     const fold=doors && (j===2 || j===3)?.16:z>1.5?1.4:z===1.474?.76:1.12
-    const shade=(y>0?1.24:.84)*fold
+    const shade=(y>0?1.12:.89)*fold
     colors.push(tint.r*shade,tint.g*shade,tint.b*shade)
   }
   sheet.setAttribute('color',new T.Float32BufferAttribute(colors,3))
@@ -1008,9 +1270,9 @@ function freight(scene,b,glass,metal,truck) {
         wall.rotateY((w>d?Math.PI:Math.PI/2)+(doors?0:Math.PI))
         metal.shape(wall,null,x,y,z,1,1,1)
       }
-      const frame=new T.Color(steel).lerp(new T.Color(color),.16)
+      const frame=new T.Color(0x687783).lerp(new T.Color(color),.25)
       for(const side of [-1,1]) {
-        b.shape(rail,frame,x,y+side*1.325,z,1,1,1)
+        metal.shape(rail,frame,x,y+side*1.325,z,1,1,1)
         if(w>d) b.shape(bar,null,x+w/2,y,z+side*.72,1,1,1)
         else b.shape(across,null,x+side*.72,y,z+d/2,1,1,1)
       }
@@ -1039,16 +1301,41 @@ function freight(scene,b,glass,metal,truck) {
   const light=new T.PointLight(0xff471b,6,5)
   light.position.set(73.6,3.2,7)
   scene.add(light)
+  const pole=shaded(new T.CylinderGeometry(.095,.13,8.16,12,2,true),0x586878,(_,y)=>y<0?.47:y>0?1.46:1)
+  const hood=shaded(bevel(1.9,.62,.45,.035),0x293541,(_,y)=>y<-.25?1.55:1)
+  // Both opal faces sit just proud of the metal. The rim hides their edges.
+  const panes=omitFaces(new T.BoxGeometry(1.78,.49,.454,4,2),0,1,2,3)
+  shaded(panes,0xffefc6,(x,y)=>1.33-.56*x*x-8*y*y)
   for(const [x,z] of [[62,10],[51.8,-14.9],[37,10],[74,-23]]) {
-    b.beam(steel,x,0,z,x,8.4,z,.13)
-    b.box(black,x,8.32,z,1.9,.62,.45)
-    glass.box(0xfff1c2,x,8.28,z,1.78,.49,.51)
-    glow(scene,x+.4,8.27,z,0xffb260,6.3)
+    b.shape(pole,null,x,4.07,z,1,1,1)
+    b.shape(hood,null,x,8.32,z,1,1,1)
+    glass.shape(panes,null,x,8.3,z,1,1,1)
+    glow(scene,x+.4,8.27,z,0xffb260,6.3).onBeforeRender=faceLamp
   }
   const flood=new T.PointLight(0xffb865,130,27)
   flood.position.set(53,7,1)
   scene.add(flood)
-  sign(scene,'DISPATCH  /  04',48,2.33,-15.45,6,1.12,'#95341b')
+  mounted(sign(scene,'DISPATCH  /  04',48,2.33,-15.45,6,1.12,'#95341b','#f4f3df',3),.042)
+}
+
+function runwayWear(ctx) {
+  const {width,height}=ctx.canvas,pixels=ctx.getImageData(0,0,width,height),a=pixels.data
+  let seed=1357
+  // The aggregate shows through the paint. The same sealed joints cross every stripe.
+  for(let z=0,i=0;z<height;z++) for(let x=0;x<width;x++,i+=4) {
+    seed=Math.imul(seed,1664525)+1013904223|0
+    const grit=(seed>>>24)/255,joint=Math.max(x%128,z%128)
+    const pigment=a[i]>140 && grit<.045?.69:.9+.2*grit
+    const gain=pigment*(joint===127?.64:joint===126?.9:1)
+    for(let c=i;c<i+3;c++) a[c]*=gain
+  }
+  ctx.putImageData(pixels,0,0)
+}
+
+function hangarPaint(b,x,z,w,d,tint) {
+  const line=new T.PlaneGeometry(w,d,w>d?2:1,d>w?Math.ceil(d/.65):1).rotateX(-Math.PI/2)
+  shaded(line,tint,(u,_,v)=>.93-.42*Math.sin(46*u+7*v+3*x+z)**6)
+  b.shape(line,null,x,.063,z,1,1,1)
 }
 
 function airbase(scene,b,glass,cement,rng,place,umbra) {
@@ -1058,41 +1345,53 @@ function airbase(scene,b,glass,cement,rng,place,umbra) {
     ctx.fillRect(0,0,512,2048)
     for(let x=0;x<512;x+=128) for(let z=0;z<2048;z+=128) {
       ctx.fillStyle='rgba(212,222,232,'+rng()*.09+')'
-      ctx.fillRect(x,z,126,126)
+      ctx.fillRect(x,z,128,128)
     }
-    ctx.fillStyle='#e1e1cf'
+    ctx.fillStyle='#e1e1cff2'
     for(let j=30;j<1570;j+=160) ctx.fillRect(250,j,12,99)
     for(const x of [15,490]) ctx.fillRect(x,5,6,2038)
     for(let j=0;j<12;j++) ctx.fillRect(52+j*35,1860,22,133)
     ctx.font='bold 154px sans-serif'
     ctx.textAlign='center'
     ctx.fillText('36',256,1790)
-    ctx.fillStyle='#f7b240'
+    ctx.fillStyle='#f7b240f5'
     for(const x of [45,463]) ctx.fillRect(x,0,4,2048)
     for(let i=0;i<28000;i++) {
       ctx.fillStyle=i%2?'#ffffff12':'#060c1530'
       ctx.fillRect(rng()*512,rng()*2048,1+rng(),1+rng())
     }
-    ctx.fillStyle='#0d101720'
-    for(let i=0;i<180;i++) ctx.fillRect((i%2?174:317)+rng()*24,rng()*2010,1+rng()*3,40+rng()*210)
+    // The tyre picks up gradually and leaves less rubber as it spins up.
+    for(let i=0;i<180;i++) {
+      const x=(i%2?174:317)+rng()*24,z=rng()*2010,w=1+rng()*3,d=40+rng()*210
+      const track=ctx.createLinearGradient(0,z,0,z+d)
+      track.addColorStop(0,'#0d101700')
+      track.addColorStop(.52,'#0d101728')
+      track.addColorStop(.91,'#0d10174a')
+      track.addColorStop(1,'#0d101700')
+      ctx.fillStyle=track
+      ctx.fillRect(x,z,w,d)
+    }
+    runwayWear(ctx)
   },2048)
   surface.anisotropy=8
   const runway=mesh(scene,new T.PlaneGeometry(14,60).rotateX(-Math.PI/2),
     weathered(new T.MeshLambertMaterial({map:surface}),{stain:[.3,.34,.3,.2],polish:[.02,.55,0]}),0,.04,-8)
   runway.receiveShadow=true
   const lamps=group(scene),bulbs=batch(lamps)
+  const shoe=turned([[.095,.026,0x203142],[.054,.156,0x5a7080],[.079,.206,0x263d50]],8)
+  const dome=turned([[.079,.206,0x2c6e9e],[.075,.303,0x67deff],[.053,.348,0xa5f4ff],[0,.36,0xd6faff]],8)
   for(const side of [-1,1]) {
     for(let z=-37;z<21;z+=3.6) {
-      box(steel,side*6.78,.13,z,.19,.2,.19)
-      bulbs.box(0x96eeff,side*6.78,.28,z,.16,.16,.16)
-      glow(lamps,side*6.78,.33,z,0x26bfff,1.1)
+      b.shape(shoe,null,side*6.78,0,z,1,1,1)
+      bulbs.shape(dome,null,side*6.78,0,z,1,1,1)
+      glow(lamps,side*6.78,.33,z,0x26bfff,1.1).onBeforeRender=faceLamp
     }
   }
   bulbs.finish().material=new T.MeshBasicMaterial({vertexColors:true})
   for(const [x,z] of level.hangars) {
     mesh(scene,new T.PlaneGeometry(5.7,14),umbra,x,.085,z).rotation.x=-Math.PI/2
     mesh(scene,new T.PlaneGeometry(11,4.4),umbra,x,.086,z-1.25).rotation.x=-Math.PI/2
-    sign(scene,x<0?'02':'01',x-2.3,2.3,z-7.82,3.72,2.69,'#263544','#b3c2c7')
+    mounted(sign(scene,x<0?'02':'01',x-2.3,2.3,z-7.82,3.72,2.69,'#263544','#b3c2c7'),.038)
     for(const j of [-4,0,4]) {
       for(const side of [-1,1]) {
         glass.box(0xffe3ae,x+4*side,4.33,z+j,2.7,.05,.17)
@@ -1102,27 +1401,38 @@ function airbase(scene,b,glass,cement,rng,place,umbra) {
     cement.box(0x747985,x,-.02,z,16,.16,16)
     for(const side of [-1,1]) {
       const a=x+side*5.55
-      box(0xffac24,a,.067,z,.09,.01,15.6)
-      for(let i=0;i<5;i++) box(0xf1eee0,a+side*.49,.07,z-6+i*3,.86,.02,.1)
-      sign(scene,x<0?'02':'01',x+side*6.8,2.58,z+8.21,1.82,1.58,'#ac3819')
+      hangarPaint(b,a,z,.09,15.6,0xffac24)
+      for(let i=0;i<5;i++) hangarPaint(b,a+side*.49,z-6+i*3,.86,.1,0xf1eee0)
+      mounted(sign(scene,x<0?'02':'01',x+side*6.8,2.58,z+8.21,1.82,1.58,'#ac3819'),.062)
       glow(scene,x+side*4.1,5.62,z+8.3,0xffac51,3.1)
     }
-    for(let i=-2;i<=2;i++) box(0xd9ac56,x,.071,z+i*3,.12,.02,1.64)
+    for(let i=-2;i<=2;i++) hangarPaint(b,x,z+i*3,.12,1.64,0xd9ac56)
   }
-  sign(scene,'FLIGHT DATA',-21,1.32,-15.79,.91,.5,'#16424b','#70ffdd')
+  const panel=sign(scene,'FLIGHT DATA',-21,1.32,-15.79,.91,.5,'#16424b','#70ffdd')
+  // The glass sits behind the existing deep sun hood.
+  const image=panel.material.map.image,ctx=image.getContext('2d')
+  const shade=ctx.createLinearGradient(0,0,0,image.height)
+  shade.addColorStop(0,'#020812a3')
+  shade.addColorStop(.12,'#02081222')
+  shade.addColorStop(.53,'#0e344000')
+  shade.addColorStop(.95,'#02081212')
+  shade.addColorStop(1,'#02081266')
+  ctx.fillStyle=shade
+  ctx.fillRect(0,0,image.width,image.height)
   place('Cabinet',-12,0,16.7,1,1,.72)
   sign(scene,'GRID',-12,1.95,16.917,1.1,.34,'#aa391d')
 
   // The command bunker has a concrete lid and a ramp below apron level.
-  cement.box(0x707c87,21,.04,-2,10.36,1.14,8.36)
-  cement.box(0x83898c,21,-3.07,-2,10,.18,8)
+  const lid=shaded(bevel(10.36,1.14,8.36,.02),0x818b93,(_,y)=>.91+y*.31)
+  cement.shape(lid,null,21,.04,-2,1,1,1)
+  bunkerFloor(cement)
   // A strip of concrete covers the edge between the lid and the ground.
   cement.box(0x8b959c,21,.02,-6.5,11.9,.1,.7)
   for(const side of [-1,1]) {
     cement.box(0x8b959c,21+side*5.55,.02,-2.1,.75,.1,8.2)
     cement.box(0x8b959c,21+side*4.05,.02,2.35,3.75,.1,.65)
   }
-  sign(scene,'COMMAND   /   B2',21,.04,2.22,3.5,.68,'#13364b','#87eeff')
+  mounted(sign(scene,'COMMAND   /   B2',21,.04,2.22,3.5,.68,'#13364b','#87eeff',2),.046)
   sign(scene,'TARGETS',21,-1.68,-5.12,.91,.5,'#16424b','#70ffdd')
   for(const x of [19,23]) {
     beam(0x60caff,x,-2.64,2,x,.36,10,.066)
@@ -1138,13 +1448,26 @@ function airbase(scene,b,glass,cement,rng,place,umbra) {
       panelGlow(scene,x,-.69,z,2.6,1.5,0xffc27a,.34).rotation.x=Math.PI/2
     }
   }
+  // Steel chassis have a rolled front edge. The rear is inside the rack.
+  const frame=shaded(bevel(.94,2.24,.246,.016),0x243039,(u,y,z)=>z<0?.56:.97+y*.18)
+  const tray=new T.BoxGeometry(.87,.186,.09,1,3,1),p=tray.attributes.position
+  tray.setIndex(Array.from(tray.index.array.subarray(0,tray.groups[5].start)))
+  for(let i=0;i<p.count;i++) {
+    const y=p.getY(i),z=p.getZ(i)
+    if(Math.abs(y)<.08) p.setY(i,Math.sign(y)*.079)
+    else if(z>0) p.setZ(i,.031)
+  }
+  tray.computeVertexNormals()
+  const pipe=new T.CylinderGeometry(.08,.08,7.7,10,1,true).rotateX(Math.PI/2)
   for(const side of [-1,1]) {
     for(let i=0;i<3;i++) {
-      beam(steel,21+side*(3+.2*i),-.72,-5.8,21+side*(3+.2*i),-.72,1.85,.08)
+      b.shape(pipe,steel,21+side*(3+.2*i),-.72,-1.98,1,1,1)
       const x=21+side*(1.6+i*1.06)
-      box(black,x,-1.87,-5.69,.94,2.24,.24)
+      b.shape(frame,null,x,-1.87,-5.69,1,1,1)
       for(let j=0;j<9;j++) {
-        box(steel,x,-2.79+j*.23,-5.54,.85,.14,.08)
+        const light=.78+j*.045+.08*Math.cos(4*x+j)
+        shaded(tray,0x4b5a64,(u,y,z)=>light*(z<0?.32:y>.08?1.68:y<-.08?.46:y>0?1.07:.87))
+        b.shape(tray,null,x,-2.79+j*.23,-5.535,1,1,1)
         glass.box(j%3?0x5fffd7:0xff7342,x+.3,-2.79+j*.23,-5.48,.12,.055,.03)
       }
     }
@@ -1248,6 +1571,8 @@ export async function scenery(scene,rest) {
   ])
   const named=file=>Object.fromEntries(file.scene.children.map(part=>[part.name,part]))
   const field=named(props),parts=named(terminals)
+  // The file bounds include the empty corners above the controls and beside each antenna.
+  for(const part of terminals.scene.children) part.geometry.computeBoundingSphere()
   thaw(field.Crate.geometry)
   if(contact) field.Aurel=contact.scene
   const nature=snowy?named(woods):null
@@ -1367,10 +1692,10 @@ export async function scenery(scene,rest) {
   // The shader puts the snow on the rock and on its cap, so their triangles do not show at the snow line.
   for(const rock of rocks) stone.shape(rock.surface(level.id===5?0xb99c86:0xffffff),null,0,0,0,1,1,1)
   const frost=powder.clone()
-  if(!level.skipTerrain) terrain(scene,rng,level.id===3?concrete.clone():powder,trees,nature,bark,sprays)
+  const land=!level.skipTerrain && terrain(scene,rng,level.id===3?concrete.clone():powder,trees,nature,bark,sprays)
   await rest()
   const b=batch(scene), glass=batch(scene), {box,beam}=b
-  const cap=snowy?ice:cement,capColor=snowy?0xffffff:0x939ea9
+  const cap=snowy?ice:cement,strip=wallStrip(),blade=roofBlade()
   const {place,finish}=fixtures(scene,parts,glass)
   const lights=[]
   const wire=texture(64,chainLink)
@@ -1427,22 +1752,29 @@ export async function scenery(scene,rest) {
       }
       const turn=new T.Quaternion().setFromUnitVectors(up,new T.Vector3(side?0:1,0,side?1:0))
       for(const level of [bottom,top,2.91]) b.shape(fenceRail,0x849198,x,level,z,1,len,1,turn)
-    } else if(kind==='bunker') {
-      cement.box(0x888f9a,x,y+h/2,z,w,h,d)
-      box(0x368ed0,x,.35,z,w+.035,.22,d+.035)
-    } else if(kind==='wall') {
-      cement.box(0xd2dce1,x,h*.5,z,w,h,d)
-      cement.box(0x778592,x,.42,z,w+.08,.84,d+.08)
-      box(paint,x,h-.65,z,w+.06,.18,d+.06)
+    } else if(kind==='bunker'||kind==='wall') {
+      roomWall(cement,x,y,z,w,h,d,kind==='bunker')
     } else if(kind==='cabin'||kind==='building') {
-      if(kind==='building') cement.box(0xb9c7ce,x,h*.5,z,w,h,d)
-      box(black,x,h,z,w+.45,.24,d+.45)
-      cap.box(capColor,x,h+.18,z,w+.53,.18,d+.53)
-      for(let j=-w/2;j<=w/2;j+=.65) box(steel,x+j,h*.5,z-d/2-.15,.05,h,.06)
-      for(let j=-d/2;j<=d/2;j+=1.45) {
-        for(const side of [-1,1]) box(steel,x+side*(w/2+.14),h*.5,z+j,.075,h,.12)
+      const solid=kind==='building',wall=solid?0:.13
+      if(solid) {
+        const body=shaded(new T.BoxGeometry(w,h+.07,d,1,3,1),0xb9c7ce,(_,y)=>y< -h*.4?.48:y>h*.4?.66:1)
+        cement.shape(body,null,x,(h-.07)/2,z,1,1,1)
       }
-      if(z===-18) continue
+      b.shape(omitFaces(casing(w+.45,.24,d+.45,0x293640),2),null,x,h,z,1,1,1)
+      roofCap(cap,snowy,x,h+.18,z,w+.53,.18,d+.53)
+      const turn=new T.Quaternion().setFromAxisAngle(up,Math.PI)
+      for(let j=-w/2;j<=w/2;j+=.65) {
+        const u=T.MathUtils.clamp(j,-w/2+.025,w/2-.025)
+        b.shape(strip,null,x+u,h*.5,z-d/2-wall,.05,h+.14,1,turn)
+      }
+      for(const side of [-1,1]) {
+        turn.setFromAxisAngle(up,side*Math.PI/2)
+        for(let j=-d/2;j<=d/2;j+=1.45) {
+          const v=T.MathUtils.clamp(j,-d/2+.06,d/2-.06)
+          b.shape(strip,null,x+side*(w/2+wall),h*.5,z+v,.12,h+.14,1,turn)
+        }
+      }
+      if(solid) continue
       for(const side of [-1,1]) {
         const front=z+side*(d/2+.19)
         box(black,x+w*.25,h*.59,front,w*.36,1.12,.18)
@@ -1458,9 +1790,9 @@ export async function scenery(scene,rest) {
         // Not deeper than the glass: the eyes of the player come very close to this wall.
         box(steel,x+w*.25,h*.59-.55,front+side*.09,w*.39,.08,.09)
       }
-      box(steel,x-1,h+.66,z,2.3,.83,1.65)
-      cap.box(capColor,x-1,h+1.12,z,2.36,.14,1.7)
-      for(let j=0;j<6;j++) box(black,x-1,h+.4+j*.1,z+.84,2,.045,.05)
+      b.shape(omitFaces(casing(2.3,.83,1.65,0x465661),2,3),null,x-1,h+.66,z,1,1,1)
+      roofCap(cap,snowy,x-1,h+1.12,z,2.36,.14,1.7)
+      for(let j=0;j<6;j++) b.shape(blade,null,x-1,h+.4+j*.1,z+.84,1,1,1)
     } else if(kind==='crate') {
       const model=covered(x,z)?dry:cases,count=Math.round(h/1.3)
       let low=Math.min(...[-1,1].flatMap(u=>[-1,1].map(v=>ground(x+u*w/2,z+v*d/2))))
@@ -1485,7 +1817,7 @@ export async function scenery(scene,rest) {
       place('Console',x,y,z,middle/1.1,h,d)
       if(end) for(const side of [-1,1]) place('Bay',x+side*(middle+end)/2,y,z,end,h,d)
       // Arms hold the master reels in front of the deck.
-      if(level.id===7 && end) for(const side of [-.27,.27]) beam(black,x+side,y+.92,z+.3,x+side,y+1.21,z+.48,.035)
+      if(level.id===7 && end) for(const side of [-.6,.6]) beam(black,x+side,y+.9,z+.3,x+side,y+1.21,z+.48,.022)
     } else if(kind==='pole') box(steel,x,h/2,z,w,h,d)
   }
   for(const [x,z] of level.towers) {
@@ -1495,27 +1827,40 @@ export async function scenery(scene,rest) {
   const runway=second?airbase(scene,b,glass,cement,rng,place,umbra):null
   if(first) {
     const {x,z}=level.relay
-    box(black,x,1.55,z+.43,1.24,.83,.16)
-    sign(scene,'CCTV  /  LINK',x,1.62,z+.34,1.12,.48,'#16424b','#70ffdd').rotation.y=Math.PI
+    const relay=shaded(bevel(1.24,.83,.174,.024),0x27323a,(u,y,v)=>v>0?.52:.97+y*.54)
+    b.shape(relay,null,x,1.55,z+.429,1,1,1)
+    const panel=sign(scene,'CCTV  /  LINK',x,1.62,z+.34,1.12,.48,'#16424b','#70ffdd',2)
+    mounted(panel,.005)
+    panel.rotation.y=Math.PI
     for(let i=-1;i<=1;i++) glass.box(0xff9b36,x+.26*i,1.29,z+.34,.15,.06,.03)
-    cement.box(0x9ca3a6,7,0,-3,10,.06,8)
-    box(steel,7,3.68,-3,10.7,.28,8.7)
-    ice.box(0xffffff,7,3.88,-3,10.76,.14,8.76)
-    box(black,7,3.08,1,2.1,1,.32)
-    sign(scene,'04',4,1.94,1.18,1.9,1.45,'#495966')
-    sign(scene,'OPERATIONS',7,3.15,1.17,2.04,.51)
+    roomFloor(cement,7,-3,10,8,0x9ca3a6)
+    b.shape(shaded(bevel(10.7,.28,8.7,.023),steel,(_,y)=>y<0?.8:1.22),null,7,3.68,-3,1,1,1)
+    roofCap(ice,true,7,3.88,-3,10.76,.14,8.76)
+    b.shape(shaded(bevel(2.1,1,.32,.014),0x222d35,(_,y)=>1-y*.53),null,7,3.08,1,1,1,1)
+    mounted(sign(scene,'04',4,1.94,1.18,1.9,1.45,'#495966'),.035)
+    mounted(sign(scene,'OPERATIONS',7,3.15,1.17,2.04,.51),.014)
     sign(scene,'ARCHIVE',7,1.32,-5.94,.88,.51,'#16424b','#70ffdd')
     for (const [x,z,text] of [[-11.1,11.63,'CCTV'],[-11,-15,'RDR']]) {
       place('Cabinet',x,0,z,.86)
       sign(scene,text,x,1.95,z+.297,.95,.34)
     }
-    sign(scene,'SECURITY',-11.7,2.98,11.7,2.35,.61,'#af4028')
-    sign(scene,'07',14.7,2.1,15.19,1.71,1.62)
+    mounted(sign(scene,'SECURITY',-11.7,2.98,11.7,2.35,.61,'#af4028'),.074)
+    mounted(sign(scene,'07',14.7,2.1,15.19,1.71,1.62),.064)
     // The pedestal of the radar stays clear of the dish. The turntable carries it.
-    b.shape(new T.CylinderGeometry(.34,.62,3.1,10),0x5d6b74,-11,4.2,-18,1,1,1)
-    b.shape(new T.CylinderGeometry(1,1,1,16),steel,-11,2.8,-18,1.05,.3,1.05)
-    b.shape(new T.CylinderGeometry(1,1,1,16),steel,-11,5.85,-18,.62,.26,.62)
-    beam(steel,-11,5.9,-18,-11,6.8,-18,.24)
+    const stand=new T.CylinderGeometry(.34,.62,3.1,24,2,true)
+    shaded(stand,0x65747d,(_,y)=>y< -1?.52:y>1?.76:1.11)
+    b.shape(stand,null,-11,4.2,-18,1,1,1)
+    const flange=new T.CylinderGeometry(1,1,1,24,3),p=flange.attributes.position
+    for(let i=0;i<p.count;i++) {
+      const u=p.getX(i),v=p.getY(i),w=p.getZ(i)
+      if(Math.abs(v)>.4) p.setXYZ(i,u*.956,v,w*.956)
+      else p.setY(i,Math.sign(v)*.38)
+    }
+    flange.computeVertexNormals()
+    shaded(flange,0x485965,(_,y)=>1+y*.63)
+    b.shape(flange,null,-11,2.8,-18,1.05,.3,1.05)
+    b.shape(flange,null,-11,5.85,-18,.62,.26,.62)
+    beam(steel,-11,5.9,-18,-11,6.46,-18,.24)
     for(let i=0;i<4;i++) {
       const u=Math.sin(i*Math.PI/2+.78),v=Math.cos(i*Math.PI/2+.78)
       beam(0x46525a,-11+u*.95,2.95,-18+v*.95,-11+u*.36,4.7,-18+v*.36,.06)
@@ -1527,17 +1872,14 @@ export async function scenery(scene,rest) {
     // Suspended supply lines between the lights and the radio masts.
     for(const [x,y,z,u,v,w] of [[-17.5,5.5,18,-17,5.5,1],[-17,5.5,1,-10,8,-4],
       [3,5.5,18,15,8,12],[15,8,12,26,5.5,2],[26,5.5,2,15,5.5,-26],[15,5.5,-26,9,9,-19]]) {
-      let last=[x,y,z]
-      for(let i=1;i<=10;i++) {
-        const f=i/10,point=[x+(u-x)*f,y+(v-y)*f-5*f*(1-f),z+(w-z)*f]
-        beam(black,...last,...point,.032)
-        last=point
-      }
+      const path=new T.QuadraticBezierCurve3(new T.Vector3(x,y,z),
+        new T.Vector3((x+u)/2,(y+v)/2-2.5,(z+w)/2),new T.Vector3(u,v,w))
+      b.shape(new T.TubeGeometry(path,14,.032,5),black,0,0,0,1,1,1)
     }
   }
   for(const [x,z] of level.lamps) {
     place('Lamp',x,0,z)
-    glow(scene,x,5.43,z+.28,0xffac52,3.4)
+    glow(scene,x,5.43,z+.28,0xffac52,3.4).onBeforeRender=faceLamp
   }
   const exit=objectives.at(-1),post=exitPost()
   for(const z of [exit.z-2,exit.z+2]) for(const x of [exit.x-2,exit.x+2]) {
@@ -1546,18 +1888,13 @@ export async function scenery(scene,rest) {
     beacon.material.opacity=.74
     beacon.onBeforeRender=faceLamp
   }
-  if(first || second) for(const [x,z] of [[-8,46],[9,43],[-18,36],[21,39],[-10,27],[9,26]]) {
-    for(let i=0;i<32;i++) {
-      const a=x+rng()*6-3,c=z+rng()*4-2,y=ground(a,c)
-      beam([0x7d7a62,0x918a6c,0x6b6d58][i%3],a,y-.08,c,a+rng()*.5,y+rng()*.76,c+.1,.007)
-    }
-  }
+  if(first || second) winterGrass(b,rng,land)
   await rest()
   caseBounds(cases)
   caseBounds(dry)
   const grove=level.id===4 && {...named(woods),bark,sprays,sycamore}
   if(level.id===3) reflectSky(skyMap,level.lamps.map(([x,z])=>new T.Vector3(x,5.43,z+.28)))
-  const animate=level.build?.({scene,T,bevel,grove,surface,shaft,splitWindow,panelGlow,b,stone,metal,glass,cement,ice,field,granite,trees,wear,glow,group,mesh,sign,batch,tower,texture,rng,lights,ground,blocks,sky,sun,ambient})
+  const animate=level.build?.({scene,T,bevel,faceLamp,omitFaces,mounted,shaded,grove,surface,shaft,splitWindow,panelGlow,b,stone,metal,glass,cement,ice,field,granite,trees,wear,glow,group,mesh,sign,batch,tower,texture,rng,lights,ground,blocks,sky,sun,ambient})
   await rest()
   finish()
   const panes=glass.finish()
@@ -1570,8 +1907,9 @@ export async function scenery(scene,rest) {
   await rest()
   cement.finish(concrete)
   await rest()
-  if(second) metal.finish(enamel(siding),2.6,{...finishes.steel,relief:.33})
-  else metal.finish(siding,2.6)
+  siding.repeat.x=.5
+  const panels=metal.finish(siding,second?2.8:2.6)
+  if(panels) panels.material.defines.ENAMEL=second?1:2
   if(first) finishDeck(wood)
   await rest()
   b.finish()

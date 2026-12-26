@@ -122,21 +122,46 @@ void main() {
     bool top=flank.y>.65;
     vec2 spot=top?vec2(vSpot.x,-vSpot.z):vec2(vSpot.x+vSpot.z,vSpot.y);
     vec4 fine=texture2D(grain,spot*GRAIN);
-    #ifdef FROZEN
-      // The wind sweeps loose snow along the river.
+    #ifdef SNOW
+      // Snow streams along the wind and collects on the sheltered side of the drifts.
       vec4 broad=texture2D(grain,mat2(.035,.017,-.008,.083)*spot);
+    #elif defined(SAND)
+      vec4 broad=texture2D(grain,mat2(.084,-.024,.032,.059)*spot);
     #else
       // Rain draws the stains down the walls.
       vec4 broad=texture2D(grain,spot*(top?vec2(.043):vec2(.19,.047)));
     #endif
     #ifdef USE_MAP
-      diffuseColor*=texture2D(map,vMapUv);
+      vec2 surfaceUv=vMapUv;
+      #ifdef SNOW
+        // Both maps follow the curve of the wind across the drifts.
+        surfaceUv+=vec2(.055,.082)*(broad.a-.5);
+      #elif defined(SAND)
+        surfaceUv+=vec2(.09,-.073)*(broad.a-.5);
+      #elif defined(ENAMEL)
+        // Leave the welds at the rails and vary the spacing of dents between them.
+        float mid=1.-smoothstep(.12,.44,abs(fract(vMapUv.y)-.5));
+        surfaceUv+=vec2(.06,.28)*mid*(broad.a-.5);
+      #endif
+      vec4 coat=texture2D(map,surfaceUv);
+      #ifdef ENAMEL
+        // The galvanised store is clad from eaves to floor, without stacked joints.
+        float zinc=smoothstep(.4,.63,min(vColor.r,min(vColor.g,vColor.b)));
+        coat.rgb=mix(coat.rgb,vec3(.318+.07*(broad.a-.5)),zinc*.94);
+      #endif
+      diffuseColor*=coat;
     #endif
   #endif
   #ifdef FROZEN
     float drift=.52*broad.a+.27*broad.b+.21*fine.a;
-    float trail=smoothstep(.11,.85,vColor.g+.64*(.5-drift));
-    diffuseColor.rgb*=mix(vec3(.91,.95,1.),vec3(.51,.58,.68),trail)*vColor.r;
+    float trail=smoothstep(.02,.95,vColor.g+.87*(.5-drift));
+    diffuseColor.rgb*=mix(vec3(.94,.97,1.),vec3(.34,.43,.56),trail)*vColor.r;
+  #elif defined(SAND)
+    // Wind exposes the gravel on the road and piles the fines in its lee.
+    float pack=smoothstep(.05,.94,vColor.b+.58*(broad.a-.5));
+    float loose=smoothstep(.25,.67,.83*broad.a+.17*fine.a)*(1.-.81*pack);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.81,.416,.168),.59*loose);
+    diffuseColor.rgb*=vColor.r*(1.-vec3(.0,.52,.59)*vColor.g)*(.89+.15*loose+.11*pack);
   #elif defined(USE_COLOR)
     diffuseColor.rgb*=vColor.rgb;
     #ifdef WET
@@ -148,6 +173,13 @@ void main() {
   ${include('alphatest_fragment')}
   diffuseColor.rgb*=(1.+stain.x*(broad.a*2.-1.)+stain.y*(fine.b*2.-1.))*mix(vec3(.95,1.,1.05),vec3(1.05,1.,.95),broad.a);
   diffuseColor.rgb*=1.-vec3(.48,.58,.66)*(stain.w*smoothstep(.54,.8,broad.a*.55+fine.b*.45));
+  #ifdef ENAMEL
+    // At the bottom rail, road dirt dulls the paint. Chips interrupt the colour of the coat.
+    float foot=1.-smoothstep(.04,.29,fract(vMapUv.y)+.075*(broad.a-.5));
+    gleam-=.31*foot*(1.-zinc);
+    float oxide=smoothstep(.025,.23,coat.r-coat.b);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.14,.047,.018),oxide);
+  #endif
   #ifdef COVER
     // Snow, sand or dust rests on the parts that face up. The rock is damp and dark along its edge.
     float rest=smoothstep(cover.a,cover.a+.13,bump.y*.35+facing.y*.65+(broad.a-.5)*.75+(fine.b-.5)*.12);
@@ -157,13 +189,29 @@ void main() {
   #endif
   #ifndef ROCK
     #if defined(USE_NORMALMAP_TANGENTSPACE)
-      vec3 slope=texture2D(normalMap,vMapUv).xyz*2.-1.;
+      vec3 slope=texture2D(normalMap,surfaceUv).xyz*2.-1.;
+      #ifdef SNOW
+        // Creases on the lee side catch blue skylight.
+        float fold=smoothstep(.08,.5,slope.y);
+        diffuseColor.rgb*=vec3(1.04)-vec3(.32,.27,.19)*fold;
+      #elif defined(ENAMEL)
+        slope.xy*=mix(.15,1.,smoothstep(.17,.61,broad.a))*(1.-.67*zinc);
+      #endif
       slope.xy=slope.xy*normalScale+(fine.xy*2.-1.)*stain.z;
     #else
       vec3 slope=vec3((fine.xy*2.-1.)*stain.z,1.);
     #endif
+    #if defined(ENAMEL) && ENAMEL == 2
+      // Distant harbour panels have the same flat-topped folds as the formed cargo walls.
+      float u=vMapUv.x*14.,section=fract(u)-.5;
+      float across=abs(section),rib=1.-smoothstep(.18,.34,across);
+      float fade=1.-smoothstep(.1,.49,fwidth(u));
+      float flankSlope=smoothstep(.16,.2,across)*(1.-smoothstep(.32,.36,across));
+      slope.x+=sign(section)*flankSlope*.73*fade;
+      diffuseColor.rgb*=1.+fade*(.51*rib-.26);
+    #endif
     #ifdef FROZEN
-      slope.xy*=(.29+1.57*drift)*(1.-.38*trail);
+      slope.xy*=(.42+1.35*drift)*(1.-.46*trail);
       gleam=.52+.16*trail-.29*drift;
       if(vColor.b>0.) {
         // Snow collects at the banks. Clear patches show deeper blue and reflect a smoother sky.
@@ -177,6 +225,12 @@ void main() {
         slope.xy*=1.-.7*clear;
         gleam=mix(gleam,.89,clear);
       }
+    #elif defined(SAND)
+      // Rougher grains show through the tight crust. Loose sand has low wind ripples.
+      float lee=smoothstep(.025,.35,slope.y);
+      diffuseColor.rgb*=1.+(.115-.5*lee)*(.2+.8*loose);
+      slope.xy*=1.07-.42*pack;
+      gleam=.18+.11*pack+.1*(.5-broad.a);
     #elif defined(USE_AOMAP)
       slope.xy*=mix(.25,1.7,broad.a);
       gleam+=.35*(.5-broad.a);
@@ -354,7 +408,7 @@ export const finishes={
   snow:{stain:[.1,.06,.2,0],polish:[.02,.45,0]},
   sand:{stain:[.2,.2,.24,0],polish:[.012,.25,0]},
   concrete:{stain:[.22,.12,.08,.3],polish:[.018,.34,0]},
-  siding:{stain:[.2,.16,.05,.45],polish:[.02,.45,.08],relief:.4},
+  siding:{stain:[.085,.07,.035,.14],polish:[.043,.61,.04],relief:.86},
   planks:{stain:[.26,.22,.2,.3],polish:[.02,.36,0]},
   plaster:{stain:[.24,.1,.12,.3],polish:[.012,.2,0]},
   masonry:{stain:[.26,.16,.2,.25],polish:[.02,.3,0]},
@@ -420,6 +474,23 @@ export function surfaces(texture,seed=977) {
     ctx.fillRect(x,y+h-depth,w,depth)
     ctx.fillRect(x+w-depth,y,depth,h)
   }
+  // Soft shade under the top rail and against the two uprights.
+  function recess(ctx,x,y,w,h) {
+    const side=ctx.createLinearGradient(x,0,x+w,0)
+    side.addColorStop(0,grey(0,.35))
+    side.addColorStop(.12,grey(0,0))
+    side.addColorStop(.88,grey(0,0))
+    side.addColorStop(1,grey(0,.28))
+    ctx.fillStyle=side
+    ctx.fillRect(x,y,w,h)
+    const top=ctx.createLinearGradient(0,y,0,y+h)
+    top.addColorStop(0,grey(0,.46))
+    top.addColorStop(.16,grey(0,0))
+    top.addColorStop(.93,grey(0,0))
+    top.addColorStop(1,grey(0,.18))
+    ctx.fillStyle=top
+    ctx.fillRect(x,y,w,h)
+  }
   function screw(ctx,x,y,r=3) {
     ctx.fillStyle='#3c4144'
     ctx.beginPath()
@@ -435,6 +506,17 @@ export function surfaces(texture,seed=977) {
     ctx.moveTo(x-r*.6,y+r*.4)
     ctx.lineTo(x+r*.6,y-r*.4)
     ctx.stroke()
+  }
+  // Very shallow bends darken the edge of a sheet without moving the printed lines.
+  function paper(ctx,x,y,w,h) {
+    const page=ctx.createLinearGradient(x,y,x+w,y+h*.12)
+    page.addColorStop(0,'#663e1e4b')
+    page.addColorStop(.13,'#9153180c')
+    page.addColorStop(.4,'#fff9e728')
+    page.addColorStop(.92,'#8d643220')
+    page.addColorStop(1,'#fff5d63b')
+    ctx.fillStyle=page
+    ctx.fillRect(x,y,w,h)
   }
   // Rows of short dashes read as typed text at a distance.
   function typed(ctx,x,y,w,rows,pitch,ink='#3a3a3a') {
@@ -468,12 +550,18 @@ export function surfaces(texture,seed=977) {
   // ---- Painted detail. Each painter fills one cell of an atlas. ----
   const paint={
     // Framed and panelled timber door with a lock plate and a scuffed kick rail.
-    door({base=[112,78,52],panels=[2,2],glass=false,brass=[196,160,92],handle=1}={}) {
+    door({base=[112,78,52],panels=[2,2],glass=false,brass=[196,160,92],handle=1,recessed=false}={}) {
       return (ctx,w,h)=>{
         const [r,g,b]=base,stile=w*.14,[cols,rows]=panels
         ctx.fillStyle=rgb(r,g,b)
         ctx.fillRect(0,0,w,h)
-        clouds(ctx,w,h,24,.35,{lo:120,stretch:.08})
+        if(recessed) {
+          ctx.save()
+          ctx.translate(w,0)
+          ctx.rotate(Math.PI/2)
+          clouds(ctx,h,w,24,.54,{lo:120,stretch:.08})
+          ctx.restore()
+        } else clouds(ctx,w,h,24,.35,{lo:120,stretch:.08})
         const rails=[stile,...Array.from({length:rows-1},(_,i)=>h*(.1+.8*(i+1)/rows*(rows===2 && i===0?.9:1))),h-stile*1.7]
         for(let j=0;j<rows;j++) for(let i=0;i<cols;i++) {
           const x=stile+i*(w-stile*2+stile*.5)/cols,pw=(w-stile*2-stile*.5*(cols-1))/cols
@@ -494,7 +582,8 @@ export function surfaces(texture,seed=977) {
             ctx.fillRect(x+inset,y+inset,pw-inset*2,ph-inset*2)
             bevel(ctx,x+inset,y+inset,pw-inset*2,ph-inset*2,2,true,.25)
           }
-          bevel(ctx,x,y,pw,ph,Math.max(2,w*.02),false,.45)
+          if(recessed) recess(ctx,x,y,pw,ph)
+          bevel(ctx,x,y,pw,ph,Math.max(2,w*.02),false,recessed?.27:.45)
         }
         const scuff=ctx.createLinearGradient(0,h*.84,0,h)
         scuff.addColorStop(0,rgb(0,0,0,0))
@@ -516,10 +605,18 @@ export function surfaces(texture,seed=977) {
         ctx.fill()
         ctx.fillStyle=rgb(brass[0]*1.15,brass[1]*1.15,brass[2]*1.1)
         ctx.beginPath()
+        if(recessed) {
+          const knob=ctx.createRadialGradient(hx-1,hy-h*.012-1,0,hx,hy-h*.012,w*.03)
+          knob.addColorStop(0,'#ffebbc')
+          knob.addColorStop(.52,rgb(...brass))
+          knob.addColorStop(1,'#5a4226')
+          ctx.fillStyle=knob
+        }
         ctx.arc(hx,hy-h*.012,w*.03,0,TAU)
         ctx.fill()
         ctx.fillStyle='#1a1410'
         ctx.fillRect(hx-1.5,hy+h*.014,3,h*.014)
+        if(recessed) recess(ctx,0,0,w,h)
         bevel(ctx,0,0,w,h,2,true,.3)
       }
     },
@@ -616,7 +713,7 @@ export function surfaces(texture,seed=977) {
       }
     },
     // Glazed window. `lit` shows a curtained room, otherwise the panes reflect the sky.
-    window({frame=[226,220,206],cols=2,rows=3,lit=false,sky=['#1b272d','#4b5d63','#2a383e','#11181c'],curtain=[150,58,44]}={}) {
+    window({frame=[226,220,206],cols=2,rows=3,lit=false,sky=['#1b272d','#4b5d63','#2a383e','#11181c'],curtain=[150,58,44],recessed=false}={}) {
       return (ctx,w,h)=>{
         ctx.fillStyle=rgb(...frame)
         ctx.fillRect(0,0,w,h)
@@ -649,7 +746,8 @@ export function surfaces(texture,seed=977) {
           ctx.fill()
         } else {
           const pane=ctx.createLinearGradient(x0,y0,x0+gw,y0+gh)
-          sky.forEach((c,i)=>pane.addColorStop([0,.46,.5,1][i],c))
+          const stops=recessed?[0,.35,.58,1]:[0,.46,.5,1]
+          sky.forEach((c,i)=>pane.addColorStop(stops[i],c))
           ctx.fillStyle=pane
           ctx.fillRect(x0,y0,gw,gh)
           ctx.fillStyle=grey(255,.08)
@@ -671,6 +769,12 @@ export function surfaces(texture,seed=977) {
         ctx.fillStyle=grey(0,.25)
         for(let i=1;i<cols;i++) ctx.fillRect(x0+gw*i/cols+bar/2,y0,1.5,gh)
         for(let j=1;j<rows;j++) ctx.fillRect(x0,y0+gh*j/rows+bar/2,gw,1.5)
+        if(recessed) {
+          for(let i=0;i<cols;i++) for(let j=0;j<rows;j++) {
+            recess(ctx,x0+i*gw/cols+bar/2,y0+j*gh/rows+bar/2,gw/cols-bar,gh/rows-bar)
+          }
+          recess(ctx,0,0,w,h)
+        }
         clouds(ctx,w,h,8,.16,{lo:150})
         bevel(ctx,0,0,w,h,2,true,.3)
       }
@@ -680,18 +784,21 @@ export function surfaces(texture,seed=977) {
       return (ctx,w,h)=>{
         ctx.fillStyle=rgb(...base)
         ctx.fillRect(0,0,w,h)
-        const f=w*.14,slat=Math.max(5,h/26)
+        const f=w*.14
         for(const [y0,y1] of [[f,h*.5-f/2],[h*.5+f/2,h-f]]) {
-          for(let y=y0;y<y1-1;y+=slat) {
-            const shade=ctx.createLinearGradient(0,y,0,y+slat)
-            shade.addColorStop(0,grey(255,.22))
-            shade.addColorStop(.55,grey(0,.05))
-            shade.addColorStop(.7,grey(0,.55))
-            shade.addColorStop(1,grey(0,.3))
+          const slat=(y1-y0)/11
+          for(let i=0;i<11;i++) {
+            const y=y0+i*slat,shade=ctx.createLinearGradient(0,y,0,y+slat)
+            shade.addColorStop(0,grey(0,.68))
+            shade.addColorStop(.28,grey(0,.24))
+            shade.addColorStop(.75,grey(0,.04))
+            shade.addColorStop(.89,grey(255,.28))
+            shade.addColorStop(1,grey(0,.54))
             ctx.fillStyle=shade
-            ctx.fillRect(f,y,w-f*2,Math.min(slat,y1-y))
+            ctx.fillRect(f,y,w-f*2,slat)
           }
-          bevel(ctx,f,y0,w-f*2,y1-y0,2,false,.4)
+          recess(ctx,f,y0,w-f*2,y1-y0)
+          bevel(ctx,f,y0,w-f*2,y1-y0,2,false,.29)
         }
         clouds(ctx,w,h,10,.22,{lo:140})
         for(let i=0;i<10;i++) {
@@ -848,6 +955,7 @@ export function surfaces(texture,seed=977) {
         ctx.fillStyle=page
         ctx.fillRect(0,0,w,h)
         clouds(ctx,w,h,6,.14,{lo:170})
+        paper(ctx,0,0,w,h)
         const m=w*.1
         ctx.fillStyle=ink
         if(head) {
@@ -970,7 +1078,8 @@ export function surfaces(texture,seed=977) {
         ctx.beginPath()
         ctx.rect(f,f,w-f*2,h-f*2)
         ctx.clip()
-        speckle(ctx,w,h,1400,.3,2.4)
+        speckle(ctx,w,h,1400,.34,1.4)
+        recess(ctx,f,f,w-f*2,h-f*2)
         bevel(ctx,f,f,w-f*2,h-f*2,3,false,.45)
         const notes=Math.max(4,Math.round(w/h*4))
         for(let i=0;i<notes;i++) {
@@ -979,8 +1088,10 @@ export function surfaces(texture,seed=977) {
           ctx.save()
           ctx.translate(x+nw/2,y+nh/2)
           ctx.rotate(between(-.07,.07))
-          ctx.fillStyle=grey(0,.3)
-          ctx.fillRect(-nw/2+3,-nh/2+3,nw,nh)
+          ctx.fillStyle=grey(0,.16)
+          ctx.fillRect(-nw/2+2,-nh/2+3,nw,nh)
+          ctx.fillStyle=grey(0,.32)
+          ctx.fillRect(-nw/2+1,-nh/2+1,nw,nh)
           if(i%4===2) {
             ctx.fillStyle='#e9e6dc'
             ctx.fillRect(-nw/2,-nh/2,nw,nh)
@@ -994,6 +1105,7 @@ export function surfaces(texture,seed=977) {
           } else {
             ctx.fillStyle=['#ece6d4','#e4dcc0','#d8e0d8','#eed9b4'][i%4]
             ctx.fillRect(-nw/2,-nh/2,nw,nh)
+            paper(ctx,-nw/2,-nh/2,nw,nh)
             if(i===0 && head) {
               ctx.fillStyle='#8f2f1a'
               ctx.font='bold '+Math.round(nw*.2)+'px sans-serif'
@@ -1002,26 +1114,35 @@ export function surfaces(texture,seed=977) {
               typed(ctx,-nw*.4,-nh*.12,nw*.8,6,nh*.085)
             } else typed(ctx,-nw*.4,-nh*.36,nw*.8,8,nh*.09)
           }
-          ctx.fillStyle=['#c2331f','#2f7f86','#d9a520'][i%3]
+          const yPin=-nh/2+5,cap=ctx.createRadialGradient(-1,yPin-1,.25,0,yPin,3)
+          cap.addColorStop(0,'#f8f0cd')
+          cap.addColorStop(.46,['#c2331f','#2f7f86','#d9a520'][i%3])
+          cap.addColorStop(1,'#36211a')
+          ctx.fillStyle=cap
           ctx.beginPath()
-          ctx.arc(0,-nh/2+5,3,0,TAU)
+          ctx.arc(0,yPin,3,0,TAU)
           ctx.fill()
-          ctx.fillStyle=grey(255,.6)
-          ctx.fillRect(-1.5,-nh/2+3,1.5,1.5)
           ctx.restore()
         }
         ctx.restore()
       }
     },
     // A shelf of spines: ledgers, binders or tape boxes with paper labels.
-    spines({colours=['#6d2f26','#2f4a5a','#3f5a3c','#7a6a3a','#4a3a52','#22282c'],back='#2a221c',label='#e4dcc0',lean=true,min=.045,max=.09}={}) {
+    spines({colours=['#6d2f26','#2f4a5a','#3f5a3c','#7a6a3a','#4a3a52','#22282c'],back='#2a221c',label='#e4dcc0',lean=true,min=.045,max=.09,profile}={}) {
       return (ctx,w,h)=>{
-        ctx.fillStyle=back
-        ctx.fillRect(0,0,w,h)
+        if(!profile) {
+          ctx.fillStyle=back
+          ctx.fillRect(0,0,w,h)
+        }
         let x=2
         while(x<w-4) {
           const bw=Math.min(between(min,max)*w,w-x-2),bh=h*between(.72,.97),colour=colours[Math.floor(rng()*colours.length)]
           if(rng()<.07) {x+=bw*.7;continue}
+          if(profile) {
+            ctx.fillStyle=back
+            ctx.fillRect(x,h-bh,bw,bh)
+            profile.push([x/w,bh/h],[(x+bw-1)/w,bh/h])
+          }
           ctx.save()
           if(lean && rng()<.08) {
             ctx.translate(x,h)
@@ -1031,21 +1152,25 @@ export function surfaces(texture,seed=977) {
           ctx.fillStyle=colour
           ctx.fillRect(x,h-bh,bw-1,bh)
           const round=ctx.createLinearGradient(x,0,x+bw,0)
-          round.addColorStop(0,grey(255,.22))
-          round.addColorStop(.3,grey(255,0))
-          round.addColorStop(1,grey(0,.4))
+          round.addColorStop(0,grey(0,.34))
+          round.addColorStop(.12,grey(255,lean?.26:.1))
+          round.addColorStop(.38,grey(255,.08))
+          round.addColorStop(.76,grey(0,.06))
+          round.addColorStop(1,grey(0,lean?.54:.33))
           ctx.fillStyle=round
           ctx.fillRect(x,h-bh,bw-1,bh)
           ctx.fillStyle=label
           ctx.fillRect(x+bw*.16,h-bh*.78,bw*.62,bh*.24)
+          paper(ctx,x+bw*.16,h-bh*.78,bw*.62,bh*.24)
           ctx.fillStyle='#2a2a2a'
           for(let k=0;k<3;k++) ctx.fillRect(x+bw*.24,h-bh*(.74-k*.06),bw*.42,1.2)
-          ctx.fillStyle=rgb(214,178,96,.8)
+          ctx.fillStyle=rgb(214,178,96,.59+.16*Math.sin(bh*3))
           ctx.fillRect(x,h-bh*.2,bw-1,1.5)
           ctx.fillRect(x,h-bh*.94,bw-1,1.5)
           ctx.restore()
           x+=bw
         }
+        if(profile) ctx.globalCompositeOperation='source-atop'
         const shade=ctx.createLinearGradient(0,0,0,h*.3)
         shade.addColorStop(0,grey(0,.6))
         shade.addColorStop(1,grey(0,0))
@@ -1104,7 +1229,7 @@ export function surfaces(texture,seed=977) {
       }
     },
     // Louvred vent or perforated speaker grille.
-    grille({base=[70,78,82],holes=false}={}) {
+    grille({base=[70,78,82],holes=false,drain=false}={}) {
       return (ctx,w,h)=>{
         ctx.fillStyle=rgb(...base)
         ctx.fillRect(0,0,w,h)
@@ -1122,6 +1247,18 @@ export function surfaces(texture,seed=977) {
             ctx.arc(x+.8,y+.8,step*.3,.2,1.6)
             ctx.fill()
           }
+        } else if(drain) {
+          const pitch=(h-2*m)/9
+          for(let i=0;i<9;i++) {
+            const y=m+(i+.18)*pitch
+            ctx.fillStyle='#9b9386'
+            ctx.fillRect(m+2,y+pitch*.54,w-2*m-4,1.1)
+            ctx.fillStyle='#0e0d0d'
+            ctx.beginPath()
+            ctx.roundRect(m+1,y,w-2*m-2,pitch*.58,1.3)
+            ctx.fill()
+          }
+          recess(ctx,m,m,w-2*m,h-2*m)
         } else {
           const slat=Math.max(6,h/12)
           for(let y=m;y<h-m-1;y+=slat) {
@@ -1254,34 +1391,38 @@ export function surfaces(texture,seed=977) {
         ctx.fill()
       }
     },
-    // Telephone jack field with brass sockets, drop lamps and number strips.
+    // Draw in metres on the 3.7 by 1.24 m panel. The glass lamps and cord ends share this grid.
     jacks({face=[44,36,30],cols=10,rows=6}={}) {
       return (ctx,w,h)=>{
         ctx.fillStyle=rgb(...face)
         ctx.fillRect(0,0,w,h)
         clouds(ctx,w,h,18,.3,{lo:130,stretch:.15})
-        bevel(ctx,0,0,w,h,3,true,.35)
+        bevel(ctx,0,0,w,h,3,true,.24)
+        recess(ctx,0,0,w,h)
+        ctx.translate(w/2,h/2)
+        ctx.scale((w-3)/3.7,(h-3)/1.24)
+        const disc=(x,y,r,c)=>{
+          ctx.fillStyle=c
+          ctx.beginPath()
+          ctx.arc(x,y,r,0,TAU)
+          ctx.fill()
+        }
         for(let j=0;j<rows;j++) {
-          const y=h*(.08+.86*(j+.5)/rows)
-          ctx.fillStyle='#d9cfae'
-          ctx.fillRect(w*.05,y+h*.045,w*.9,h*.022)
+          const y=.37-(rows-1-j)*.17
+          ctx.fillStyle='#bdb191'
+          ctx.fillRect(-1.66,y+.123,3.32,.023)
           for(let i=0;i<cols;i++) {
-            const x=w*(.06+.88*(i+.5)/cols),r=Math.min(w/cols,h/rows)*.2
-            ctx.fillStyle='#b98f3c'
-            ctx.beginPath()
-            ctx.arc(x,y,r,0,TAU)
-            ctx.fill()
-            ctx.fillStyle='#0c0a08'
-            ctx.beginPath()
-            ctx.arc(x,y,r*.55,0,TAU)
-            ctx.fill()
-            ctx.fillStyle=grey(255,.5)
-            ctx.beginPath()
-            ctx.arc(x-r*.3,y-r*.3,r*.2,0,TAU)
-            ctx.fill()
+            const x=.015+(i-(cols-1)/2)*.33
+            const brass=ctx.createLinearGradient(x-.016,y+.023,x+.016,y+.11)
+            brass.addColorStop(0,'#f3da91')
+            brass.addColorStop(.44,'#a27637')
+            brass.addColorStop(.7,'#69451d')
+            brass.addColorStop(1,'#c69a50')
+            disc(x,y+.075,.044,'#130e0a')
+            disc(x,y+.07,.039,brass)
+            disc(x,y+.07,.023,'#0c0a08')
             const on=rng()<.16
-            ctx.fillStyle=on?(rng()<.3?'#ff6a3a':'#fff0b0'):'#3a352c'
-            ctx.fillRect(x-r*.5,y-r*2.1,r,r*.7)
+            disc(x,y,.023,on?(rng()<.3?'#ff6a3a':'#fff0b0'):'#50473b')
           }
         }
       }
@@ -1289,33 +1430,50 @@ export function surfaces(texture,seed=977) {
     // Woven rug with a border and a field of small lozenges.
     rug({field=[138,58,42],border=[214,186,128],accent=[40,56,70]}={}) {
       return (ctx,w,h)=>{
+        const m=h*.1,dx=(w-2*m)/9,dy=(h-2*m)/6
         ctx.fillStyle=rgb(...border)
         ctx.fillRect(0,0,w,h)
-        const m=Math.min(w,h)*.1
         ctx.fillStyle=rgb(...accent)
-        ctx.fillRect(m*.4,m*.4,w-m*.8,h-m*.8)
+        ctx.fillRect(m*.4,m*.52,w-m*.8,h-m*1.04)
         ctx.fillStyle=rgb(...field)
         ctx.fillRect(m,m,w-m*2,h-m*2)
-        const step=Math.min(w,h)/7
-        for(let y=m+step/2;y<h-m;y+=step) for(let x=m+step/2;x<w-m;x+=step) {
-          ctx.fillStyle=rgb(...(((x+y)/step|0)%2?border:accent))
-          ctx.beginPath()
-          ctx.moveTo(x,y-step*.3)
-          ctx.lineTo(x+step*.22,y)
-          ctx.lineTo(x,y+step*.3)
-          ctx.lineTo(x-step*.22,y)
-          ctx.fill()
+        // Fit the same nine by six diamonds to the weft. The last row stays inside the border.
+        for(let i=0;i<6;i++) for(let j=0;j<9;j++) {
+          const x=m+dx*(j+.5),y=m+dy*(i+.5),bend=Math.sin(3*x+y)
+          ctx.fillStyle=rgb(...((i+j)%2?border:accent))
+          for(let k=-5.25;k<=5.25;k+=.5) {
+            const r=(5.8-Math.abs(k))*(.8+bend*.065)
+            ctx.fillRect(x-r+.09*bend*k,Math.floor(y)+k+.25,r*2,.5)
+          }
         }
-        for(let i=0;i<w;i+=3) {
-          ctx.fillStyle=grey(0,.1)
-          ctx.fillRect(i,0,1,h)
+        clouds(ctx,w,h,6,.44,{lo:130})
+        for(let i=0;i<w;i+=.5) {
+          const yarn=Math.sin(i*i*.135)+Math.sin(i*1.72)
+          ctx.fillStyle=grey(yarn<0?0:220,.036*Math.abs(yarn))
+          ctx.fillRect(i,0,.5,h)
         }
-        for(let x=2;x<w;x+=5) {
-          ctx.fillStyle=rgb(...border)
-          ctx.fillRect(x,0,2,m*.3)
-          ctx.fillRect(x,h-m*.3,2,m*.3)
+        for(let y=0;y<h;y+=.5) {
+          const weft=Math.sin(y*y*.51)+Math.sin(y*2.43)
+          ctx.fillStyle=grey(weft<0?0:207,.043*Math.abs(weft))
+          ctx.fillRect(0,y,w,.5)
         }
-        clouds(ctx,w,h,6,.3,{lo:130})
+        for(const side of [0,h]) {
+          const s=side?-1:1
+          ctx.clearRect(0,side,w,s*4)
+          for(let x=2;x<w;x+=5) {
+            const twist=Math.sin(x*x*.18+side),tip=side+s*(.94+.84*Math.sin(x*3+side))
+            ctx.fillStyle=rgb(...border.map(c=>c*(.81+.17*twist)))
+            ctx.beginPath()
+            ctx.moveTo(x-1,side+s*5)
+            ctx.lineTo(x+twist-.3,tip)
+            ctx.lineTo(x+twist+.5,tip)
+            ctx.lineTo(x+twist+.65,tip+s*1.6)
+            ctx.lineTo(x+twist+1.1,tip)
+            ctx.lineTo(x+twist+1.75,tip+.55*s*twist)
+            ctx.lineTo(x+3,side+s*5)
+            ctx.fill()
+          }
+        }
       }
     },
     // Riveted number plate or name board.
@@ -1374,7 +1532,17 @@ export function surfaces(texture,seed=977) {
       return (ctx,w,h)=>{
         ctx.clearRect(0,0,w,h)
         const stop=(g,at,a)=>g.addColorStop(at,rgb(...colour,a))
-        if(shape==='round') {
+        if(shape==='round' && !colour.some(Boolean)) {
+          // A load casts a broad footprint. Keep the edge soft at the corners and clear at the cell border.
+          ctx.fillStyle=grey(0,1-(1-alpha)**(1/18))
+          for(let k=0;k<18;k++) {
+            const inset=.035+.3*(k+.5)/18
+            const r=Math.min(w,h)*(.31-.65*inset)
+            ctx.beginPath()
+            ctx.roundRect(w*inset,h*inset,w*(1-2*inset),h*(1-2*inset),r)
+            ctx.fill()
+          }
+        } else if(shape==='round') {
           ctx.translate(w/2,h/2)
           ctx.scale(w/2,h/2)
           const pool=ctx.createRadialGradient(0,0,0,0,0,1)
@@ -1395,7 +1563,9 @@ export function surfaces(texture,seed=977) {
           for(const [x0,y0,x1,y1] of [[0,0,w*.4,0],[w,0,w*.6,0],[0,0,0,h*.4],[0,h,0,h*.6]]) {
             const edge=ctx.createLinearGradient(x0,y0,x1,y1)
             stop(edge,0,alpha)
-            stop(edge,.5,alpha*.3)
+            stop(edge,.08,alpha*.8)
+            stop(edge,.29,alpha*.32)
+            stop(edge,.59,alpha*.08)
             stop(edge,1,0)
             ctx.fillStyle=edge
             ctx.fillRect(0,0,w,h)
@@ -1408,58 +1578,99 @@ export function surfaces(texture,seed=977) {
       return (ctx,w,h)=>{
         ctx.fillStyle=rgb(...base)
         ctx.fillRect(0,0,w,h)
-        clouds(ctx,w,h,8,.25,{lo:140})
+        clouds(ctx,w,h,8,.31,{lo:140})
         for(let i=0;i<doors;i++) {
           const x=w*i/doors+3,dw=w/doors-6
-          bevel(ctx,x,3,dw,h-6,2,true,.4)
+          const sheen=ctx.createLinearGradient(x,0,x+dw,0)
+          sheen.addColorStop(0,'#10191c85')
+          sheen.addColorStop(.12,'#d0e4e832')
+          sheen.addColorStop(.48,'#e7e8d90a')
+          sheen.addColorStop(.91,'#11191c26')
+          sheen.addColorStop(1,'#131b2166')
+          ctx.fillStyle=sheen
+          ctx.fillRect(x,3,dw,h-6)
+          bevel(ctx,x-1,2,dw+2,h-4,1,false,.54)
+          bevel(ctx,x,3,dw,h-6,1.5,true,.31)
+          // Each vent is pressed out of the door. The upper lip catches light over the slot.
           for(let k=0;k<5;k++) {
-            ctx.fillStyle=grey(0,.6)
-            ctx.fillRect(x+dw*.22,h*(.08+k*.028),dw*.56,h*.012)
-            ctx.fillStyle=grey(255,.3)
-            ctx.fillRect(x+dw*.22,h*(.092+k*.028),dw*.56,1)
+            const y=h*(.07+k*.028),pitch=h*.026
+            const vent=ctx.createLinearGradient(0,y,0,y+pitch)
+            vent.addColorStop(0,grey(255,.05))
+            vent.addColorStop(.36,grey(255,.48))
+            vent.addColorStop(.53,grey(255,.24))
+            vent.addColorStop(.58,grey(0,.87))
+            vent.addColorStop(1,grey(0,.47))
+            ctx.fillStyle=vent
+            ctx.beginPath()
+            ctx.roundRect(x+dw*.22,y,dw*.56,pitch,[pitch*.45,pitch*.45,1,1])
+            ctx.fill()
           }
           ctx.fillStyle='#e4dcc0'
           ctx.fillRect(x+dw*.3,h*.27,dw*.4,h*.06)
+          bevel(ctx,x+dw*.3,h*.27,dw*.4,h*.06,1,false,.34)
           ctx.fillStyle='#2a2a2a'
           ctx.fillRect(x+dw*.36,h*.292,dw*.28,2)
+          const handle=x+dw*.8,metal=ctx.createLinearGradient(handle,0,handle+dw*.09,0)
+          metal.addColorStop(0,'#525f66')
+          metal.addColorStop(.32,'#e4e3d8')
+          metal.addColorStop(.7,'#adb7bb')
+          metal.addColorStop(1,'#535e62')
           ctx.fillStyle=grey(0,.5)
-          ctx.fillRect(x+dw*.8+1,h*.48+1,dw*.09,h*.09)
-          ctx.fillStyle='#c9ced0'
-          ctx.fillRect(x+dw*.8,h*.48,dw*.09,h*.09)
+          ctx.fillRect(handle+1,h*.48+2,dw*.09,h*.09)
+          ctx.fillStyle=metal
+          ctx.beginPath()
+          ctx.roundRect(handle,h*.48,dw*.09,h*.09,1.3)
+          ctx.fill()
           for(let k=0;k<8;k++) {
-            ctx.fillStyle=rgb(40,30,24,between(.1,.3))
-            ctx.fillRect(x+rng()*dw,h*between(.6,.98),between(4,14),1.5)
+            ctx.fillStyle=rgb(40,30,24,between(.08,.23))
+            const u=rng()*dw,y=h*between(.6,.98),len=Math.min(dw-u,between(4,14))
+            ctx.beginPath()
+            ctx.moveTo(x+u,y)
+            ctx.lineTo(x+u+len,y+.8)
+            ctx.lineTo(x+u,y+1.6)
+            ctx.fill()
           }
         }
-        const grime=ctx.createLinearGradient(0,h*.8,0,h)
+        const grime=ctx.createLinearGradient(0,h*.78,0,h)
         grime.addColorStop(0,grey(0,0))
-        grime.addColorStop(1,grey(0,.35))
+        grime.addColorStop(.78,grey(0,.22))
+        grime.addColorStop(1,grey(0,.66))
         ctx.fillStyle=grime
-        ctx.fillRect(0,h*.8,w,h*.2)
+        ctx.fillRect(0,h*.78,w,h*.22)
       }
     }
   }
 
-  // Pack painted cells into one texture. Each cell is [name,width,height,painter] in pixels.
+  // Reserve more pixels for a close view without changing the dimensions the painter uses.
+  function closeup(name,w,h,scale,draw) {
+    return [name,w*scale,h*scale,ctx=>{
+      ctx.scale(scale,scale)
+      draw(ctx,w,h)
+    }]
+  }
+
+  // Pack cells in rows. A fixed slot fills a gap without changing the order of the paint or its random values.
   function atlas(size,cells) {
     const where={}
     const map=texture(size,ctx=>{
       let x=0,y=0,row=0
-      for(const [name,w,h,draw] of cells) {
-        if(x+w>size) {
+      for(const [name,w,h,draw,slot] of cells) {
+        if(!slot && x+w>size) {
           x=0
           y+=row
           row=0
         }
-        if(y+h>size) throw new Error('Atlas is full at '+name)
+        const [u,v]=slot || [x,y]
+        if(u+w>size || v+h>size) throw new Error('Atlas is full at '+name)
         ctx.save()
-        ctx.translate(x,y)
+        ctx.translate(u,v)
         ctx.beginPath()
         ctx.rect(0,0,w,h)
         ctx.clip()
         draw(ctx,w,h)
         ctx.restore()
-        where[name]=[(x+1.5)/size,1-(y+h-1.5)/size,(x+w-1.5)/size,1-(y+1.5)/size]
+        where[name]=[(u+1.5)/size,1-(v+h-1.5)/size,(u+w-1.5)/size,1-(v+1.5)/size]
+        if(slot) continue
         x+=w
         row=Math.max(row,h)
       }
@@ -1501,5 +1712,5 @@ export function surfaces(texture,seed=977) {
     }
     return {quad,glow,shade,light,slab,finish}
   }
-  return {surface,skin,paint,atlas,decals,rng}
+  return {surface,skin,paint,atlas,decals,closeup,rng}
 }

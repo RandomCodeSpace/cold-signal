@@ -22,6 +22,18 @@ const legs=corridors.map(path=>path.slice(1).map(([bx,bz,br,bh],i)=>{
   const [ax,az,ar,ah]=path[i],ux=bx-ax,uz=bz-az
   return {ax,az,ar,ah,br,bh,ux,uz,square:ux*ux+uz*uz}
 }))
+// Loose sand collects beside the packed road. Measure across each bend, including the two ends.
+function compaction(x,z) {
+  let square=25
+  for(let i=1;i<road.length;i++) {
+    const [a,c]=road[i-1],[b,d]=road[i]
+    if(z>c+5 || z<d-5) continue
+    const u=b-a,v=d-c,t=clamp(((x-a)*u+(z-c)*v)/(u*u+v*v),0,1)
+    square=Math.min(square,(x-a-t*u)**2+(z-c-t*v)**2)
+  }
+  return 1-clamp((Math.sqrt(square)-1.54)/3.2,0,1)
+}
+
 // Signed distance to the walkable ground and the height of the cliff that rises from it.
 function shape(x,z) {
   let d=1e9,h=1e9
@@ -547,11 +559,12 @@ function build({scene,T,shaft,splitWindow,panelGlow,b,stone:rock,metal,glass,cem
     for(let i=0;i<position.count;i++) {
       const x=position.getX(i),z=position.getZ(i)
       const slope=clamp((1-normal.getY(i))*1.6,0,1)
-      const shade=.91+.08*Math.sin(x*.6+z*.28)+.09*Math.cos(z*.48-x*.27)+rng()*.1
-      color.setXYZ(i,shade,shade*(1-slope*.52),shade*(1-slope*.59))
+      // The three channels store the sand tone, steepness and road pressure.
+      color.setXYZ(i,.91+rng()*.09,slope,compaction(x,z))
     }
     // The terrain had more points before. Skip their random values, so that the stones keep their places.
     for(let i=position.count;i<(width+1)*(height+1);i++) rng()
+    land.material.defines.SAND=''
     land.material.aoMapIntensity=.78
     land.material.emissive.set(0x20181a)
     dress('sand',[land.material],1.13,width/2,height/2)
@@ -611,7 +624,7 @@ function build({scene,T,shaft,splitWindow,panelGlow,b,stone:rock,metal,glass,cem
       ctx.fillStyle=tread
       for(let i=-1;i<14;i++) for(const side of [-1,1]) {
         const k=wheel*28+(i+14)%14*2+Number(side>0)
-        ctx.globalAlpha=.46+.54*pressure[k]
+        ctx.globalAlpha=.28+.72*pressure[k]
         ctx.setTransform(side,.5,0,1,x,(i+wheel*.38)*256/14)
         ctx.beginPath()
         ctx.roundRect(.1,0,13+pressure[k+56]*2.6,11,1.5)
@@ -624,7 +637,7 @@ function build({scene,T,shaft,splitWindow,panelGlow,b,stone:rock,metal,glass,cem
   ruts.anisotropy=4
   const path=[]
   for(let i=1;i<road.length;i++) {
-    const [ax,az]=road[i-1],[bx,bz]=road[i],n=Math.ceil(Math.hypot(bx-ax,bz-az)/2)
+    const [ax,az]=road[i-1],[bx,bz]=road[i],n=Math.ceil(Math.hypot(bx-ax,bz-az)/1.34)
     for(let j=0;j<n;j++) path.push([mix(ax,bx,j/n),mix(az,bz,j/n)])
   }
   path.push(road.at(-1))
@@ -638,7 +651,9 @@ function build({scene,T,shaft,splitWindow,panelGlow,b,stone:rock,metal,glass,cem
       tracks.attributes.position.setXYZ(i*2+side,u,ground(u,v)+.018,v)
       tracks.attributes.uv.setXY(i*2+side,side,distance/3.41)
       const fade=Math.min(1,i/(2+side),(path.length-1-i)/(3-side))
-      shades.push(1,1,1,fade*(.34+.44*pressure[(i+side*47)%128]))
+      // A tyre retains its pitch. Loose sand obscures short stretches of the tread.
+      const imprint=pressure[(i+side*47)%128]
+      shades.push(1,1,1,fade*(.053+.75*clamp((imprint-.12)*1.55,0,1)))
     }
   })
   tracks.setAttribute('color',new T.Float32BufferAttribute(shades,4))
@@ -744,7 +759,7 @@ function build({scene,T,shaft,splitWindow,panelGlow,b,stone:rock,metal,glass,cem
   for(const x of [-13.6,-8.4]) beam(steel,x,1.5,101.8,x,2.7,104.6,.05)
   wood.box(0xffe0b6,-9,.45,102.3,1.6,.9,.6)
   sign(scene,'SURVEY  POST  K-2',-12.2,2.05,101.72,2.9,.5,'#5a3a22','#f0d6a8')
-  tower(b,-12.5,0,99.8,9)
+  tower(b,-12.5,0,99.8,9,1.3,1.215)
   lights.push(glow(scene,-12.5,10.6,99.8,0xff3617,3))
   for(const [a,c] of [[-1,-1],[1,-1],[-1,1],[1,1]]) {
     beam(steel,-3+a*1.1,0,95+c*1.1,-3+a*.21,9.22,95+c*.21,.07)

@@ -18,7 +18,7 @@ SURFACES = {
     "plaster": (80, 60, .056, (.4, 1, 1, .8, .4), 0),
     "masonry": (78, 52, .206, (.25, .7, 1, 1.4, 1), .15),
     "canyon": (77, 50, .21, (.25, .7, 1, 1.4, 1.2), .3),
-    "sand": (74, 50, .168, (.3, .9, 1, .6, .2), .35),
+    "sand": (74, 67, .18, (.32, .93, 1, .7, .19), .35),
     "steel": (80, 58, .086, (.45, 1, 1, .5, .2), 0),
     "rust": (74, 50, .211, (.3, .9, 1, .6, .2), .3),
     "treadplate": (79, 72, .172, (.2, .5, 1, .6, 0), 0),
@@ -28,10 +28,9 @@ SURFACES = {
 # These colour maps have no original. Only their relief is built here. The slopes
 # are those of the former normal maps, which the game made with a pixel loop.
 RELIEFS = {
-    "snow": (58, .226, (.25, .7, 1, 1.4, 1.4), .15),
+    "snow": (74, .226, (.21, .55, .8, 1.2, 1.5), .15),
     "granite": (48, .305, (.2, .7, 1, 1.4, 1.6), .2),
     "concrete": (54, .16, (.3, .8, 1, 1.3, 1.2), 0),
-    "siding": (74, .412, (.4, .9, 1, 1.3, 1.6), 0),
     "bark": (46, .299, (.25, .9, 1, 1.1, 1.1), .2),
 }
 # These tiles are narrow, so 512 pixels of relief are enough. This saves 4 MB of phone memory for each map.
@@ -243,8 +242,39 @@ def normal(h, slope, edge=4):
     return bitmap(127.5 + 127.5 * v)
 
 
+def packed_snow(h):
+    """Cross-wind hollows have long soft backs and short steep lips."""
+    noise = np.random.default_rng(57).standard_normal(h.shape)
+    def drift(depth, length):
+        ridge = blur(noise, (depth, length), "wrap")
+        return ridge / ridge.std()
+
+    # The short waves soften where the longer ones meet the crust.
+    bank = drift(6, 24) + .44 * drift(2.6, 12)
+    lip = np.tanh(1.8 * bank)
+    roll = blur(.72 * lip + .28 * bank, .78, "wrap")
+    return h + roll * (1.9 * h.std())
+
+
+def sand_ripples(h):
+    """Loose sand forms broken ridges. Each has a longer slope upwind."""
+    noise = np.random.default_rng(77).standard_normal(h.shape)
+    # Bend the wind front and let adjacent crests meet. The phase wraps at each edge.
+    y, x = np.indices(h.shape)
+    bend = blur(noise, (52, 80), "wrap")
+    arc = 2 * np.pi * (12 * y + 2 * x) / len(h) + bend * (1.7 / bend.std())
+    drift = blur(noise, (63, 118), "wrap")
+    depth = np.clip(.75 + drift * (.57 / drift.std()), 0, 1)
+    wave = np.sin(arc) - .32 * np.sin(2 * arc) + .11 * np.sin(3 * arc)
+    return h + wave * depth * (4.65 * h.std())
+
+
 def relief(name, a, weights, light):
     h = height(a, weights, light)
+    if name == "snow":
+        h = packed_snow(h)
+    if name == "sand":
+        h = sand_ripples(h)
     if name == "steel":
         # A scratch is bright, but it is a groove.
         h = np.where(h > 0, -.35 * h, h)
@@ -255,6 +285,43 @@ def relief(name, a, weights, light):
         rise = np.asarray(rise.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.MinFilter(9)), dtype=np.float32)
         h = .12 * h + 14 * blur(rise[8:-8, 8:-8] / 255, 2, "wrap")
     return h
+
+
+def siding():
+    """Paint over pressed steel. Dents change the reflection more than the colour."""
+    n = 512
+    rng = np.random.default_rng(1211)
+    y, x = np.mgrid[:n, :n*2].astype(np.float32)
+    noise = rng.standard_normal(x.shape).astype(np.float32)
+
+    def field(size):
+        a = blur(noise, size, "wrap")
+        return a / a.std()
+
+    broad, fine = field(21), field(1.7)
+    dent = field(13)
+    h = .15 * broad - 1.75 * np.maximum(dent - 1.18, 0)**1.5
+    # Most of the water comes from the upper weld. Only a few runs reach the foot.
+    edge = abs((y + n / 2) % n - n / 2)
+    scuff = field((1.1, 8))
+    wear = ((1.5 + .33 * broad) * np.exp(-edge / 36) + .86 * np.maximum(-dent - 1.32, 0)
+            + .54 * fine + .28 * noise + .4 * scuff)
+    chips = np.clip((wear - 2.28) * 3, 0, 1)
+    rust = blur(chips, 1.4, "wrap")
+    run = np.zeros_like(chips)
+    for j in range(n):
+        run[j] = np.maximum(rust[j], run[j-1] * .956)
+    run = blur(run, (2, .76), "wrap")
+    dust = np.exp(-(n - y) / 53)
+    base = 158 + 3 * broad + 1.7 * noise + 1.6 * fine - 37 * dust
+    colour = np.repeat(base[:, :, None], 3, axis=2)
+    oxides = np.clip(.93 * run + .55 * rust + .31 * chips, 0, 1)
+    colour += (np.array([132, 69, 43]) - colour) * oxides[:, :, None]
+    bare = np.clip(scuff - 1.6, 0, 1) * chips
+    colour += (np.array([205, 198, 181]) - colour) * bare[:, :, None]
+    h -= .42 * blur(chips, .61, "wrap")
+    v = unit(slopes(h + .012 * noise))
+    return bitmap(colour), bitmap(127.5 + 127.5 * v)
 
 
 def sky(name, im):
@@ -325,11 +392,15 @@ def main(source, only=()):
         # Concrete has a joint on the edge of the tile. Do not flatten it.
         im = normal(relief(name, a, weights, light), slope, 0 if name == "concrete" else 4)
         im.save(tex / (name + "-n.webp"), quality=quality, method=6)
+    if not only or "siding" in only:
+        coat, dents = siding()
+        coat.save(ASSETS / "siding.webp", quality=89, method=6)
+        dents.save(tex / "siding-n.webp", quality=84, method=6)
     for name in chosen(SKIES):
         im = sky(name, Image.open(source / ("sky-" + name + ".png")))
         im.save(skies / (name + ".webp"), quality=86 if name == "freight" else 90, method=6)
     if not only:
-        sheet(tex, [key + suffix for key in SURFACES for suffix in ("", "-n")] + [key + "-n" for key in RELIEFS],
+        sheet(tex, [key + suffix for key in SURFACES for suffix in ("", "-n")] + [key + "-n" for key in (*RELIEFS, "siding")],
               (256, 256), (3, 3), 4, source / "textures.png")
         sheet(skies, SKIES, (1024, 384), (2, 1), 1, source / "skies.png")
 

@@ -1,6 +1,7 @@
 // Chapter 6. The lab is carved as rooms [x0,z0,x1,z1,style,ceiling,floor] on a one metre grid.
 import { surfaces } from './surfaces.js'
 import { weld } from './rocks.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 // Rock fills every other cell. Collision, walls, floors and ceilings follow from this list.
 const east=52,south=62
@@ -76,6 +77,46 @@ function parapet(T,w,h,d) {
     if(y>0) p.setXYZ(i,x-.018*Math.sign(x),y,z-.018*Math.sign(z))
   }
   g.computeVertexNormals()
+  return g
+}
+
+// Vary the dip and thickness of the exposed rock above head height.
+// Preserve the original profile near the floor and both sides of each opening.
+function bedding(T,rock,index,shade,dx,dz,lean,height) {
+  const g=rock.clone(),p=g.attributes.position,colors=[],tone=new T.Color(shade)
+  const high=clamp(height-1.85,0,1),dip=high*(.11+.57*lean)
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i),depth=-dx*x-dz*z
+    const along=dx?z:x
+    const cut=high*(.025+.25*lean)*(.8+.32*y+.41*along)
+    const width=1+high*(.1-.24*lean+.28*y)
+    p.setXYZ(i,x*(dx?1-cut:width),y*(1-dip)+high*(.27-lean*.4)*along,z*(dz?1-cut:width))
+    const rim=clamp((depth-.56)*2.4,0,1)
+    tone.clone().multiplyScalar((.48+.86*rim)*(1+.35*y)).toArray(colors,i*3)
+  }
+  g.computeVertexNormals()
+  g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  return g.setIndex(index)
+}
+
+// Keep the walking plane flat. The stone is darker where the pump bases and formations meet it.
+function caveFloor(T,spires) {
+  const east=[-5.5,-4.5,-2,.2,3,5,7.2,9.6,11,12.5,14.5,16.5,18.5,22.5,24.5]
+  const south=[29.5,30.7,34,36.2,38,40,44,46.3,48,50,51.6,53.5,55.3,56.5]
+  const g=new T.PlaneGeometry(1,1,east.length-1,south.length-1).rotateX(-Math.PI/2)
+  const p=g.attributes.position,colors=[]
+  for(let i=0;i<p.count;i++) {
+    const x=east[i%east.length],z=south[Math.floor(i/east.length)]
+    p.setXYZ(i,x-9.5,.2,z-43)
+    let gap=Math.min(Math.hypot(x-11,z-48),Math.hypot(x-11,z-53.5))
+    for(const [a,c] of spires) gap=Math.min(gap,Math.hypot(x-a,z-c))
+    const yard=.91+.09*Math.sin(x*.83+z*.52)+.09*Math.cos(x*.67-z*.74)
+    const wall=x===24.5 || x===-5.5 && room(-6,Math.round(z))<0 || z===29.5 && room(Math.round(x),29)<0
+    const color=new T.Color(0x655d51).multiplyScalar(yard*(wall?.49:1)*(.23+.77*Math.min(1,gap/2.2)))
+    if(z===56.5 || z===29.5 && !wall || x===-5.5 && !wall) color.setHex(0x4b433d)
+    color.toArray(colors,3*i)
+  }
+  g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   return g
 }
 
@@ -162,36 +203,63 @@ function impeller(T,centre) {
   return sheet
 }
 
-// Whole waves across each tile keep the slope continuous at every seam.
+// Pack two slopes of the moving water in the same tile.
 function ripples(ctx,rng) {
   const slope=new Float32Array(256*256),wave=new Float32Array(256),step=Math.PI/128
   for(let i=0;i<46;i++) {
-    const a=rng()*Math.PI,f=4+28*rng()**2,dx=Math.round(f*Math.cos(a)),dy=Math.round(f*Math.sin(a))
-    const phase=rng()*256|0,amp=(.15+.16*rng())/(1+.025*f),fine=.1+.18*rng(),shift=rng()*Math.PI*2
+    const a=rng()*Math.PI,f=3+17*rng()**2,dx=Math.round(f*Math.cos(a)),dy=Math.round(f*Math.sin(a))
+    const phase=rng()*256|0,amp=(.15+.16*rng())/(1+.08*f),fine=.1+.18*rng(),shift=rng()*Math.PI*2
     for(let j=0;j<256;j++) wave[j]=amp*(Math.sin(j*step)+fine*Math.sin(2*j*step+shift))
     for(let y=0,k=0;y<256;y++) for(let x=0;x<256;x++,k++) slope[k]+=wave[(x*dx+y*dy+phase)&255]
   }
   const image=ctx.createImageData(256,256),data=image.data
   for(let i=0;i<slope.length;i++) {
-    const s=slope[i],q=Math.max(0,s-1.04)**2,shine=q/(1+.52*q)
-    data[4*i]=12+2*s+36*shine
-    data[4*i+1]=60+6*s+45*shine
-    data[4*i+2]=60+5*s+46*shine
+    data[4*i]=128+61*slope[i]
+    data[4*i+1]=128+61*slope[(i+32768)&65535]
     data[4*i+3]=255
   }
   ctx.putImageData(image,0,0)
 }
 
-// The lamp and the shade of the bank stay put while the ripples drift past.
-function sump(T) {
-  const g=new T.PlaneGeometry(10,12,8,8).rotateX(-Math.PI/2),p=g.attributes.position,colors=[]
-  for(let i=0;i<p.count;i++) {
-    const x=p.getX(i),z=p.getZ(i),edge=Math.min(1,(5-Math.abs(x))*.7,(6-Math.abs(z))*.7)
-    const lit=1/(1+.18*(x*x+z*z))**2
-    colors.push(.31+.38*edge+.48*lit,.24+.47*edge+1.06*lit,.32+.41*edge+.88*lit)
-  }
-  g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
-  return g
+// The green lamp hangs 2.35 m above the water. Its reflection follows the eye.
+function sump(T,ripple) {
+  return new T.ShaderMaterial({
+    fog:true,
+    uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),ripple:{value:ripple},drift:{value:ripple.offset}},
+    vertexShader:`varying vec3 eye;
+      varying vec2 point;
+      #include <fog_pars_vertex>
+      void main() {
+        point=position.xz;
+        eye=cameraPosition-(modelMatrix*vec4(position,1.)).xyz;
+        vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+        gl_Position=projectionMatrix*mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader:`uniform sampler2D ripple;
+      uniform vec2 drift;
+      varying vec3 eye;
+      varying vec2 point;
+      #include <fog_pars_fragment>
+      void main() {
+        vec2 uv=point*vec2(.189,.213);
+        vec2 tilt=texture2D(ripple,uv+drift).rg-.5;
+        tilt+=.37*(texture2D(ripple,mat2(1.71,1.62,-1.62,1.71)*uv-drift.yx).gr-.5);
+        vec3 view=normalize(eye),lamp=normalize(vec3(-point.x,2.35,-point.y));
+        vec2 error=normalize(view+lamp).xz-tilt*.34;
+        float shine=1./(1.+47.*dot(error,error));
+        float edge=smoothstep(.0,1.24,min(5.-abs(point.x),6.-abs(point.y)));
+        // A tilted face catches either the lit roof or the dark edge of the cavern.
+        float roof=smoothstep(-.49,.66,dot(tilt,view.xz)+.18*view.y);
+        vec3 water=vec3(.0009,.005,.007)+vec3(.001,.026,.024)*roof*(.38+.78*lamp.y);
+        water*=.23+.77*edge;
+        water+=vec3(.018,.139,.115)*shine*(.2+.8*shine)*(.31+.69*edge);
+        gl_FragColor=vec4(water,1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`
+  })
 }
 
 // The centre of one spoke extends through the wheel into the pump.
@@ -207,8 +275,8 @@ function spoke(T,shaft) {
 }
 
 // Cut the tube ends on the bisector of each turn. The last end has a cap.
-function returnPipe(T,length,top,base) {
-  const g=new T.CylinderGeometry(.12,.12,length,8,1,!!top),p=g.attributes.position
+function returnPipe(T,length,top,base,r=.12) {
+  const g=new T.CylinderGeometry(r,r,length,8,1,!!top),p=g.attributes.position
   if(!top) shell(g,y=>y>=0)
   for(let i=0;i<p.count;i++) {
     const y=p.getY(i),cut=y>0?top:base
@@ -217,11 +285,50 @@ function returnPipe(T,length,top,base) {
   return g
 }
 
-function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,texture,rng,lights,sky,sun,ambient,bevel,panelGlow}) {
+// A shallow pressed face with a turned edge. The back meets the wall or ceiling.
+function pressed(T,w,h,d,r) {
+  const g=shell(new T.BoxGeometry(w,h,d),(y,z)=>z>=0),{position:p,uv}=g.attributes
+  for(let i=0;i<p.count;i++) {
+    const inset=p.getZ(i)>0?r:0
+    const x=Math.sign(p.getX(i))*(w/2-inset),y=Math.sign(p.getY(i))*(h/2-inset)
+    p.setXY(i,x,y)
+    uv.setXY(i,x/w+.5,y/h+.5)
+  }
+  g.computeVertexNormals()
+  return g
+}
+
+// The worktop projects 22 mm beyond the cabinet. Both use one continuous shell.
+function bench(T,w,h,d) {
+  const g=shell(new T.BoxGeometry(1,5,1,1,5),y=>y>=0),p=g.attributes.position,colors=[]
+  const rows=[[h,.012,0xc9af88],[h-.012,0,0xbea27a],[h-.045,0,0x9a805f],
+    [h-.055,.022,0x504940],[.08,.022,0x817667],[0,.027,0x433f38]]
+  for(let i=0;i<p.count;i++) {
+    const [y,cut,color]=rows[2.5-p.getY(i)]
+    p.setXYZ(i,p.getX(i)*(w-2*cut),y-h/2,p.getZ(i)*(d-2*cut))
+    new T.Color(color).toArray(colors,3*i)
+  }
+  g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  g.computeVertexNormals()
+  return g
+}
+
+function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,texture,rng,lights,sky,sun,ambient,bevel,mounted,panelGlow}) {
   const {box,beam}=b
-  const steel=0x39424a,black=0x121518,dark=0x2b3336,hazard=0xd9a520,teal=0x2f7f86
+  const steel=0x39424a,black=0x121518,dark=0x2b3336,hazard=0xd9a520,teal=0x4bc4c9
   const turn=(y,x=0,z=0)=>new T.Quaternion().setFromEuler(new T.Euler(x,y,z,'YXZ'))
-  const drum=new T.CylinderGeometry(1,1,1,14),tyre=new T.CylinderGeometry(1,1,1,8),spike=formation(T),ring=new T.TorusGeometry(1,.08,6,20)
+  const tyre=new T.CylinderGeometry(1,1,1,8),spike=formation(T)
+  const lightFace=(tint,w,h,d)=>{
+    const g=pressed(T,w,h,d,Math.min(w,h)*.12),p=g.attributes.position,colors=[]
+    for(let i=0;i<p.count;i++) new T.Color(p.getZ(i)>0?tint:0x354047).toArray(colors,3*i)
+    g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+    return g
+  }
+  const mount=board=>{
+    const {width,height}=board.geometry.parameters
+    board.geometry=pressed(T,width,height,.033,.014).translate(0,0,-.0165)
+    return board
+  }
   // No sky reaches this far down. The sun stays as a shadowless fill from above.
   scene.background=new T.Color(0x05080b)
   scene.fog?.color.set(0x0a1015)
@@ -247,27 +354,47 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
   for(let i=0;i<31478;i++) rng()
   const stone=batch(scene),pane=batch(scene),gear=batch(scene)
   const {skin:finishWith,paint,atlas,decals}=surfaces(texture,6061)
-  const boxes={colours:['#c9b88a','#8a6a2e','#3f6a5a','#7d4630','#54606a','#d8d2c0'],back:'#15181a',lean:false,min:.03,max:.05}
-  const closeup=draw=>(ctx,w,h)=>{
-    ctx.scale(1.5,1.5)
-    draw(ctx,w/1.5,h/1.5)
+  const boxes={colours:['#c9bfa5','#ab915e','#4d635c','#824734','#596771','#d8d2c0'],back:'#101316',lean:false,min:.03,max:.05}
+  const closeup=(draw,scale=1.5)=>(ctx,w,h)=>{
+    ctx.scale(scale,scale)
+    draw(ctx,w/scale,h/scale)
+  }
+  // The top of each recessed panel is sheltered from the ceiling lamps.
+  const recessed=draw=>(ctx,w,h)=>{
+    draw(ctx,w,h)
+    const shade=ctx.createLinearGradient(0,0,0,h)
+    shade.addColorStop(0,'#070b0ebb')
+    shade.addColorStop(.23,'#070b0e2e')
+    shade.addColorStop(.74,'#070b0e00')
+    shade.addColorStop(1,'#070b0e66')
+    ctx.fillStyle=shade
+    ctx.fillRect(0,0,w,h)
   }
   // Instrument faces, tape boxes, papers and light pools share one texture.
   const sheet=atlas(1024,[
     ['breaker',192,256,paint.fuses({label:'CCTV  POWER',cols:5,rows:3})],
-    ['locker',128,224,paint.locker({base:[84,96,100]})],
+    ['locker',144,252,closeup(paint.locker({base:[84,96,100]}),1.125)],
     // Tape machine: two wells for the reels above a head block and a meter bridge.
     ['deck',256,192,(ctx,w,h)=>{
       ctx.save()
       ctx.translate(0,h*.6)
       paint.panel({dials:3,face:[58,64,68]})(ctx,w,h*.4)
       ctx.restore()
-      ctx.fillStyle='#3a4246'
+      const enamel=ctx.createLinearGradient(0,0,w,h*.44)
+      enamel.addColorStop(0,'#3a4246')
+      enamel.addColorStop(.34,'#687177')
+      enamel.addColorStop(.62,'#4e585e')
+      enamel.addColorStop(1,'#343c41')
+      ctx.fillStyle=enamel
       ctx.fillRect(0,0,w,h*.6)
       ctx.fillStyle='#ffffff2e'
       ctx.fillRect(0,0,w,3)
       for(const x of [w/2-67,w/2+67]) {
-        ctx.fillStyle='#15191b'
+        const well=ctx.createRadialGradient(x,69,35,x,69,46)
+        well.addColorStop(0,'#0e1317')
+        well.addColorStop(.84,'#171c20')
+        well.addColorStop(1,'#070a0d')
+        ctx.fillStyle=well
         ctx.beginPath()
         ctx.arc(x,69,46,0,7)
         ctx.fill()
@@ -277,55 +404,105 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
         ctx.arc(x,69,47,.6,2.6)
         ctx.stroke()
       }
-      ctx.fillStyle='#1c2022'
+      const cover=ctx.createLinearGradient(w/2-17,0,w/2+17,0)
+      cover.addColorStop(0,'#0b0d10')
+      cover.addColorStop(.08,'#4a5358')
+      cover.addColorStop(.16,'#252b30')
+      cover.addColorStop(.91,'#171b1e')
+      cover.addColorStop(1,'#070a0b')
+      ctx.fillStyle=cover
       ctx.fillRect(w/2-17,54,34,58)
       ctx.fillStyle='#b9c0c4'
       ctx.fillRect(w/2-11,90,22,14)
       ctx.fillStyle='#d9d3bd'
       ctx.fillRect(w/2-15,8,30,12)
     }],
-    ['board',256,160,paint.board({head:'TAKES',cork:[122,112,98],frame:[60,66,70]})],
+    ['board',288,180,closeup(paint.board({head:'TAKES',cork:[122,112,98],frame:[60,66,70]}),1.125)],
     ['reel',128,128,paint.reel()],
     ['rim',16,16,(ctx,w,h)=>{
-      ctx.fillStyle='#3a2a20'
+      const edge=ctx.createLinearGradient(0,1,0,h-1)
+      edge.addColorStop(0,'#c2c8c6')
+      edge.addColorStop(.13,'#929897')
+      edge.addColorStop(.17,'#241810')
+      edge.addColorStop(.58,'#594232')
+      edge.addColorStop(.82,'#251914')
+      edge.addColorStop(.89,'#747a79')
+      edge.addColorStop(1,'#b0b5b4')
+      ctx.fillStyle=edge
       ctx.fillRect(0,0,w,h)
     }],
     ['vu',256,128,paint.panel({dials:4,face:[40,46,50]})],
-    ['lines',256,128,paint.panel({dials:3,face:[46,52,50],lamps:['#3ad6a0','#ffa238','#3ad6a0']})],
-    ['screen',160,128,paint.screen({head:'FORTRESS 20:10'})],
-    ['foam',128,128,paint.grille({base:[74,53,80],holes:true})],
+    ['lines',384,192,closeup(paint.panel({dials:3,face:[46,52,50],lamps:['#3ad6a0','#ffa238','#3ad6a0']}))],
+    ['screen',192,154,closeup(paint.screen({head:'FORTRESS 20:10'}),1.2)],
+    ['foam',128,128,recessed(paint.grille({base:[82,65,79],holes:true}))],
+    ['wash',64,128,(ctx,w,h)=>{
+      paint.soft({colour:[255,190,120],alpha:.48,shape:'band'})(ctx,w,h)
+      ctx.globalCompositeOperation='destination-in'
+      for(const fade of [ctx.createLinearGradient(0,0,w,0),ctx.createLinearGradient(0,0,0,h)]) {
+        fade.addColorStop(0,'#0000')
+        fade.addColorStop(.14,'#000')
+        fade.addColorStop(.86,'#000')
+        fade.addColorStop(1,'#0000')
+        ctx.fillStyle=fade
+        ctx.fillRect(0,0,w,h)
+      }
+    }],
     ['pool',128,128,paint.soft({colour:[255,196,128],alpha:.5})],
-    ['order',96,128,paint.sheet({head:'ORDER 0412',stamp:'TAKE 7'})],
-    ['script',96,128,paint.sheet({rows:14,page:'#e9e2cf'})],
+    ['order',144,192,closeup(paint.sheet({head:'ORDER 0412',stamp:'TAKE 7'}))],
+    ['script',144,192,closeup(paint.sheet({rows:14,page:'#e9e2cf'}))],
     ['stencil',192,128,paint.stencil({base:[85,96,61],lines:['LAB 9','FORTRESS'],boards:5,mark:'09'})],
-    ['wash',64,128,paint.soft({colour:[255,190,120],alpha:.42,shape:'band'})],
     ['gauges',384,192,closeup(paint.panel({dials:3}))],
     ['hazard',288,144,closeup(paint.stencil({base:[217,165,32],ink:'#1c1c1c',lines:['DANGER','440 V'],hazard:true}))],
-    ['grille',384,288,paint.grille({base:[58,64,68]})],
-    ['speaker',96,96,paint.grille({base:[40,44,46],holes:true})],
-    ['plate',128,96,paint.plate({text:'LAB 9',small:'POWER'})],
+    ['grille',384,288,(ctx,w,h)=>{
+      paint.grille({base:[61,69,74]})(ctx,w,h)
+      const m=h*.1,shade=ctx.createLinearGradient(m,0,w-m,0)
+      shade.addColorStop(0,'#05090db0')
+      shade.addColorStop(.08,'#05090d08')
+      shade.addColorStop(.89,'#05090d10')
+      shade.addColorStop(1,'#05090d95')
+      ctx.fillStyle=shade
+      ctx.fillRect(m,m,w-2*m,h-2*m)
+    }],
+    ['speaker',144,144,closeup(paint.grille({base:[57,64,67],holes:true}))],
+    ['plate',192,144,closeup(paint.plate({text:'LAB 9',small:'POWER'}))],
     ['cradle',128,96,paint.plate({text:'MASTER',small:'REEL 0412',base:[143,47,26]})],
-    ['tapes',256,64,paint.spines(boxes)],
-    ['tapes2',256,64,paint.spines(boxes)],
+    ['tapes',320,80,closeup(recessed(paint.spines(boxes)),1.25)],
+    ['tapes2',320,80,closeup(recessed(paint.spines(boxes)),1.25)],
     ['shadow',64,64,paint.soft({alpha:.55})],
-    ['keys',128,64,(ctx,w,h)=>{
-      ctx.fillStyle='#20262a'
+    ['keys',192,96,closeup((ctx,w,h)=>{
+      ctx.fillStyle='#181e21'
       ctx.fillRect(0,0,w,h)
-      ctx.fillStyle='#d8d2c0'
-      for(let row=0;row<4;row++) for(let i=0;i<(row===3?1:10);i++) {
-        ctx.beginPath()
-        ctx.roundRect(row===3?30:7+i*11.6+row*2.5,5+row*15,row===3?68:8.6,10,3)
-        ctx.fill()
+      for(let row=0;row<4;row++) {
+        const y=5+row*15,face=ctx.createLinearGradient(0,y,0,y+10)
+        face.addColorStop(0,'#fff9e4')
+        face.addColorStop(.28,'#d8d2c0')
+        face.addColorStop(.77,'#ccc6b4')
+        face.addColorStop(.86,'#958d79')
+        face.addColorStop(1,'#48463d')
+        ctx.fillStyle=face
+        for(let i=0;i<(row===3?1:10);i++) {
+          ctx.beginPath()
+          ctx.roundRect(row===3?30:7+i*11.6+row*2.5,y,row===3?68:8.6,10,3)
+          ctx.fill()
+        }
       }
-    }]
+    })]
   ])
   const art=decals(scene,sheet)
   const skin={lab:cement,tunnel:cement,hall:cement,duct:gear,cave:stone}
   const tone={lab:[0xd4dadd,0x8d979c,0xc3c9cc],tunnel:[0x7d8387,0x5b6063,0x6f7477],hall:[0x8c9193,0x666b6d,0x777c7e],
     duct:[0x59646b,0x414b52,0x525d64],cave:[0x5d534b,0x4b433d,0x514942]}
+  const spires=[[5,50,3.4],[16.5,38,3.8],[-2,47.5,2.6]]
   const rockFace=weld(new T.DodecahedronGeometry(1))
   const sides={duct:lining(T,tone.duct[0],true),cave:lining(T,tone.cave[0],true)}
+  const ceiling=shell(new T.BoxGeometry(),y=>y<=0)
   const wall=shell(new T.BoxGeometry(),(y,z)=>!y && z>=0),lintel=shell(new T.BoxGeometry(),(y,z)=>y<=0 && z>=0)
+  const concrete={}
+  for(const style of ['lab','tunnel']) {
+    const p=wall.attributes.position,colors=[]
+    for(let i=0;i<p.count;i++) new T.Color(tone[style][0]).multiplyScalar(p.getY(i)<0?.57:1.05).toArray(colors,i*3)
+    concrete[style]=wall.clone().setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  }
   const plane=new T.PlaneGeometry(),stripe=plane.clone().rotateX(-Math.PI/2)
   rooms.forEach(([x0,z0,x1,z1,style,ceil,floor=0],i)=>{
     const x=(x0+x1)/2,z=(z0+z1)/2,w=x1-x0+1,d=z1-z0+1
@@ -343,17 +520,32 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
       gear.shape(lining(T,tone.duct[1],false),null,x,floor-.2,z,w,.4,d)
       return
     }
-    skin[style].box(tone[style][2],x+(west-right)/2,ceil+.2,z+(north-back)/2,w-west-right,.4,d-north-back)
+    skin[style].shape(ceiling,tone[style][2],x+(west-right)/2,ceil+.2,z+(north-back)/2,w-west-right,.4,d-north-back)
     // The ramp, the dock and its tunnel mouths get their own floors below.
     if(style==='cave') {
-      if(i!==2) stone.box(tone.cave[1],x,floor-.2,z,w,.4,d)
-    } else if(style!=='hall' && i<24) cement.shape(stripe,tone[style][1],x,floor,z,w,1,d)
+      if(i===3) stone.shape(caveFloor(T,spires),null,x,floor-.2,z,1,1,1)
+      else if(i!==2) stone.box(tone.cave[1],x,floor-.2,z,w,.4,d)
+    } else if(style!=='hall' && i<24) {
+      // Shade the edges along each long passage. Keep the ends clear through the doorways.
+      if(Math.max(w,d)<6 || Math.min(w,d)<2) cement.shape(stripe,tone[style][1],x,floor,z,w,1,d)
+      else {
+        const slab=new T.PlaneGeometry(1,1,3).rotateX(-Math.PI/2),p=slab.attributes.position,colors=[]
+        for(let j=0;j<p.count;j++) {
+          const u=p.getX(j)
+          if(Math.abs(u)<.5) p.setX(j,Math.sign(u)*(.5-.69/Math.min(w,d)))
+          new T.Color(tone[style][1]).multiplyScalar(Math.abs(u)===.5?.56:1.05).toArray(colors,3*j)
+        }
+        slab.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+        cement.shape(slab,null,x,floor,z,Math.min(w,d),1,Math.max(w,d),w>d?turn(Math.PI/2):null)
+      }
+    }
   })
   runs((style,x,z,w,d,from,ceil,dx,dz,solid)=>{
     const inward=turn(Math.atan2(-dx,-dz)),span=dx?d:w
     if(sides[style] && solid) skin[style].shape(sides[style],null,x,(from+ceil)/2,z,w,ceil-from,d)
+    else if(solid && concrete[style]) cement.shape(concrete[style],null,x,(from+ceil)/2,z,span,ceil-from,.3,inward)
     else skin[style].shape(solid?wall:lintel,tone[style][0],x,(from+ceil)/2,z,span,ceil-from,.3,inward)
-    if(style==='lab' && solid) b.shape(plane,teal,x-dx*.156,from+1.05,z-dz*.156,span,.12,1,inward)
+    if(style==='lab' && solid) cement.shape(plane,teal,x-dx*.156,from+1.05,z-dz*.156,span,.12,1,inward)
     if(style!=='cave') return
     // The centre sits .65 m behind the face. Rotation about its normal preserves depth.
     const face=solid && exposed(rockFace,(p,i)=>dx*p.getX(i)+dz*p.getZ(i)<-.65)
@@ -363,16 +555,28 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
       const a=x+dx*.5+(dx?0:u),c=z+dz*.5+(dz?0:u)
       // Keep the wall clear behind the intercom panel, the wing sign and the balcony lamp.
       if([[6,2.3,25.7,3],[19,5.3,29.5,2.9],[-8.5,6.6,49.6,1.6]].some(([u,v,w,r])=>Math.abs(a-u)<r && Math.abs(rise-v)<2.1 && Math.abs(c-w)<1)) continue
-      const surface=solid && buried(a,c,dx,dz)?face:rockFace
-      stone.shape(surface,shade,a,rise,c,dx?1:lump,tall,dz?1:lump,dx?turn(0,lean):turn(0,0,lean))
+      const cut=solid && buried(a,c,dx,dz),height=rise-tall-from
+      const surface=cut?bedding(T,rockFace,face.index,shade,dx,dz,lean,height):rockFace
+      const angle=cut && height>2.85?(lean-.5)*1.02:lean
+      stone.shape(surface,cut?null:shade,a,rise,c,dx?1:lump,tall,dz?1:lump,dx?turn(0,angle):turn(0,0,angle))
     }
   })
+
+  // The rim turns about the shaft. Its bounds must stay centred as the hub rotates.
+  function finishRotor(parts) {
+    const model=parts.finish(),g=model.geometry,p=g.attributes.position
+    model.castShadow=false
+    const point=new T.Vector3()
+    let radius=0
+    for(let i=0;i<p.count;i++) radius=Math.max(radius,point.fromBufferAttribute(p,i).lengthSq())
+    g.boundingSphere=new T.Sphere(new T.Vector3(),Math.sqrt(radius))
+  }
 
   function fan(x,y,r,pairs,tint) {
     const side=x<0?1:-1,rotor=group(scene,x,y,55.5),blades=batch(rotor)
     const sheet=impeller(T,false)
     for(let i=0;i<pairs;i++) blades.shape(i?sheet:impeller(T,true),0x384650,0,0,0,1,r,r,turn(side<0?Math.PI:0,i*Math.PI/pairs))
-    blades.finish().castShadow=false
+    finishRotor(blades)
 
     // The flange reaches the wall at the back and turns in around the blade tips.
     const section=[[1.09,-.25],[1.083,.14],[1.067,.19],[1.018,.19],[1,.14],[1,-.23]]
@@ -437,12 +641,16 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
   beam(0x68767f,-6,5.17,49.6,-6,5.17,56.4,.049)
   // Vertical ends meet both landings. The top follows the same plane as ground().
   const slope=lining(T,tone.cave[1],false).scale(12,.4,3),points=slope.attributes.position
-  for(let i=0;i<points.count;i++) points.setY(i,points.getY(i)-points.getX(i)/3)
+  for(let i=0;i<points.count;i++) {
+    points.setY(i,points.getY(i)-points.getX(i)/3)
+    if(points.getX(i)>0) new T.Color(tone.cave[1]).toArray(slope.attributes.color.array,3*i)
+  }
   slope.computeVertexNormals()
   stone.shape(slope,null,.5,1.8,58,1,1,1)
   for(const [,x,z,w,d,h] of steps) {
     cement.shape(parapet(T,w,h,d),0x7d8387,x,h/2,z,1,1,1)
-    gear.shape(stripe,hazard,x,h+.004,z,w-.04,1,.2)
+    const cap=shell(parapet(T,w-.036,.03,.2),y=>y>=0)
+    gear.shape(cap,0xffc533,x,h+.014,z,1,1,1)
   }
   sign(scene,'LABORATORY  9',-5.475,2.3,53,5.2,1.1,'#1a2228','#cfd8dc').rotation.y=Math.PI/2
   glass.box(0xffcd8f,-8.5,6.6,49.56,.9,.25,.124)
@@ -451,12 +659,18 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
   // Cavern: sump lake, pumps, stalactites and the intercom bay.
   const ripple=texture(256,ctx=>ripples(ctx,rng))
   ripple.wrapS=ripple.wrapT=T.RepeatWrapping
-  ripple.repeat.set(2,2.4)
-  mesh(scene,sump(T),new T.MeshBasicMaterial({map:ripple,color:0x9ffff0,vertexColors:true}),17.5,.05,51.5)
+  ripple.colorSpace=T.NoColorSpace
+  mesh(scene,new T.PlaneGeometry(10,12).rotateX(-Math.PI/2),sump(T,ripple),17.5,.05,51.5)
   const bank=exposed(rockFace,(p,i)=>.12+.3*p.getY(i)>0)
+  const stones=bank.attributes.position,damp=[]
+  for(let i=0;i<stones.count;i++) {
+    const y=stones.getY(i),wet=clamp(.83-y*1.45,0,1)
+    new T.Color(0x3f3833).lerp(new T.Color(0x172429),wet).toArray(damp,i*3)
+  }
+  bank.setAttribute('color',new T.Float32BufferAttribute(damp,3))
   for(let i=0;i<40;i++) {
     const side=i%4,u=rng()*(side<2?10:12)-(side<2?5:6),r=.5+rng()*.45
-    stone.shape(bank,0x3f3833,17.5+(side<2?u:side===2?-5:5),.12,51.5+(side<2?(side?6:-6):u),r,.3,r*.8,turn(i))
+    stone.shape(bank,null,17.5+(side<2?u:side===2?-5:5),.12,51.5+(side<2?(side?6:-6):u),r,.3,r*.8,turn(i))
   }
   const foam=new T.RingGeometry(.927,1,18).rotateX(-Math.PI/2),lip=foam.attributes.position,foamTint=[]
   for(let i=0;i<lip.count;i++) {
@@ -502,7 +716,7 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
     const wheel=group(scene,10.1,1,z-.6),rim=batch(wheel)
     rim.shape(grip,0x2c3234,0,0,0,.62,.62,.62,turn(Math.PI/2))
     for(let i=0;i<3;i++) rim.shape(i?bar:shaft,0x97462c,0,0,0,1,1,1,turn(0,i*Math.PI/3))
-    rim.finish().castShadow=false
+    finishRotor(rim)
     return wheel
   })
   const spire=formation(T,true),base=rockFace.clone(),skirt=base.attributes.position,shade=[]
@@ -513,24 +727,34 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
   }
   base.setAttribute('color',new T.Float32BufferAttribute(shade,3))
   base.computeVertexNormals()
-  for(const [x,z,h] of [[5,50,3.4],[16.5,38,3.8],[-2,47.5,2.6]]) {
-    stone.shape(spire,0x60594e,x,h/2,z,.85,h,.85)
+  const flutes=spire.attributes.position,calcite=[]
+  for(let i=0;i<flutes.count;i++) {
+    const y=flutes.getY(i)+.5,a=Math.atan2(flutes.getX(i),flutes.getZ(i))
+    const stain=.47+.91*y+.18*Math.sin(a*3+1.7*y)
+    new T.Color(0x837663).multiplyScalar(stain).toArray(calcite,3*i)
+  }
+  spire.setAttribute('color',new T.Float32BufferAttribute(calcite,3))
+  for(const [x,z,h] of spires) {
+    stone.shape(spire,null,x,h/2,z,.85,h,.85)
     stone.shape(base,null,x,.2,z,1,.4,1)
   }
+  const overhang=exposed(rockFace,(p,i)=>p.getY(i)<0)
   for(let i=0;i<34;i++) {
     const x=-3+rng()*26,z=31+rng()*27,h=1.2+rng()*3.2
     stone.shape(spike,i%3?0x5d534b:0x6a5d52,x,12-h/2,z,.3+h*.13,h,.3+h*.13,turn(i,Math.PI))
-    if(i<22) stone.stone(0x514942,-3+rng()*26,12,31+rng()*27,2+rng()*2,.7+rng()*.6,2+rng()*2,turn(i))
+    if(i<22) stone.shape(overhang,0x514942,-3+rng()*26,12,31+rng()*27,2+rng()*2,.7+rng()*.6,2+rng()*2,turn(i))
   }
-  box(black,6,2.3,25.62,3.2,1.5,.14)
+  gear.shape(bevel(3.2,1.5,.19,.02).translate(0,0,-.025),0x282f32,6,2.3,25.62,1,1,1)
   art.quad('speaker',4.95,2.45,25.694,.8,.8)
   art.quad('lines',6.45,2.5,25.694,1.9,.95)
-  for(let i=0;i<6;i++) glass.box(i%3?0x3ad6a0:0xffa238,5.6+i*.34,1.8,25.7,.12,.06,.03)
-  beam(black,7.4,3,25.6,7.4,8.9,25.6,.04)
-  beam(black,7.4,8.9,25.6,19,8.9,29.6,.04)
-  sign(scene,'LAB  WING',19,5.3,29.53,3,.7,'#d4dadd','#1a2228')
-  glass.box(0xf2fbff,19,4.55,29.56,2.6,.12,.06)
-  glow(scene,19,4.4,29.9,0xdff4ff,3).material.opacity=.5
+  const green=lightFace(0x3ad6a0,.12,.06,.03),amber=lightFace(0xffa238,.12,.06,.03)
+  for(let i=0;i<6;i++) glass.shape(i%3?green:amber,null,5.6+i*.34,1.8,25.7,1,1,1)
+  const runAngle=-Math.atan(4/11.6)
+  b.shape(returnPipe(T,5.9,[-1,0],null,.04),black,7.4,5.95,25.6,1,1,1,turn(runAngle))
+  b.shape(returnPipe(T,Math.hypot(11.6,4),null,[1,0],.04),black,13.2,8.9,27.6,1,1,1,turn(runAngle,0,-Math.PI/2))
+  mount(sign(scene,'LAB  WING',19,5.3,29.53,3,.7,'#d4dadd','#1a2228'))
+  glass.shape(lightFace(0xf2fbff,2.6,.12,.12),null,19,4.55,29.56,1,1,1)
+  panelGlow(scene,19,4.55,29.63,3,.9,0xdff4ff,.5)
   // The exhaust fan closes the view down the duct and lights the lake below it.
   cement.shape(bevel(.55,7,7,.045),0x5b6063,24.225,7.5,55.5,1,1,1)
   const exhaust=fan(23.7,7.5,2.9,2,0xbff7ee)
@@ -568,17 +792,29 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
     return {x,z,bead:cloud(0x9ffff0,.8),ring:mesh(scene,wavelet,
       new T.MeshBasicMaterial({map:drop,color:0xbffff4,transparent:true,depthWrite:false}),x,.07,z)}
   })
+  const square=lightFace(0xffc27a,.3,.3,.2),conduit=new T.CylinderGeometry(1,1,1,8,1,true)
   for(const x of [-12,-8]) {
-    glass.box(0xffc27a,x,3.5,35,.3,.08,.3)
-    beam(black,x,3.6,35,x+4,3.6,35,.02)
+    glass.shape(square,null,x,3.5,35,1,1,1,turn(0,Math.PI/2))
+    b.shape(x===-12?conduit:tyre,black,x+2,3.6,35,.02,4,.02,turn(0,0,Math.PI/2))
   }
   glow(scene,-10,3.3,35,0xffa850,2.4).material.opacity=.45
 
   // Power hall: two generators and the breaker wall that feeds the cameras.
+  const casing=bevel(2.4,3,5,.026,3).rotateZ(Math.PI/2),paintwork=[],casePoints=casing.attributes.position
+  for(let i=0;i<casePoints.count;i++) {
+    const y=casePoints.getY(i)
+    if(Math.abs(y)<1) casePoints.setY(i,y*2.3)
+    new T.Color(0xa47e37).multiplyScalar(y<-1?.43:y>1?.66:1).toArray(paintwork,3*i)
+  }
+  casing.setAttribute('color',new T.Float32BufferAttribute(paintwork,3))
+  const skid=shell(parapet(T,3.06,.12,5.06),y=>y>=0),cap=parapet(T,3.06,.08,5.06)
+  const flyrim=new T.TorusGeometry(.9,.095,4,32,Math.PI*2,Math.PI/4)
+  // The broad end of the axle covers the spoke roots. The narrow end enters the housing.
+  const axle=shell(new T.CylinderGeometry(.098,.145,.222,16),y=>y<=0)
   const flywheels=[-25,-19.5].map(x=>{
-    gear.box(0x8a6a2e,x,1.2,38.5,3,2.4,5)
-    box(black,x,2.44,38.5,3.1,.08,5.1)
-    box(steel,x,.06,38.5,3.2,.12,5.2)
+    gear.shape(casing,null,x,1.2,38.5,1,1,1)
+    b.shape(cap,0x242b30,x,2.44,38.5,1,1,1)
+    b.shape(skid,steel,x,.06,38.5,1,1,1)
     art.quad('grille',x-.55,1.2,35.994,1.5,1.2,Math.PI)
     art.quad('hazard',x+.85,1.72,35.994,.9,.45,Math.PI)
     art.quad('gauges',x+.85,1.05,35.994,.9,.45,Math.PI)
@@ -586,83 +822,137 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
       art.quad('grille',x+side*1.506,1.3,38.1,2.4,1.3,side*Math.PI/2)
       art.quad('plate',x+side*1.506,1.6,40.2,.7,.52,side*Math.PI/2)
     }
-    beam(steel,x+.9,2.4,37,x+.9,5.2,37,.11)
+    b.shape(conduit,steel,x+.9,3.8,37,.11,2.8,.11)
     const wheel=group(scene,x,1.3,41.14),rim=batch(wheel)
-    rim.shape(ring,0x1d2326,0,0,0,.9,.9,.9)
-    for(let i=0;i<3;i++) rim.box(hazard,0,0,0,.09,1.75,.05,turn(0,0,i*Math.PI/3))
-    rim.finish().castShadow=false
+    rim.shape(flyrim,0x343c40,0,0,0,1,1,1)
+    rim.shape(axle,0xb67b23,0,0,-.052,1,1,1,turn(0,-Math.PI/2))
+    for(let i=0;i<3;i++) rim.shape(bar,0xca962c,0,0,0,1.4,1.45,1.38,turn(Math.PI/2,i*Math.PI/3))
+    finishRotor(rim)
     return wheel
   })
   box(dark,-22,1.1,28.2,3,2.2,.6)
   for(const x of [-22.85,-21.6]) art.quad('breaker',x,1.15,28.506,1.2,1.7)
-  for(let i=0;i<6;i++) glass.box(i%4?0x62ffb0:0xffa238,-23.3+i*.4,2.1,28.51,.1,.05,.02)
-  box(0xb5321c,-20.8,1.25,28.56,.12,.6,.12)
-  const breaker=glow(scene,-20.8,1.7,28.7,0x52ffb0,1.5)
-  sign(scene,'POWER  /  CCTV',-22,2.75,27.53,2.6,.5,'#16424b','#70ffdd')
-  beam(black,-23.3,2.2,28.1,-23.3,5.1,28.1,.05)
-  beam(black,-23.3,5.1,28.1,-15.6,5.1,28.6,.05)
-  for(const [x,z] of [[-22,31.5],[-22,39],[-17,34]]) {
-    glass.box(0xfff2d0,x,5.16,z,.4,.06,3)
-    if(z<39) glow(scene,x,5,z,0xffe2a8,3.4).material.opacity=.42
+  const ready=lightFace(0x62ffb0,.1,.05,.02),busy=lightFace(0xffa238,.1,.05,.02)
+  for(let i=0;i<6;i++) glass.shape(i%4?ready:busy,null,-23.3+i*.4,2.1,28.51,1,1,1)
+  b.shape(shell(parapet(T,.12,.12,.6),y=>y>=0),0xb5321c,-20.8,1.25,28.56,1,1,1,turn(0,Math.PI/2))
+  // The same flare covers the raised lens and the soft reflection on the steel.
+  const breaker=panelGlow(scene,-20.8,1.7,28.511,.5,.5,0x52ffb0,1)
+  const pilot=shell(new T.CylinderGeometry(.052,.25,.018,16,2),y=>y>=0)
+  const {position:bulbFace,uv:flare}=pilot.attributes
+  for(let i=0;i<bulbFace.count;i++) {
+    const x=bulbFace.getX(i),y=bulbFace.getY(i),z=bulbFace.getZ(i)
+    if(!y) bulbFace.setXYZ(i,x*.46,-.009,z*.46)
+    const k=y>0?.7:y<0?2:1.45
+    flare.setXY(i,.5+x*k,.5+z*k)
   }
-  for(let i=0;i<14;i++) b.shape(stripe,i%2?black:hazard,-28.75+i,.005,35.75,1,1,.3)
+  breaker.geometry=pilot.rotateX(Math.PI/2)
+  mount(sign(scene,'POWER  /  CCTV',-22,2.75,27.53,2.6,.5,'#16424b','#70ffdd'))
+  // Run the feed up the side of the plate and into the ceiling.
+  b.shape(conduit,black,-23.44,3.68,28.1,.036,3,.036)
+  b.shape(conduit,black,-19.21,5.17,28.1,.036,8.5,.036,turn(0,0,Math.PI/2))
+  const powerLight=lightFace(0xfff2d0,.4,3,.08)
+  for(const [x,z] of [[-22,31.5],[-22,39],[-17,34]]) {
+    glass.shape(powerLight,null,x,5.16,z,1,1,1,turn(0,Math.PI/2))
+    if(z<39) panelGlow(scene,x,5.11,z,1.8,3.4,0xffe2a8,.42).rotation.x=Math.PI/2
+  }
+  for(let i=0;i<14;i++) cement.shape(stripe,i%2?black:hazard,-28.75+i,.005,35.75,1,1,.3)
 
   // White corridor with doors north to the lab wing.
+  const strip=lightFace(0xf2fbff,3,.5,.062)
   for(let x=-24;x<=42;x+=6) {
-    glass.box(0xf2fbff,x,4.37,17.5,3,.05,.5)
-    if((x+24)%12===0) glow(scene,x,4.2,17.5,0xdff4ff,3).material.opacity=.36
+    glass.shape(strip,null,x,4.37,17.5,1,1,1,turn(0,Math.PI/2))
+    if((x+24)%12===0) panelGlow(scene,x,4.33,17.5,3,1.42,0xdff4ff,.36).rotation.x=Math.PI/2
   }
-  b.shape(stripe,teal,8.5,.005,17.5,72,1,.25)
+  cement.shape(stripe,teal,8.5,.005,17.5,72,1,.25)
+  const jamb=shell(new T.BoxGeometry(.12,3,.18,1,1,2),y=>y>=0),trim=jamb.attributes.position
+  for(let i=0;i<trim.count;i++) {
+    if(trim.getZ(i)===0) trim.setZ(i,.076)
+    else if(trim.getZ(i)>0) trim.setX(i,.78*trim.getX(i))
+  }
+  jamb.computeVertexNormals()
+  const headRail=parapet(T,3.24,.12,.14).rotateX(Math.PI)
   for(const [x,text] of [[6,'VOICE LAB'],[20,'BOOTHS 3-4'],[35,'ARCHIVE'],[-14,'SCRIPTS']]) {
-    for(const side of [-1.54,1.54]) box(steel,x+side,1.5,15.48,.12,3,.18)
-    box(steel,x,3.04,15.48,3.24,.12,.14)
-    sign(scene,text,x,3.62,15.53,2.4,.46,'#1a2228','#cfd8dc')
+    for(const side of [-1.54,1.54]) gear.shape(jamb,steel,x+side,1.5,15.48,1,1,1)
+    gear.shape(headRail,steel,x,3.04,15.48,1,1,1)
+    mount(sign(scene,text,x,3.62,15.53,2.4,.46,'#1a2228','#cfd8dc'))
   }
-  sign(scene,'RAIL DOCK  >',-22,3.5,19.47,2.6,.5,'#8f2f1a').rotation.y=Math.PI
-  cement.box(0xc3c9cc,13,.525,15,9,1.05,1)
-  box(steel,13,2.88,15,9,.24,.3)
-  pane.box(0xffffff,13,1.9,15,9.04,1.74,.05)
-  for(const z of [21,26]) {
-    glass.box(0xffc27a,-27.44,3,z,.06,.25,.5)
-    glass.box(0xf2fbff,19,4.37,z-.5,.5,.05,2)
-  }
-  for(const z of [-10,-2,6,13]) glass.box(0xffc27a,-27.44,3,z,.06,.25,.5)
-  for(const z of [-6,10]) glow(scene,-27.2,3,z,0xffa850,2.2).material.opacity=.5
-  beam(black,-27.42,3.3,-13.4,-27.42,3.3,27.4,.03)
+  mount(sign(scene,'RAIL DOCK  >',-22,3.5,19.47,2.6,.5,'#8f2f1a')).rotation.y=Math.PI
+  cement.shape(shell(parapet(T,9,1.05,1),y=>y>=0),0xc3c9cc,13,.525,15,1,1,1)
+  // The two bevels end inside the wall, beyond the upper corners of the glass.
+  gear.shape(shell(parapet(T,9.04,.24,.3),y=>y>=0),steel,13,2.88,15,1,1,1,turn(0,Math.PI))
+  pane.shape(shell(new T.BoxGeometry(),(y,z)=>!!z),0xffffff,13,1.9,15,9.04,1.74,.05)
+  const sconce=lightFace(0xffc27a,.5,.25,.12),entry=lightFace(0xf2fbff,.5,2,.062)
+  for(const z of [21,26]) glass.shape(entry,null,19,4.37,z-.5,1,1,1,turn(0,Math.PI/2))
+  for(const z of [-10,-2,6,13,21,26]) glass.shape(sconce,null,-27.44,3,z,1,1,1,turn(Math.PI/2))
+  for(const z of [-6,10]) panelGlow(scene,-27.37,3,z,2.2,1.6,0xffa850,.24).rotation.y=Math.PI/2
+  const cable=new T.CylinderGeometry(.03,.03,40.8,8),lead=cable.attributes.position
+  for(let i=0;i<lead.count;i++) if(lead.getX(i)<0) lead.setX(i,lead.getX(i)*2.7)
+  cable.computeVertexNormals()
+  b.shape(cable,black,-27.42,3.3,7,1,1,1,turn(0,Math.PI/2))
 
   // Script room: where the orders are written before a voice is found for them.
-  const shadeForm=new T.CylinderGeometry(.05,.125,.13,10,1,true)
-  cement.box(0xb9a98c,-14,.475,6.6,9,.95,1)
-  cement.box(0xb9a98c,-14,.45,10.2,4,.9,1.4)
+  gear.shape(bench(T,9,.95,1),null,-14,.475,6.6,1,1,1)
+  gear.shape(bench(T,4,.9,1.4),null,-14,.45,10.2,1,1,1)
+  const machine=shell(parapet(T,.5,.2,.3),y=>y>=0),hood=machine.attributes.position
+  for(let i=0;i<hood.count;i++) if(hood.getY(i)>0) {
+    hood.setX(i,hood.getX(i)*.95)
+    if(hood.getZ(i)>0) hood.setY(i,hood.getY(i)-.033)
+  }
+  machine.computeVertexNormals()
+  // The deck inclines through .3 radians. Its lower edge must still lie flat on the bench.
+  const keyboard=shell(parapet(T,.46,.1,.24),y=>y>=0),keys=keyboard.attributes.position
+  for(let i=0;i<keys.count;i++) {
+    const z=keys.getZ(i)
+    if(keys.getY(i)<0) keys.setY(i,(Math.sin(.3)*z-.06)/Math.cos(.3))
+    if(keys.getY(i)>.045) keys.setZ(i,z+.008*Math.sign(z))
+  }
+  keyboard.computeVertexNormals()
+  const platen=new T.CylinderGeometry(.052,.052,.59,16,1,true)
+  const knob=shell(new T.CylinderGeometry(.06,.048,.03,12),y=>y>-.99)
+  const stand=shell(new T.CylinderGeometry(.074,.09,.02,12),y=>y>=0)
+  const stem=new T.CylinderGeometry(.009,.011,.28,6,1,true)
+  const shadeForm=shell(new T.CylinderGeometry(.042,.125,.13,12,2),y=>y>=0),lipRing=shadeForm.attributes.position
+  for(let i=0;i<lipRing.count;i++) if(lipRing.getY(i)===0) lipRing.setXYZ(i,1.23*lipRing.getX(i),.017,1.23*lipRing.getZ(i))
+  shadeForm.computeVertexNormals()
+  const bulb=shell(new T.CylinderGeometry(.123,.123,.012,12),y=>y<=0)
   for(let i=0;i<4;i++) {
     // Typewriter with a sheet in the roller, its keys and the finished pages beside it.
     const x=-17.3+i*2.2
-    box(dark,x,1.05,6.5,.5,.2,.3)
-    box(0x39424a,x,1.01,6.74,.46,.1,.24,turn(0,.3))
+    b.shape(machine,0x374347,x,1.05,6.5,1,1,1)
+    b.shape(keyboard,0x404e56,x,1.01,6.74,1,1,1,turn(0,.3))
     art.quad('keys',x,1.062,6.756,.42,.21,0,.3-Math.PI/2)
-    b.shape(tyre,black,x,1.2,6.45,.045,.56,.045,turn(0,0,Math.PI/2))
-    for(const side of [-1,1]) b.shape(tyre,0x8b9391,x+side*.29,1.2,6.45,.06,.03,.06,turn(0,0,Math.PI/2))
+    b.shape(platen,black,x,1.2,6.45,1,1,1,turn(0,0,Math.PI/2))
+    for(const side of [-1,1]) b.shape(knob,0x7b8687,x+side*.29,1.2,6.45,1,1,1,turn(0,0,-side*Math.PI/2))
     box(0x8b9391,x-.33,1.25,6.5,.14,.016,.016,turn(.6,0,-.6))
     art.quad('script',x,1.36,6.462,.26,.36,0,-.16)
     art.quad('script',x+.5,.954,6.72,.24,.34,i*.3-.4,-Math.PI/2)
     art.quad('order',x-.52,.955,6.8,.24,.34,.2-i*.2,-Math.PI/2)
     // Desk lamp on a stand, with its light on the paper.
     const u=-16.6+i*2.2
-    b.shape(tyre,black,u,.96,6.34,.09,.02,.09)
-    box(0x8b9391,u,1.1,6.34,.018,.28,.018)
-    b.shape(shadeForm,0x2f7f86,u,1.3,6.34,1,1,1)
-    glass.shape(tyre,0xffe2b0,u,1.237,6.34,.1,.012,.1)
-    art.light('pool',u,.957,6.5,1.5,1,0,-Math.PI/2)
+    b.shape(stand,0x273237,u,.96,6.34,1,1,1)
+    b.shape(stem,0x8b9391,u,1.1,6.34,1,1,1)
+    gear.shape(shadeForm,0x398b8d,u,1.3,6.34,1,1,1)
+    glass.shape(bulb,0xffe2b0,u,1.237,6.34,1,1,1)
+    art.light('pool',u,.957,6.5,1.04,.82,0,-Math.PI/2)
   }
   for(let i=0;i<6;i++) art.quad(i%2?'script':'order',-15.4+i*.55,.904+i*.001,10.2+Math.sin(i*2)*.3,.28,.4,i*1.3,-Math.PI/2)
   box(dark,-12.6,.98,10.3,.5,.16,.36)
   art.quad('tapes',-12.6,.98,10.484,.5,.16)
-  art.slab(b,dark,'board',-7.53,1.9,10,2.2,1.38,-Math.PI/2)
-  art.slab(b,0x54606a,'locker',-20.43,.98,12.9,.9,1.9,Math.PI/2,.14)
-  art.slab(b,0x54606a,'locker',-20.43,.98,7.1,.9,1.9,Math.PI/2,.14)
-  sign(scene,'ORDER 0412   /   TAKE 7   /   APPROVED',-14,3.1,5.53,6.4,.6,'#e9e2cf','#3a2a1e')
-  const chart=texture(256,ctx=>{
-    ctx.fillStyle='#d8cfb6'
+  gear.shape(pressed(T,2.2,1.38,.055,.012).translate(0,0,-.0025),dark,-7.53,1.9,10,1,1,1,turn(-Math.PI/2))
+  art.quad('board',-7.559,1.9,10,2.17,1.35,-Math.PI/2)
+  const cabinet=shell(parapet(T,.14,1.96,.9),y=>y>=0)
+  for(const z of [12.9,7.1]) {
+    gear.shape(cabinet,0x54606a,-20.43,.98,z,1,1,1)
+    art.quad('locker',-20.356,.98,z,.87,1.87,Math.PI/2)
+  }
+  mount(sign(scene,'ORDER 0412   /   TAKE 7   /   APPROVED',-14,3.1,5.53,6.4,.6,'#e9e2cf','#3a2a1e'))
+  const chart=texture(512,ctx=>{
+    ctx.scale(2,2)
+    const paper=ctx.createLinearGradient(0,0,48,160)
+    paper.addColorStop(0,'#c5bea9')
+    paper.addColorStop(.5,'#e3dbc4')
+    paper.addColorStop(1,'#d0c5aa')
+    ctx.fillStyle=paper
     ctx.fillRect(0,0,256,160)
     ctx.strokeStyle='#6f6a55'
     for(let i=0;i<7;i++) {
@@ -679,33 +969,59 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
     ctx.moveTo(172,52)
     ctx.lineTo(128,96)
     ctx.stroke()
-  },160)
-  mesh(scene,new T.PlaneGeometry(3.2,2),new T.MeshBasicMaterial({map:chart}),-14,1.75,5.54)
-  glass.box(0xfff2d0,-14,4.37,10,3,.05,.5)
+  },320)
+  chart.anisotropy=4
+  const print=new T.MeshLambertMaterial({map:chart,emissiveMap:chart,emissive:0x5c5c5c})
+  mounted(mesh(scene,new T.PlaneGeometry(3.2,2),print,-14,1.75,5.54),.044)
+  glass.shape(lightFace(0xfff2d0,3,.5,.062),null,-14,4.37,10,1,1,1,turn(0,Math.PI/2))
 
   // Voice lab: booths, tape racks, the master console and its waveform wall.
+  const boothPane=shell(new T.BoxGeometry(),(y,z)=>!!z),mullion=shell(new T.BoxGeometry(),y=>!y)
+  const knee=shell(parapet(T,3.4,1.05,.2),y=>y>=0),rail=parapet(T,3.5,.12,3.5)
+  const mat=shell(new T.BoxGeometry(3,.04,3),y=>y>=0).translate(0,-.01,0)
+  const upright=new T.CylinderGeometry(1,1,1,6,1,true)
+  const capsule=new T.CylinderGeometry(.066,.066,.22,10,3),skinMic=capsule.attributes.position,finishMic=[]
+  for(let i=0;i<skinMic.count;i++) {
+    const y=skinMic.getY(i),end=Math.abs(y)>.1
+    const scale=end?y>0?.61:.39:1
+    skinMic.setXYZ(i,skinMic.getX(i)*scale,end?y:y>0?.073:-.037,skinMic.getZ(i)*scale)
+    new T.Color(end?0x283034:y>0?0x909998:0x596366).toArray(finishMic,i*3)
+  }
+  capsule.setAttribute('color',new T.Float32BufferAttribute(finishMic,3))
+  capsule.computeVertexNormals()
+  const lectern=parapet(T,.5,.03,.4),recording=lightFace(0xff3b2e,.6,.16,.124).translate(0,0,-.042)
+  // The back is visible through the side glass.
+  recording.setIndex(new T.BoxGeometry().index)
+  recording.computeVertexNormals()
   for(const [x,z] of [[2.2,3.2],[2.2,9.8],[23.8,2.7],[23.8,9.8]]) {
     const out=x<13?1:-1
-    for(const [a,c,w,d] of [[0,-1.6,3.4,.2],[0,1.6,3.4,.2],[out*1.6,0,.2,3.4]]) {
-      cement.box(0xc3c9cc,x+a,.525,z+c,w,1.05,d)
+    for(const [a,c] of [[0,-1.6],[0,1.6],[out*1.6,0]]) {
+      const r=a?turn(Math.PI/2):null
+      gear.shape(knee,0x889b9e,x+a,.525,z+c,1,1,1,r)
       // The panes end at the corner posts, so they never overlap. Their upper and lower edges are inside the frame.
-      pane.box(0xffffff,x+a,1.8,z+c,w>d?3.14:.04,1.52,w>d?.04:3.14)
+      pane.shape(boothPane,0xffffff,x+a,1.8,z+c,3.14,1.52,.04,r)
     }
-    for(const side of [-1,1]) box(dark,x+out*1.6,1.8,z+side*1.6,.07,1.5,.07)
-    box(black,x,2.61,z,3.5,.12,3.5)
-    box(0x3a2a3a,x,.03,z,3,.02,3)
-    box(0x4a3550,x-out*1.6,1.3,z,.12,2.5,3.2)
+    for(const side of [-1,1]) gear.shape(mullion,steel,x+out*1.6,1.8,z+side*1.6,.07,1.5,.07)
+    gear.shape(rail,0x354146,x,2.61,z,1,1,1)
+    b.shape(mat,0x493949,x,.03,z,1,1,1)
+    box(0x49394a,x-out*1.6,1.3,z,.12,2.6,3.2)
     for(let i=0;i<3;i++) for(let j=0;j<2;j++) art.quad('foam',x-out*1.536,.68+j*1.24,z-1.04+i*1.04,1.04,1.24,out*Math.PI/2)
-    beam(steel,x,0,z,x,1.45,z,.025)
-    b.stone(dark,x,1.55,z,.07,.11,.07)
-    box(dark,x+out*.7,1.05,z+.5,.5,.03,.4,turn(.5,-.5))
-    beam(steel,x+out*.7,0,z+.5,x+out*.7,1.04,z+.5,.02)
-    glass.box(0xff3b2e,x+out*1.72,2.36,z,.04,.16,.6)
+    b.shape(upright,0x707c7e,x,.725,z,.022,1.45,.022)
+    b.shape(capsule,null,x,1.55,z,1,1,1)
+    gear.shape(lectern,0x30393b,x+out*.7,1.05,z+.5,1,1,1,turn(.5,-.5))
+    b.shape(upright,0x707c7e,x+out*.7,.52,z+.5,.02,1.04,.02)
+    glass.shape(recording,null,x+out*1.72,2.36,z,1,1,1,turn(out*Math.PI/2))
   }
-  const onAir=[[2.2,3.2],[23.8,9.8]].map(([x,z])=>glow(scene,x+(x<13?1.9:-1.9),2.36,z,0xff3b2e,1.5))
+  const onAir=[[2.2,3.2],[23.8,9.8]].map(([x,z])=>{
+    const out=x<13?1:-1,lamp=panelGlow(scene,x+out*1.745,2.36,z,1.5,.75,0xff3b2e,1)
+    lamp.rotation.y=out*Math.PI/2
+    return lamp
+  })
   const reels=[]
+  const rack=shell(parapet(T,1,2.4,6),y=>y>=0)
+  const standby=lightFace(0xffa238,.16,.05,.032),live=lightFace(0x62ffb0,.16,.05,.032)
   for(const x of [9,17]) {
-    gear.box(dark,x,1.2,7,1,2.4,6)
+    gear.shape(rack,0x424d53,x,1.2,7,1,1,1)
     for(const side of [-1,1]) {
       const face=x+side*.506,yaw=side*Math.PI/2
       if(side*(13-x)>0) {
@@ -714,107 +1030,172 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
         for(let j=0;j<4;j++) art.quad(j%2?'tapes2':'tapes',face,.5+j*.5,7,.96,.4,yaw)
         for(const z of [5,6,8,9]) reels.push([x+side*.54,1.75,z,yaw,z%2?2.6:-1.9])
       } else for(let j=0;j<4;j++) for(let i=0;i<3;i++) art.quad((i+j)%2?'tapes2':'tapes',face,.44+j*.52,5+i*2,1.96,.42,yaw)
-      for(let i=0;i<5;i++) glass.box((i+x)%3?0x62ffb0:0xffa238,x+side*.515,2.3,4.6+i*1.2,.02,.05,.16)
+      for(let i=0;i<5;i++) glass.shape((i+x)%3?live:standby,null,x+side*.515,2.3,4.6+i*1.2,1,1,1,turn(yaw))
     }
   }
-  box(dark,13,.55,-.8,5,1.1,1.2)
-  box(black,13,1.16,-.7,4.8,.06,1,turn(0,.2))
+  gear.shape(shell(parapet(T,5,1.095,1.2),y=>y>=0).translate(0,-.0025,0),0x39454b,13,.55,-.8,1,1,1)
+  // The top keeps the angle of the meters. Its lower edge seats inside the plinth.
+  const consoleTop=shell(new T.BoxGeometry(4.8,.06,1),y=>y>=0),table=consoleTop.attributes.position
+  for(let i=0;i<table.count;i++) {
+    const z=table.getZ(i)
+    table.setXYZ(i,table.getX(i),table.getY(i)<0?-.081:.03*Math.cos(.2)-z*Math.sin(.2),z*Math.cos(.2)+.03*Math.sin(.2))
+  }
+  consoleTop.computeVertexNormals()
+  gear.shape(consoleTop,0x1e2629,13,1.16,-.7,1,1,1)
   // Meter bridge on the sloped top, louvres in the plinth and a tape machine on each side of the wall display.
   for(const side of [-1,1]) art.quad('vu',13+side*1.18,1.16+Math.cos(.2)*.034,-.7+Math.sin(.2)*.034,2.3,.92,0,.2-Math.PI/2)
   for(const x of [11.5,14.5]) art.quad('grille',x,.5,-.194,1.6,.7)
   art.quad('order',13,.62,-.194,.34,.46)
-  for(let i=0;i<8;i++) glass.box(i%4?0x62ffb0:0xffa238,11.25+i*.5,1.07,-.19,.08,.04,.02)
+  for(let i=0;i<8;i++) glass.shape(i%4?ready:busy,null,11.25+i*.5,1.07,-.19,.8,.8,2.45)
+  const wallDeck=pressed(T,2,1.588,.225,.014).translate(0,.005,-.0125)
   for(const x of [7.2,18.8]) {
-    box(dark,x,2.5,-1.38,2,1.5,.2)
+    gear.shape(wallDeck,0x455158,x,2.5,-1.38,1,1,1)
     art.quad('deck',x,2.55,-1.274,1.9,1.45)
     reels.push([x-.5,2.75,-1.25,0,2.2],[x+.5,2.75,-1.25,0,2.2])
   }
   const wave=texture(512,ctx=>{
-    ctx.fillStyle='#061417'
+    const tube=ctx.createLinearGradient(0,0,0,128)
+    tube.addColorStop(0,'#041012')
+    tube.addColorStop(.38,'#0d2021')
+    tube.addColorStop(1,'#041113')
+    ctx.fillStyle=tube
     ctx.fillRect(0,0,512,128)
     ctx.fillStyle='#143238'
     for(let x=0;x<512;x+=32) ctx.fillRect(x,0,1,128)
     ctx.fillRect(0,64,512,1)
-    ctx.fillStyle='#62ffd0'
-    for(let x=0;x<512;x+=3) {
+    const trace=ctx.createLinearGradient(0,0,0,128)
+    trace.addColorStop(0,'#2bba94')
+    trace.addColorStop(.5,'#80ffd7')
+    trace.addColorStop(1,'#2bba94')
+    ctx.fillStyle=trace
+    for(let i=0;i<171;i++) {
+      const x=i*512/171
       const u=x*Math.PI/256,h=4+Math.abs(Math.sin(u*5)*Math.sin(u*19+1)+.5*Math.sin(u*43))*46*(.35+.65*Math.abs(Math.sin(u*2)))
       ctx.fillRect(x,64-h,2,h*2)
     }
   },128)
   wave.wrapS=T.RepeatWrapping
   wave.repeat.x=.5
-  box(black,13,3.3,-1.42,9.4,2.6,.1)
+  gear.shape(pressed(T,9.4,2.6,.14,.04).translate(0,0,-.02),0x263033,13,3.3,-1.42,1,1,1)
   mesh(scene,new T.PlaneGeometry(9,2.25),new T.MeshBasicMaterial({map:wave}),13,3.3,-1.36)
-  for(const [x,z] of [[7,4],[19,4],[7,11],[19,11],[13,7.5]]) glass.box(0xfff4e0,x,4.97,z,2,.05,2)
-  glow(scene,13,4.6,7.5,0xffe6bc,5).material.opacity=.3
+  const squareLight=lightFace(0xfff4e0,2,2,.062)
+  for(const [x,z] of [[7,4],[19,4],[7,11],[19,11],[13,7.5]]) glass.shape(squareLight,null,x,4.97,z,1,1,1,turn(0,Math.PI/2))
+  panelGlow(scene,13,4.93,7.5,5,5,0xffe6bc,.3).rotation.x=Math.PI/2
 
   // Archive: tape shelves and the empty cradle of the master reel.
-  const saddle=new T.TorusGeometry(1,.1,4,9,Math.PI).rotateZ(Math.PI)
+  const shelf=shell(parapet(T,1.2,2.6,10),y=>y>=0),shelfLip=parapet(T,1.26,.06,10.02)
   for(const x of [31.5,39]) {
-    gear.box(0x4a5258,x,1.3,6.5,1.2,2.6,10)
-    for(let j=0;j<3;j++) box(dark,x,.22+j*.82,6.5,1.27,.05,10.02)
+    gear.shape(shelf,0x434f56,x,1.3,6.5,1,1,1)
+    for(let j=0;j<3;j++) gear.shape(shelfLip,0x717d80,x,.22+j*.82,6.5,1,1,1)
     for(const side of [-1,1]) for(let i=0;i<5;i++) for(let j=0;j<3;j++) {
       art.quad((i+j+(side>0))%2?'tapes2':'tapes',x+side*.606,.56+j*.82,2.5+i*2,1.9,.62,side*Math.PI/2)
     }
   }
   // An open transport case for the master reel. Only the saddles and the foam are left.
-  gear.box(0x3a444a,39.6,.5,-.5,1.8,1,1.2)
-  for(const x of [38.74,40.46]) for(const z of [-1.06,.06]) gear.box(0x7d868a,x,.52,z,.1,1.04,.1)
-  gear.box(0x7d868a,39.6,1.03,-.5,1.84,.06,1.24)
-  box(0x15181a,39.6,1.064,-.5,1.6,.02,1)
-  for(const x of [39.02,40.18]) gear.box(0x7d868a,x,.5,.115,.09,.16,.05)
+  const caseSide=shell(new T.BoxGeometry(),y=>!y)
+  gear.shape(caseSide,0x39464c,39.6,.5,-.5,1.8,1,1.2)
+  for(const x of [38.74,40.46]) for(const z of [-1.06,.06]) gear.shape(caseSide,0x8d989d,x,.52,z,.1,1.04,.1)
+  gear.shape(parapet(T,1.84,.06,1.24),0x90999d,39.6,1.03,-.5,1,1,1)
+  b.shape(pressed(T,1.6,1,.02,.009),0x191d1f,39.6,1.064,-.5,1,1,1,turn(0,-Math.PI/2))
+  const latch=pressed(T,.09,.16,.05,.008)
+  for(const x of [39.02,40.18]) gear.shape(latch,0x99a2a6,x,.5,.115,1,1,1)
   art.quad('cradle',39.6,.6,.106,.9,.66)
   art.quad('order',40.5,.955,11.6,.26,.36,.4,-Math.PI/2)
+  // Bend each strip around the reel. Both ends stay closed and the lining meets the steel.
+  function cradle(outer,inner,width,felt) {
+    const g=new T.BoxGeometry(Math.PI,1,width,12),p=g.attributes.position
+    if(felt) shell(g,y=>y>=0)
+    for(let i=0;i<p.count;i++) {
+      const a=p.getX(i),r=p.getY(i)<0?outer:inner
+      p.setXY(i,r*Math.sin(a),-r*Math.cos(a))
+    }
+    g.computeVertexNormals()
+    return g
+  }
+  const saddle=cradle(.44,.36,.3,false),felt=cradle(.36,.329,.22,true)
   for(const side of [-.42,.42]) {
-    // Each saddle is a half ring on two feet, with felt where the reel sat.
-    gear.shape(saddle,0x9aa3a6,39.6+side,1.5,-.5,.4,.4,1.5,turn(Math.PI/2))
-    b.shape(saddle,0x7a2f26,39.6+side,1.5,-.5,.365,.365,1.1,turn(Math.PI/2))
-    for(const z of [-.26,.26]) gear.box(0x7d868a,39.6+side,1.12,-.5+z,.09,.16,.1)
+    gear.shape(saddle,0xa7b1b4,39.6+side,1.5,-.5,1,1,1,turn(Math.PI/2))
+    b.shape(felt,0x873a2f,39.6+side,1.5,-.5,1,1,1,turn(Math.PI/2))
+    for(const z of [-.26,.26]) gear.shape(caseSide,0x7d868a,39.6+side,1.12,-.5+z,.09,.16,.1)
   }
   // The lid stands open against the wall. Two straps hang from it.
-  gear.box(0x3a444a,39.6,1.5,-1.13,1.8,.9,.08,turn(0,-.12))
-  box(0x15181a,39.6,1.5,-1.08,1.62,.74,.03,turn(0,-.12))
-  for(const x of [39,40.2]) box(0xb89b5e,x,1.36,-1.05,.07,.62,.02,turn(0,-.12))
-  glass.box(0xff3b2e,40.3,1.07,.02,.12,.03,.05)
-  sign(scene,'MASTER REEL  >  RAIL DOCK  20:10',38.4,2.6,-1.47,4.6,.5,'#8f2f1a')
-  cement.box(0xb9a98c,40.6,.475,12.6,1.4,.95,3)
+  gear.shape(bevel(1.8,.9,.08,.016),0x3a444a,39.6,1.5,-1.13,1,1,1,turn(0,-.12))
+  b.shape(pressed(T,1.62,.74,.03,.014),0x191d1f,39.6,1.5,-1.08,1,1,1,turn(0,-.12))
+  const strap=new T.BoxGeometry(.07,.62,.02,1,2),web=strap.attributes.position
+  for(let i=0;i<web.count;i++) if(!web.getY(i)) web.setZ(i,web.getZ(i)+.019)
+  strap.computeVertexNormals()
+  for(const x of [39,40.2]) b.shape(strap,0xb89b5e,x,1.36,-1.05,1,1,1,turn(0,-.12))
+  glass.shape(lightFace(0xff3b2e,.12,.05,.03),null,40.3,1.07,.02,1,1,1,turn(0,-Math.PI/2))
+  mount(sign(scene,'MASTER REEL  >  RAIL DOCK  20:10',38.4,2.6,-1.47,4.6,.5,'#8f2f1a'))
+  gear.shape(bench(T,1.4,.95,3),null,40.6,.475,12.6,1,1,1)
   reels.push([40.6,1,12,0,1.7,1],[40.6,1,13.2,0,-2.3,1],[32.13,1.9,10.6,Math.PI/2,1.5])
-  for(const [x,z] of [[35.5,3],[35.5,10]]) glass.box(0xfff4e0,x,4.97,z,2,.05,2)
-  for(const z of [3,10]) glow(scene,35.5,4.7,z,0xffe6bc,4).material.opacity=.3
-  for(const z of [-4,-10]) glass.box(0xffc27a,37.44,3.4,z,.06,.25,.5)
-  for(const x of [33.8,37.2]) for(let i=0;i<5;i++) b.shape(stripe,hazard,x,.005,-12.2+i*2.4,.3,1,1.6)
+  for(const z of [3,10]) {
+    glass.shape(squareLight,null,35.5,4.97,z,1,1,1,turn(0,Math.PI/2))
+    panelGlow(scene,35.5,4.93,z,4,4,0xffe6bc,.3).rotation.x=Math.PI/2
+  }
+  for(const z of [-4,-10]) glass.shape(sconce,null,37.44,3.4,z,1,1,1,turn(-Math.PI/2))
+  for(const x of [33.8,37.2]) for(let i=0;i<5;i++) cement.shape(stripe,0xefba39,x,.005,-12.2+i*2.4,.3,1,1.6)
   // Every reel shares one geometry. Each frame only rewrites their matrices.
   // The flanges take the reel face from the atlas. The edge shows the wound tape.
-  const disc=new T.CylinderGeometry(.3,.3,.05,20).rotateX(Math.PI/2)
-  {
-    const [u0,v0,u1,v1]=sheet.where.reel,[a,c]=sheet.where.rim,{uv,normal}=disc.attributes
+  // The back of every reel meets either its deck, shelf or the worktop.
+  const disc=shell(new T.CylinderGeometry(.3,.293,.05,24),y=>y>-.8).translate(0,-.025,0).rotateX(Math.PI/2)
+  const hub=shell(new T.CylinderGeometry(.057,.065,.022,12),y=>y>=0).translate(0,.01,0).rotateX(Math.PI/2)
+  for(const part of [disc,hub]) {
+    const [u0,v0,u1,v1]=sheet.where.reel,[a,c,b,d]=sheet.where.rim,{position:p,uv,normal}=part.attributes
     for(let i=0;i<uv.count;i++) {
-      if(Math.abs(normal.getZ(i))>.5) uv.setXY(i,u0+uv.getX(i)*(u1-u0),v0+uv.getY(i)*(v1-v0))
-      else uv.setXY(i,a+.004,c+.004)
+      if(part===hub || normal.getZ(i)>.5) uv.setXY(i,u0+(.5-p.getY(i)*1.58)*(u1-u0),v0+(.5+p.getX(i)*1.58)*(v1-v0))
+      else uv.setXY(i,(a+b)/2,uv.getY(i)?d:c)
     }
   }
-  const spools=new T.InstancedMesh(disc,new T.MeshLambertMaterial({map:sheet.map}),reels.length),pose=new T.Object3D()
+  const spools=new T.InstancedMesh(mergeGeometries([disc,hub]),new T.MeshLambertMaterial({map:sheet.map}),reels.length),pose=new T.Object3D()
   // The reels rotate in place, so one bound covers every frame.
-  disc.computeBoundingSphere()
   spools.boundingSphere=new T.Sphere().setFromPoints(reels.map(([x,y,z])=>new T.Vector3(x,y,z)))
-  spools.boundingSphere.radius+=disc.boundingSphere.radius+.001
+  spools.boundingSphere.radius+=Math.hypot(.3,.05)+.001
   scene.add(spools)
 
   // Rail dock: platform, crane, dispatch office and the fortress freight.
-  cement.box(tone.hall[1],10.5,-.45,-21,80,.9,15)
-  cement.box(0x3d4144,10.5,-1.1,-32,84,.4,7)
-  b.shape(stripe,hazard,10.5,.005,-28.1,80,1,.3)
-  for(const side of [-1,1]) box(0x4a4e50,10.5,-.74,-31.2+side*.72,84,.14,.08)
-  // Sleepers sink into the pit floor. The beams end inside the columns.
-  const sleeper=shell(new T.BoxGeometry(),y=>y>=0)
-  for(let x=-31;x<53;x+=1.5) b.shape(sleeper,0x33281f,x,-.86,-31.2,.26,.1,2.4)
-  const girder=shell(new T.BoxGeometry(),(y,z)=>y<=0 && !z)
+  // The platform edge turns down into the pit. Its other edges meet the rock.
+  const slab=shell(new T.BoxGeometry(80,.9,15,1,2,4),(y,z)=>y>0 || z<0)
+  const curb=slab.attributes.position,slabColors=[]
+  for(let i=0;i<curb.count;i++) {
+    const y=curb.getY(i),z=curb.getZ(i)
+    if(z===-7.5 && !y) curb.setXYZ(i,curb.getX(i),.428,-7.522)
+    if(Math.abs(z)===3.75) curb.setZ(i,z<0?-7.24:6.6)
+    const shade=y<0?.29:z===-7.5?1.32:z===7.5?.66:1
+    new T.Color(tone.hall[1]).multiplyScalar(shade).toArray(slabColors,3*i)
+  }
+  slab.setAttribute('color',new T.Float32BufferAttribute(slabColors,3))
+  slab.computeVertexNormals()
+  cement.shape(slab,null,10.5,-.45,-21,1,1,1)
+  cement.shape(stripe,0x383c3d,10.5,-.9,-32,84,1,7)
+  cement.shape(stripe,0xf4bd38,10.5,.005,-28.1,80,1,.3)
+  // The rail heads and crane flanges share a rolled section. Both ends are buried.
+  function rolled(rows) {
+    const n=rows.length-1,g=shell(new T.BoxGeometry(1,n,1,1,n),(y,z)=>y || z)
+    const p=g.attributes.position,colors=[]
+    for(let i=0;i<p.count;i++) {
+      const [height,width,color]=rows[p.getY(i)+n/2]
+      p.setY(i,height)
+      p.setZ(i,width*Math.sign(p.getZ(i)))
+      new T.Color(color).toArray(colors,i*3)
+    }
+    g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+    g.computeVertexNormals()
+    return g
+  }
+  const track=rolled([[-.07,.055,0x443731],[-.056,.055,0x685449],[-.04,.013,0x513f38],
+    [.026,.013,0x4b403b],[.037,.037,0x665750],[.062,.037,0x899295],[.07,.031,0xc1c8c7]])
+  for(const side of [-1,1]) b.shape(track,null,10.5,-.74,-31.2+side*.72,84,1,1)
+  // The platform is the only open side of the track.
+  const sleeper=shell(new T.BoxGeometry(),(y,z)=>y>=0 && z>=0)
+  for(let x=-31;x<53;x+=1.5) b.shape(sleeper,Math.sin(x*3)<0?0x493931:0x3f332b,x,-.86,-31.2,.26,.1,2.4)
+  const girder=shell(new T.BoxGeometry(),(y,z)=>y<=0 && !z),hallLamp=lightFace(0xffcf8a,.5,1.6,.08)
   for(let x=-24;x<=48;x+=8) {
-    cement.shape(lintel,0x666b6d,x,4.5,-13.72,.8,9,.44,turn(Math.PI))
-    cement.shape(lintel,0x666b6d,x,4.5,-35.28,.8,9,.44)
+    cement.shape(wall,0x73797c,x,4.5,-13.72,.8,9,.44,turn(Math.PI))
+    cement.shape(wall,0x73797c,x,4.5,-35.28,.8,9,.44)
     cement.shape(girder,0x666b6d,x,8.7,-24.5,.8,.6,21.6)
-    glass.box(0xffcf8a,x,8.36,-21,.5,.08,1.6)
-    if((x+24)%16===0) glow(scene,x,8.1,-21,0xffb45c,5).material.opacity=.4
+    glass.shape(hallLamp,null,x,8.36,-21,1,1,1,turn(0,Math.PI/2))
+    if((x+24)%16===0) panelGlow(scene,x,8.31,-21,3,4.8,0xffb45c,.4).rotation.x=Math.PI/2
     // Each lamp throws a pool on the platform and washes the walls between the ribs.
     art.light('pool',x,.03,-21,10,10,0,-Math.PI/2)
     if(x<48) {
@@ -830,167 +1211,304 @@ function build({scene,T,b,granite,metal,glass,cement,glow,group,mesh,sign,batch,
   })
   art.slab(b,dark,'board',10,2.1,-13.56,2.4,1.5,Math.PI,.06)
   for(const x of [-12,26]) art.quad('hazard',x,2,-13.505,1.2,.6,Math.PI)
-  sign(scene,'FORTRESS LINE     20:10',10,6.2,-26,8,.9,'#101418','#ffb45c')
-  for(const x of [6.4,13.6]) beam(steel,x,6.65,-26,x,9,-26,.03)
-  for(const x of [-4,18]) box(hazard,x,3.7,-23,.5,7.4,.5)
-  box(hazard,7,7.15,-23,22.6,.5,.4)
+  const board=sign(scene,'FORTRESS LINE     20:10',10,6.2,-26,8,.9,'#101418','#ffb45c')
+  board.geometry=new T.BoxGeometry(8,.9,.08)
+  const panel=board.geometry.attributes
+  for(let i=0;i<panel.uv.count;i++) if(panel.normal.getZ(i)<1) panel.uv.setXY(i,.02,.02)
+  for(const x of [6.4,13.6]) b.shape(upright,steel,x,7.825,-26,.03,2.35,.03)
+  const leg=shell(parapet(T,.56,7.402,.56),y=>y>=0)
+  for(const x of [-4,18]) b.shape(leg,hazard,x,3.7,-23,1,1,1)
+  const bridge=rolled([[-.25,.2,0x976327],[-.2,.2,0xf1bd43],[-.18,.056,0xb57d22],
+    [.18,.056,0xe4a632],[.2,.2,0xf8ca59],[.25,.2,0xd6992b]])
+  b.shape(bridge,null,7,7.15,-23,21.5,1,1)
   const trolley=group(scene,7,6.9,-23),hoist=batch(trolley)
-  hoist.box(dark,0,0,0,1.2,.5,.9)
-  hoist.beam(black,0,-.2,0,0,-2.5,0,.025)
-  hoist.box(0x55603d,0,-3.2,0,1.5,1.4,1.5)
-  hoist.box(black,0,-2.5,0,1.6,.06,.2)
-  hoist.finish()
+  hoist.shape(bevel(1.2,.5,.9,.025),0x41505a,0,0,0,1,1,1)
+  hoist.shape(upright,0x626668,0,-1.35,0,.025,2.3,.025)
+  hoist.shape(bevel(1.5,1.4,1.5,.028),0x687250,0,-3.2,0,1,1,1)
+  hoist.shape(parapet(T,1.6,.06,.2),0x272b2b,0,-2.5,0,1,1,1)
+  finishWith(hoist,'steel')
   for(const [x,z,w,d] of [[24,-17,.4,6.6],[27,-20,6.4,.4],[30,-18.6,.4,3.2]]) {
-    cement.box(0xc3c9cc,x,.525,z,w,1.05,d)
+    // The front sill fits between the two side walls.
+    const sill=shell(parapet(T,w>d?5.6:w,1.05,d),y=>y>=0)
+    cement.shape(sill,0xc3c9cc,x,.525,z,1,1,1)
     // Stop the panes at the posts that carry the roof.
     const near=z===-17?.2:z===-18.6?.1:0
-    pane.box(0xffffff,x,1.75,z+near,w>d?5.92:.05,1.42,w>d?.05:d-.3)
+    pane.shape(boothPane,0xffffff,x,1.75,z+near,w>d?5.92:d-.3,1.42,.05,w>d?null:turn(Math.PI/2))
   }
-  for(const [x,z] of [[24,-20],[30,-20],[24,-13.8],[30,-17.06]]) box(dark,x,1.94,z,.12,1.78,.12)
-  box(black,27,2.9,-16.85,6.7,.14,6.8)
-  box(black,27,2.63,-20,6.4,.4,.42)
-  sign(scene,'DISPATCH',27,2.63,-20.23,2.6,.36,'#101418','#ffb45c').rotation.y=Math.PI
+  for(const [x,z] of [[24,-20],[30,-20],[24,-13.8],[30,-17.06]]) b.shape(mullion,0x566168,x,1.94,z,.12,1.78,.12)
+  b.shape(parapet(T,6.7,.14,6.8),0x354047,27,2.9,-16.85,1,1,1)
+  b.shape(shell(new T.BoxGeometry(),y=>y<=0),0x273137,27,2.63,-20,6.4,.4,.42)
+  mount(sign(scene,'DISPATCH',27,2.63,-20.23,2.6,.36,'#101418','#ffb45c')).rotation.y=Math.PI
   // Dispatch desk: the manifest on screen, a keyboard, the paper copy and an in-tray.
-  box(dark,27,.5,-19.1,3,1,.9)
+  b.shape(shell(parapet(T,3,1,.9),y=>y>=0),0x3a464b,27,.5,-19.1,1,1,1)
+  const drawer=pressed(T,.9,.72,.022,.012),pull=pressed(T,.24,.035,.036,.005)
   for(let i=0;i<3;i++) {
-    box(0x39424a,26+i,.52,-18.64,.9,.72,.02)
-    box(steel,26+i,.7,-18.62,.24,.03,.03)
+    b.shape(drawer,0x56646b,26+i,.52,-18.64,1,1,1)
+    b.shape(pull,0x9aa5a7,26+i,.7,-18.62,1,1,1)
   }
-  box(black,26.4,1.3,-19.41,.9,.62,.3)
-  box(black,26.4,1.02,-19.4,.3,.06,.24)
+  // The tube cabinet narrows towards the back. Keep a narrow edge around the glass.
+  const monitor=new T.BoxGeometry(.9,.58,3,1,1,3),housing=monitor.attributes.position
+  for(let i=0;i<housing.count;i++) {
+    const z=housing.getZ(i),scale=z<-1?.71:z>1?.96:1
+    housing.setXYZ(i,housing.getX(i)*scale,housing.getY(i)*scale,z<-1?-.15:z<0?.06:z<1?.13:.15)
+  }
+  monitor.computeVertexNormals()
+  b.shape(monitor,0x33393b,26.4,1.3,-19.41,1,1,1)
+  b.shape(shell(parapet(T,.47,.05,.32),y=>y>=0),0x212c33,26.4,1.02,-19.358,1,1,1)
   art.glow('screen',26.4,1.3,-19.256,.82,.54)
-  glow(scene,26.4,1.3,-19.1,0x66ffd0,1.4).material.opacity=.35
-  box(0x23282c,26.4,1.02,-18.95,.5,.03,.18)
-  box(0x6a4a32,27.6,1.008,-19,.34,.016,.46,turn(.2))
+  panelGlow(scene,26.4,1.3,-19.25,1.36,.85,0x66ffd0,.25)
+  const keypad=shell(parapet(T,.5,.04,.18),y=>y>=0),pad=keypad.attributes.position
+  for(let i=0;i<pad.count;i++) if(pad.getY(i)>0) pad.setY(i,pad.getY(i)-.1*pad.getZ(i))
+  keypad.computeVertexNormals()
+  b.shape(keypad,0x636968,26.4,1.02,-18.95,1,1,1)
+  b.shape(pressed(T,.34,.46,.02,.005),0x795338,27.6,1.008,-19,1,1,1,turn(.2,-Math.PI/2))
   art.quad('order',27.6,1.02,-19,.3,.42,.2,-Math.PI/2)
-  box(0x54606a,28.1,1.04,-19.2,.34,.08,.26)
+  const tray=shell(new T.BoxGeometry(.34,3,.26,1,3),y=>y>=0),rimEdge=tray.attributes.position
+  for(let i=0;i<rimEdge.count;i++) {
+    const x=rimEdge.getX(i),y=rimEdge.getY(i),z=rimEdge.getZ(i),trim=y>0?.011:0
+    rimEdge.setXYZ(i,x-trim*Math.sign(x),y<-1?-.04:y>1?.038:.051,z-trim*Math.sign(z))
+  }
+  tray.computeVertexNormals()
+  b.shape(tray,0x69777e,28.1,1.04,-19.2,1,1,1)
   art.quad('script',28.1,1.082,-19.2,.3,.22,0,-Math.PI/2)
-  b.shape(drum,0xd8d4c8,25.75,1.05,-19,.045,.1,.045)
-  glass.box(0xfff4e0,27,2.8,-17,1.6,.05,1.6)
-  glow(scene,27,2.5,-17,0xffe6bc,3).material.opacity=.4
+  const cup=shell(new T.CylinderGeometry(1,1,3,12,3),y=>y>=0),rimCup=cup.attributes.position,cupColors=[]
+  for(let i=0;i<rimCup.count;i++) {
+    const y=rimCup.getY(i),r=y<-1?.036:y<0?.045:y<1?.041:.032
+    const n=cup.attributes.normal,side=y>0?-1:1
+    if(!n.getY(i)) {
+      const up=Math.abs(y)<1?.8:-.09*side,scale=1/Math.hypot(1,up)
+      n.setXYZ(i,side*scale*n.getX(i),up*scale,side*scale*n.getZ(i))
+    }
+    rimCup.setXYZ(i,r*rimCup.getX(i),y<-1?-.05:y>1?-.04:.05,r*rimCup.getZ(i))
+    new T.Color(y>1?0x625e56:y>0?0xcbc8be:0xeeeade).toArray(cupColors,3*i)
+  }
+  cup.setAttribute('color',new T.Float32BufferAttribute(cupColors,3))
+  b.shape(cup,null,25.75,1.05,-19,1,1,1)
+  glass.shape(squareLight,null,27,2.8,-17,.8,.8,1,turn(0,Math.PI/2))
+  panelGlow(scene,27,2.76,-17,3,3,0xffe6bc,.4).rotation.x=Math.PI/2
   const signals=[50.2,-29.2].map(x=>{
-    box(black,x,4.9,-28.3,.3,.9,.3)
-    return glow(scene,x,4.9,-28.1,0xff2a1a,2.2)
+    const casing=bevel(.3,.9,.3,.036),p=casing.attributes.position
+    for(let i=0;i<p.count;i++) {
+      if(p.getZ(i)<0 && p.getX(i)*x>0) p.setX(i,p.getX(i)+Math.sign(x)*.16)
+    }
+    casing.computeVertexNormals()
+    b.shape(casing,0x252c30,x,4.9,-28.3,1,1,1)
+    return panelGlow(scene,x,4.9,-28.14,1.9,1.9,0xff2a1a,1)
   })
   for(const x of [-1,15]) lights.push(glow(scene,x,7.6,-23,0xffa238,2))
   // Wagon slots are twelve metres. A flat car and a box car repeat every two slots,
   // so the rake can slide by one pair and jump back without a seam.
   const z=-31.2
+  // The platform faces the same side of every car for the whole departure.
+  const nearSide=shell(new T.BoxGeometry(),(y,z)=>z>=0)
+  const deck=nearSide.clone().scale(11,.272,2.5).translate(0,.016,0)
+  const bogie=shell(new T.BoxGeometry(2.2,2,1.8,1,2),(y,z)=>z>=0 && y<=0),truck=bogie.attributes.position
+  for(let i=0;i<truck.count;i++) {
+    const y=truck.getY(i)
+    truck.setXYZ(i,truck.getX(i)*(y>0?.69:y<0?.86:1),y>0?.285:y<0?-.15:.045,truck.getZ(i)*(y<0?.8:1))
+  }
+  bogie.computeVertexNormals()
+  // Keep the tread on the rail. The deck covers the upper arc.
+  function wheelset(segments) {
+    const wheel=exposed(shell(new T.CylinderGeometry(1,1,1,segments),y=>y>=0),(p,i)=>p.getZ(i)>-.78)
+    const hub=wheel.attributes.position,iron=[]
+    for(let i=0;i<hub.count;i++) {
+      const rim=Math.hypot(hub.getX(i),hub.getZ(i))>.5
+      new T.Color(!rim?0x15191a:wheel.attributes.normal.getY(i)?0x44484a:0x625c54).toArray(iron,i*3)
+    }
+    return wheel.setAttribute('color',new T.Float32BufferAttribute(iron,3))
+  }
+  const nearWheel=wheelset(16),farWheel=wheelset(12)
   function wagon(g,x,body) {
     const c=x+6
-    g.box(0x30363a,c,.2,z,11,.24,2.5)
+    g.shape(deck,0x354047,c,.2,z,1,1,1)
     for(const end of [-3.6,3.6]) {
-      g.box(black,c+end,-.2,z,2.2,.3,1.8)
-      for(const a of [-.7,.7]) for(const side of [-1,1]) g.shape(tyre,0x2a2d2f,c+end+a,-.25,z+side*.72,.42,.14,.42,turn(0,Math.PI/2))
+      g.shape(bogie,0x2a3032,c+end,-.2,z,1,1,1)
+      for(const a of [-.7,.7]) for(const side of [-1,1]) {
+        g.shape(side>0?nearWheel:farWheel,null,c+end+a,-.25,z+side*.72,.42,.14,.42,turn(0,Math.PI/2))
+      }
     }
-    for(const end of [.25,11.75]) g.box(black,x+end,.1,z,.5,.2,.3)
+    for(const end of [.25,11.75]) g.shape(nearSide,0x272c2d,x+end,.1,z,.5,.2,.3)
     body(g,c)
   }
-  // Consignment label: a pale card with typed lines and a red routing mark.
-  const label=(g,x,y,face,w,h)=>{
-    g.box(0xd8d2c0,x,y,face,w,h,.02)
-    for(let i=0;i<3;i++) g.box(0x23282c,x-w*.12-(i%2)*w*.08,y+h*(.26-i*.24),face+.012,w*.6-(i%2)*w*.16,h*.1,.01)
-    g.box(0xb5321c,x+w*.36,y+h*.2,face+.012,h*.3,h*.3,.01)
+  // The card spans the raised ribs. Its ink stays on the outer face.
+  const label=(g,x,y,face,w,h,d=.024)=>{
+    g.shape(nearSide,0xd8d2c0,x,y,face,w,h,d)
+    const print=face+d/2+.003
+    for(let i=0;i<3;i++) g.shape(plane,0x23282c,x-w*.12-(i%2)*w*.08,y+h*(.26-i*.24),print,w*.6-(i%2)*w*.16,h*.1,1)
+    g.shape(plane,0xb5321c,x+w*.36,y+h*.2,print,h*.3,h*.3,1)
   }
+  const cargo=[[4.6,1.55,2.3,1.1],[3.4,1.25,2.2,.95]].map(([w,h,d,y])=>{
+    const height=y+h/2+.011-.31,band=shell(parapet(T,.08,height,d+.024),y=>y>=0),p=band.attributes.position
+    for(let i=0;i<p.count;i++) p.setX(i,.04*Math.sign(p.getX(i)))
+    band.computeVertexNormals()
+    band.translate(0,.31+height/2-1.14,0)
+    return {load:shell(parapet(T,w,h,d),y=>y>=0),band}
+  })
   const flat=(g,c)=>{
-    g.box(0x5d6d4c,c-2.3,1.1,z,4.6,1.55,2.3)
-    g.box(0x73694f,c+2.6,.95,z,3.4,1.25,2.2)
+    g.shape(cargo[0].load,0x647450,c-2.3,1.1,z,1,1,1)
+    g.shape(cargo[1].load,0x827b61,c+2.6,.95,z,1,1,1)
     label(g,c-2.3,1.3,z+1.16,1.1,.44)
     label(g,c+2.6,1.1,z+1.11,.8,.34)
-    for(const x of [-3.6,-1,1.6,3.6]) g.box(black,c+x,1.14,z,.08,1.66,2.42)
-    for(const x of [-5.2,5.2]) for(const side of [-1,1]) g.box(0x2a2d2f,c+x,.9,z+side*1.2,.1,1.2,.1)
+    for(const x of [-3.6,-1,1.6,3.6]) g.shape(cargo[x<0?0:1].band,0x282927,c+x,1.14,z,1,1,1)
+    for(const x of [-5.2,5.2]) for(const side of [-1,1]) g.shape(nearSide,0x40474a,c+x,.9,z+side*1.2,.1,1.2,.1)
   }
+  // Return each end of a grab iron into the body of the car.
+  function grab(length,r,depth) {
+    const g=new T.CylinderGeometry(1,1,1,6,3,true),p=g.attributes.position
+    for(let i=0;i<p.count;i++) {
+      const y=p.getY(i),z=p.getZ(i)*r,end=Math.abs(y)>.4
+      p.setXYZ(i,p.getX(i)*r,Math.sign(y)*(length/2+(end?z-r:-2.5*r)),end?-depth:z)
+    }
+    g.computeVertexNormals()
+    return g
+  }
+  // Fold the edges back around the recessed field of a sliding door.
+  function sliding(w,h,d,paint) {
+    const g=shell(new T.BoxGeometry(w,h,3,1,1,3),(y,z)=>z>=0),p=g.attributes.position,colors=[]
+    const rows=[[0,-.035,.38],[.015,d,1.32],[.069,d,.96],[.09,d-.022,.7]]
+    for(let i=0;i<p.count;i++) {
+      const x=p.getX(i),y=p.getY(i),[r,z,shade]=rows[p.getZ(i)+1.5]
+      p.setXYZ(i,x-r*Math.sign(x),y-r*Math.sign(y),z)
+      new T.Color(paint).multiplyScalar(shade*(y<0?.76:1)).toArray(colors,3*i)
+    }
+    g.computeVertexNormals()
+    g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+    return g
+  }
+  // The roof shades the upper panels. Dirt gathers beside the bottom rail.
+  function carriage(tint) {
+    const g=shell(new T.BoxGeometry(10.6,3,2.8,1,3),(y,z)=>!y && z>=0),p=g.attributes.position,colors=[]
+    for(let i=0;i<p.count;i++) {
+      const y=p.getY(i)
+      if(Math.abs(y)<1) p.setY(i,y*2.35)
+      new T.Color(tint).multiplyScalar(y>1?.51:y<-1?.47:y<0?.89:1).toArray(colors,3*i)
+    }
+    return g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  }
+  const freightBody=carriage(0x984e36),coachBody=carriage(0xf7b64a)
+  const vanDoor=sliding(2.6,2.6,.054,0x974932),vanPull=grab(1.1,.024,.048).translate(0,0,.027)
+  const rung=grab(.5,.022,.064),roof=parapet(T,10.8,.14,3)
+  const coverRail=shell(new T.BoxGeometry(),(y,z)=>!y && z>=0)
   const boxcar=(g,c)=>{
-    g.box(0x8a452e,c,1.85,z,10.6,3,2.8)
-    g.box(0x40464a,c,3.42,z,10.8,.14,3)
-    g.box(0x6e3524,c,1.75,z+1.42,2.6,2.6,.06)
-    label(g,c-3.6,1.3,z+1.425,1,.5)
-    label(g,c+3.4,2.4,z+1.425,.7,.3)
-    for(const x of [-5.24,5.24]) g.box(0x57291c,c+x,1.85,z+1.41,.14,3,.06)
-    for(const y of [.46,3.24]) g.box(0x57291c,c,y,z+1.41,10.5,.12,.06)
-    g.box(0x40464a,c+1.1,1.7,z+1.46,.06,1.1,.05)
-    for(let i=0;i<9;i++) if(i<3 || i>5) g.box(0x57291c,c-4.8+i*1.2,1.85,z+1.42,.08,3,.05)
-    for(let i=0;i<5;i++) g.box(black,c+4.9,.7+i*.5,z+1.46,.5,.05,.05)
+    g.shape(freightBody,null,c,1.85,z,1,1,1)
+    g.shape(roof,0x555d60,c,3.42,z,1,1,1)
+    g.shape(vanDoor,null,c,1.75,z+1.42,1,1,1)
+    label(g,c-3.6,1.3,z+1.425,1,.5,.054)
+    label(g,c+3.4,2.4,z+1.425,.7,.3,.054)
+    for(const x of [-5.24,5.24]) g.shape(coverRail,0x6b3729,c+x,1.85,z+1.41,.14,3,.06)
+    for(const y of [.46,3.24]) g.shape(nearSide,0x603328,c,y,z+1.41,10.5,.12,.06)
+    g.shape(vanPull,0x89908f,c+1.1,1.7,z+1.46,1,1,1)
+    for(let i=0;i<9;i++) if(i<3 || i>5) g.shape(coverRail,0x6e3b2f,c-4.8+i*1.2,1.85,z+1.42,.08,3,.05)
+    for(let i=0;i<5;i++) g.shape(rung,0x363d3f,c+4.9,.7+i*.5,z+1.46,1,1,1,turn(0,0,Math.PI/2))
   }
   const train=group(scene),rake=batch(train)
   for(let k=-6;k<2;k++) wagon(rake,2+12*k,k&1?boxcar:flat)
   const cars=finishWith(rake,'steel'),tail=mesh(train,cars.geometry,cars.material,96)
   const head=group(scene),engine=batch(head),lit=batch(head)
+  // The blind slats and the engine shutters lean out at the bottom.
+  function slat(top,edge) {
+    const g=nearSide.clone(),p=g.attributes.position,colors=[]
+    for(let i=0;i<p.count;i++) {
+      const upper=p.getY(i)>0
+      if(p.getZ(i)>0) p.setZ(i,upper?.15:.65)
+      new T.Color(upper?top:edge).toArray(colors,i*3)
+    }
+    g.computeVertexNormals()
+    return g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  }
+  const blind=slat(0xb5bdba,0x485358),sillBlind=slat(0xd3d8d5,0x627178)
+  const shutter=slat(0xc46042,0x1c1514),clip=grab(.2,.017,.039).translate(0,0,.029)
   // The courier coach and the locomotive have the colours of the next chapter.
   wagon(engine,26,(g,c)=>{
-    g.box(0xffb543,c,1.85,z,10.6,3,2.8)
-    g.box(0x40525b,c,.72,z,10.64,.74,2.83)
-    g.box(0xffeaca,c,3.02,z,10.64,.1,2.84)
-    g.box(black,c,3.42,z,10.8,.14,3)
-    for(let i=0;i<12;i++) g.box(i%2?black:hazard,c-4.85+i*.88,.6,z+1.41,.88,.4,.04)
-    for(const x of [-5.2,-1.05,1.05,5.2]) g.box(0xc98a2c,c+x,2.12,z+1.41,.1,2,.05)
+    g.shape(coachBody,null,c,1.85,z,1,1,1)
+    g.shape(nearSide,0x40525b,c,.72,z,10.64,.74,2.83)
+    g.shape(nearSide,0xffeaca,c,3.02,z,10.64,.1,2.84)
+    g.shape(roof,0x222b2f,c,3.42,z,1,1,1)
+    for(let i=0;i<12;i++) g.shape(plane,i%2?black:hazard,c-4.85+i*.88,.6,z+1.42,.88,.4,1)
+    for(const x of [-5.2,-1.05,1.05,5.2]) g.shape(nearSide,0xc98a2c,c+x,2.12,z+1.41,.1,2,.05)
     // Closed blinds, as inside the coach.
+    const surround=pressed(T,1.6,.94,.05,.022)
     for(const x of [-3.95,-2.1,2.1,3.95]) {
-      g.box(0x20272c,c+x,1.62,z+1.41,1.6,.94,.05)
-      for(let i=0;i<5;i++) g.box(i?0x6d7c80:0xb2bdc0,c+x,1.27+i*.175,z+1.435,1.46,.12,.03)
+      g.shape(surround,0x20272c,c+x,1.62,z+1.41,1,1,1)
+      for(let i=0;i<5;i++) g.shape(i?blind:sillBlind,null,c+x,1.27+i*.175,z+1.435,1.46,.12,.047)
     }
     // Door with a window, a step and two grab rails.
-    g.box(0x20272c,c,1.55,z+1.42,1.34,2.36,.07)
-    g.box(0x55707c,c,1.52,z+1.445,1.12,2.16,.06)
-    g.box(0x20272c,c,2.02,z+1.47,.66,.74,.03)
-    g.box(0x3c4d56,c,.78,z+1.475,.98,.46,.02)
-    g.box(0xc9ced0,c+.42,1.42,z+1.5,.05,.26,.06)
+    g.shape(sliding(1.34,2.36,.048,0x333c40),null,c,1.55,z+1.42,1,1,1)
+    g.shape(pressed(T,1.12,2.16,.06,.018),0x61757d,c,1.52,z+1.445,1,1,1)
+    g.shape(pressed(T,.66,.74,.03,.012),0x20272c,c,2.02,z+1.47,1,1,1)
+    g.shape(nearSide,0x3c4d56,c,.78,z+1.475,.98,.46,.024)
+    g.shape(grab(.26,.022,.034),0xc9ced0,c+.42,1.42,z+1.5,1,1,1)
     for(const side of [-1,1]) {
-      g.box(hazard,c+side*.78,1.51,z+1.54,.045,1.6,.045)
-      for(const y of [.74,2.28]) g.box(hazard,c+side*.78,y,z+1.47,.04,.04,.14)
+      g.shape(upright,0xf3bd46,c+side*.78,1.51,z+1.54,.023,1.56,.023)
+      for(const y of [.74,2.28]) g.shape(nearSide,hazard,c+side*.78,y,z+1.47,.05,.05,.194)
       g.box(black,c+side*.5,.26,z+1.56,.04,.04,.42,turn(0,.65))
     }
-    g.box(0x59646a,c,.14,z+1.62,1.24,.05,.38)
-    g.box(hazard,c,.145,z+1.8,1.24,.06,.03)
+    g.shape(parapet(T,1.24,.05,.38),0x737f83,c,.14,z+1.62,1,1,1)
+    g.shape(nearSide,hazard,c,.145,z+1.8,1.24,.06,.03)
   })
   wagon(engine,38,(g,c)=>{
-    g.box(0xda5535,c+1.6,1.5,z,7.6,2.3,2.2)
-    g.box(0xffb543,c+1.6,.62,z,7.62,.2,2.23)
-    g.box(0xda5535,c-3.6,1.95,z,2.8,3.2,2.8)
-    g.box(0xffb543,c-3.6,.62,z,2.82,.2,2.83)
-    g.box(black,c-3.6,3.6,z,3.1,.12,3)
-    for(let i=0;i<5;i++) g.box(i%2?black:hazard,c+5.44,.55+i*.36,z,.06,.36,2.2)
-    g.beam(black,c+3.2,2.6,z,c+3.2,3.5,z,.2)
-    for(const side of [-1,1]) g.box(0x1b1e20,c+1.6,2.75,z+side*1.2,7.4,.05,.05)
+    g.shape(parapet(T,7.6,2.3,2.2),0xd45133,c+1.6,1.5,z,1,1,1)
+    g.shape(nearSide,0xffb543,c+1.6,.62,z,7.62,.2,2.23)
+    g.shape(nearSide,0xd45133,c-3.6,1.95,z,2.8,3.2,2.8)
+    g.shape(nearSide,0xffb543,c-3.6,.62,z,2.82,.2,2.83)
+    g.shape(parapet(T,3.1,.12,3),0x222b2f,c-3.6,3.6,z,1,1,1)
+    for(let i=0;i<5;i++) g.shape(nearSide,i%2?black:hazard,c+5.44,.55+i*.36,z,2.2,.36,.09,turn(Math.PI/2))
+    g.shape(new T.CylinderGeometry(.18,.21,.9,14,1,true),0x24282a,c+3.2,3.05,z,1,1,1)
+    const runningRail=grab(7.4,.027,.208)
+    for(const side of [-1,1]) g.shape(runningRail,0x373e40,c+1.6,2.75,z+side*1.2,1,1,1,turn(side<0?Math.PI:0,-.75,Math.PI/2))
     // Cab window frames, grab rails and louvred engine doors on the platform side.
-    for(const side of [-1,1]) g.box(black,c-3.6+side*.7,2.7,z+1.405,1.14,.94,.02)
-    for(const x of [c-4.95,c-2.25]) g.beam(hazard,x,.6,z+1.46,x,3.3,z+1.46,.03)
+    const trim=pressed(T,1.14,.94,.012,.008),cabRail=grab(2.7,.03,.07),hatch=pressed(T,1.2,1.62,.03,.016)
+    for(const side of [-1,1]) g.shape(trim,0x1b2325,c-3.6+side*.7,2.7,z+1.4,1,1,1)
+    for(const x of [c-4.95,c-2.25]) g.shape(cabRail,hazard,x,1.95,z+1.46,1,1,1)
     for(let i=0;i<5;i++) {
-      g.box(0xb8452b,c-.9+i*1.4,1.55,z+1.11,1.2,1.62,.02)
-      for(let k=0;k<5;k++) g.box(0x2a1a17,c-.9+i*1.4,1+k*.28,z+1.125,1,.07,.02)
-      g.box(0xc9ced0,c-.42+i*1.4,1.6,z+1.13,.05,.2,.03)
+      g.shape(hatch,0xb8452b,c-.9+i*1.4,1.55,z+1.11,1,1,1)
+      for(let k=0;k<5;k++) g.shape(shutter,null,c-.9+i*1.4,1+k*.28,z+1.125,1,.07,.052)
+      g.shape(clip,0xc9ced0,c-.42+i*1.4,1.6,z+1.13,1,1,1)
     }
-    label(g,c+5,2.2,z+1.14,.6,.3)
+    label(g,c+5,2.2,z+1.14,.6,.3,.084)
     // Sun visors, window bars and a ladder to the cab.
+    const visor=parapet(T,1.16,.05,.24)
     for(const side of [-1,1]) {
-      g.box(0x20272c,c-3.6+side*.7,3.2,z+1.5,1.16,.05,.24)
-      g.box(0x20272c,c-3.6+side*.7,2.7,z+1.44,.05,.82,.03)
+      g.shape(visor,0x30383c,c-3.6+side*.7,3.2,z+1.5,1,1,1,turn(0,.1))
+      g.shape(nearSide,0x20272c,c-3.6+side*.7,2.7,z+1.44,.05,.82,.04)
     }
-    for(let i=0;i<4;i++) g.box(0x59646a,c-2.62,.04+i*.28,z+1.47,.5,.05,.1)
-    for(const x of [-2.87,-2.37]) g.box(0x59646a,c+x,.5,z+1.47,.04,1.1,.06)
+    for(let i=0;i<4;i++) g.shape(upright,0x858c8d,c-2.62,.04+i*.28,z+1.47,.026,.5,.026,turn(0,0,Math.PI/2))
+    for(const x of [-2.87,-2.37]) g.shape(nearSide,0x626f76,c+x,.5,z+1.47,.045,1.1,.15)
   })
   finishWith(engine,'steel')
   // Lit cab windows: a bright ceiling above a darker wall, the driver and the control desk.
+  function paneLight(tint,x,y,front,w,h) {
+    const g=new T.PlaneGeometry(w,h,3),p=g.attributes.position,colors=[]
+    for(let i=0;i<p.count;i++) {
+      const edge=Math.abs(p.getX(i))>.49*w
+      if(!edge) p.setX(i,p.getX(i)*2.36)
+      new T.Color(tint).multiplyScalar((edge?.48:1)*(p.getY(i)>0?1:.69)).toArray(colors,3*i)
+    }
+    g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+    lit.shape(g,null,x,y,front,1,1,1)
+  }
   for(const side of [-1,1]) {
+    // Keep the glass behind the cab interior so it cannot cut through the silhouette.
     const x=40.4+side*.7
-    lit.box(0xd9a45c,x,2.7,z+1.41,1,.8,.03)
-    lit.box(0xffe2a8,x,3.02,z+1.412,1,.16,.03)
-    lit.box(0x8a5a30,x,2.4,z+1.412,1,.2,.03)
+    paneLight(0xd9a45c,x,2.7,z+1.409,1,.8)
+    paneLight(0xffe2a8,x,3.02,z+1.412,1,.16)
+    paneLight(0x8a5a30,x,2.4,z+1.412,1,.2)
   }
   lit.stone(0x35241a,41.36,2.47,z+1.41,.27,.17,.03)
   lit.stone(0x35241a,41.38,2.74,z+1.41,.115,.14,.03)
   lit.box(0x20160f,39.62,2.42,z+1.414,.5,.24,.03)
   lit.box(0x6dffc8,39.6,2.47,z+1.416,.12,.05,.03)
   // Lamp behind the coach door window.
-  lit.box(0xffd79a,32,2.02,z+1.475,.54,.62,.03)
-  lit.box(0x8a5a30,32,1.81,z+1.477,.54,.2,.03)
-  lit.box(0xfff4d0,49.47,2.2,z,.05,.34,.6)
-  lit.box(0x58c8ff,32,2.86,z+1.47,.44,.1,.05)
+  paneLight(0xffd79a,32,2.02,z+1.49,.54,.62)
+  paneLight(0x8a5a30,32,1.81,z+1.492,.54,.2)
+  lit.shape(lightFace(0xfff4d0,.6,.34,.1).translate(0,0,-.025),null,49.47,2.2,z,1,1,1,turn(Math.PI/2))
+  lit.shape(lightFace(0x58c8ff,.44,.1,.1).translate(0,0,-.025),null,32,2.86,z+1.47,1,1,1)
   lit.finish().material=new T.MeshBasicMaterial({vertexColors:true})
-  sign(head,'MASTER REEL',29.4,2.5,z+1.47,3,.5,'#101418','#ffb45c')
+  mount(sign(head,'MASTER REEL',29.4,2.5,z+1.47,3,.5,'#101418','#ffb45c')).geometry.scale(1,1,2.25)
   glow(head,49.7,2.2,z,0xfff0c8,5)
-  glow(head,32,2.86,z+1.75,0x58c8ff,1.3)
-  sign(head,'M  /  91',40.4,1.55,z+1.42,1.5,.42)
+  panelGlow(head,32,2.86,z+1.501,1.3,.85,0x58c8ff,1)
+  mount(sign(head,'M  /  91',40.4,1.55,z+1.42,1.5,.42))
   const fumes=[0,1].map(()=>cloud(0x34383a,.4))
   let left=null
 
